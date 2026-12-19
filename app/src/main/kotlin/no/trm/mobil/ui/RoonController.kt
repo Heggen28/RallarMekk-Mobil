@@ -1,0 +1,2419 @@
+package no.trm.mobil.ui
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import no.trm.mobil.core.TunnelState
+import no.trm.mobil.lyrion.AlbumSummary
+import no.trm.mobil.lyrion.AlbumTrack
+import no.trm.mobil.lyrion.ArtistDetail
+import no.trm.mobil.lyrion.BoardTile
+import no.trm.mobil.lyrion.BrowserItem
+import no.trm.mobil.lyrion.LibraryArtistItem
+import no.trm.mobil.lyrion.LibrarySourceScope
+import no.trm.mobil.lyrion.LyrionAppEntry
+import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.LyrionPlayer
+import no.trm.mobil.lyrion.LyrionRpcClient
+import no.trm.mobil.lyrion.NowPlayingState
+import no.trm.mobil.lyrion.NrkCategoryPage
+import no.trm.mobil.lyrion.NrkChannel
+import no.trm.mobil.lyrion.NrkEpisode
+import no.trm.mobil.lyrion.NrkPageItem
+import no.trm.mobil.lyrion.NrkSearchHit
+import no.trm.mobil.lyrion.NrkSeriesDetail
+import no.trm.mobil.lyrion.PocketEpisode
+import no.trm.mobil.lyrion.PocketSubscription
+import no.trm.mobil.lyrion.QueueMode
+import no.trm.mobil.lyrion.RoonListenLaterItem
+import no.trm.mobil.lyrion.RoonListenLaterState
+import no.trm.mobil.lyrion.SignalPathNode
+import no.trm.mobil.lyrion.StorytelBook
+import no.trm.mobil.lyrion.StorytelSupport
+import no.trm.mobil.player.CarZoneSwitchPolicy
+import org.json.JSONArray
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+enum class RoonTab(val label: String) {
+    OVERSIKT("Oversikt"),
+    MUSIKK_TIDAL("Musikk"),
+    NRK("NRK"),
+    STORYTEL("Storytel"),
+    PODKASTER("Pocketcast");
+
+    companion object {
+        /** Storytel vises bare når serveren har det. */
+        fun visible(hasStorytel: Boolean): List<RoonTab> =
+            entries.filter { it != STORYTEL || hasStorytel }
+    }
+}
+
+enum class NrkSubTab(val label: String) {
+    FOR_YOU("For deg"),
+    EXPLORE("Utforsk"),
+    LIVE("Direkte")
+}
+
+enum class StorytelSubTab(val label: String) {
+    SHELF("Bokhylle"),
+    EXPLORE("Utforsk & Søk")
+}
+
+enum class TileMoveMode {
+    FIRST,
+    EARLIER,
+    LATER,
+    LAST
+}
+
+enum class LibraryViewMode(val label: String) {
+    ALBUMS("Album"),
+    ARTISTS("Artister")
+}
+
+data class VolumeHudState(
+    val zoneName: String,
+    val volume: Int,
+    val maxVol: Int,
+    val isAtCap: Boolean = false,
+    val isLocalPhone: Boolean = false,
+    val triggerSeq: Long = 0L
+)
+
+data class MusicBreadcrumb(
+    val itemId: String?,
+    val title: String,
+    val isAudio: Boolean = false
+)
+
+data class RoonUiState(
+    val activeTab: RoonTab = RoonTab.OVERSIKT,
+    val hasStorytel: Boolean = false,
+    val players: List<LyrionPlayer> = emptyList(),
+    val selectedMac: String = "",
+    val maxVol: Int = 100,
+    val tiles: List<BoardTile> = emptyList(),
+    val archivedTiles: List<BoardTile> = emptyList(),
+    val managingTileKey: String? = null,
+    val showArchivedTilesSheet: Boolean = false,
+    val nowPlaying: NowPlayingState = NowPlayingState(),
+    val recentAlbums: List<AlbumSummary> = emptyList(),
+    val libraryAlbums: List<AlbumSummary> = emptyList(),
+    val libraryTotalCount: Int = 0,
+    val libraryNextOffset: Int = 0,
+    val libraryHasMore: Boolean = false,
+    val isLibraryLoadingMore: Boolean = false,
+    val librarySort: String = "new",
+    val libraryScope: LibrarySourceScope = LibrarySourceScope.TIDAL_ONLY,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.ALBUMS,
+    val libraryArtists: List<LibraryArtistItem> = emptyList(),
+    val isLibraryArtistsLoading: Boolean = false,
+    val selectedAlbum: AlbumSummary? = null,
+    val selectedAlbumTracks: List<AlbumTrack> = emptyList(),
+    val isAlbumTracksLoading: Boolean = false,
+    val selectedArtist: ArtistDetail? = null,
+    val isArtistLoading: Boolean = false,
+    val musicApps: List<LyrionAppEntry> = emptyList(),
+    val activeMusicAppCmd: String = "",
+    val musicBreadcrumbs: List<MusicBreadcrumb> = emptyList(),
+    val musicItems: List<BrowserItem> = emptyList(),
+    val musicSearchQuery: String = "",
+    val isMusicLoading: Boolean = false,
+    val listenLaterState: RoonListenLaterState = RoonListenLaterState(),
+    val isListenLaterLoading: Boolean = false,
+    val storytelSubTab: StorytelSubTab = StorytelSubTab.SHELF,
+    val storytelBooks: List<StorytelBook> = emptyList(),
+    val isStorytelLoading: Boolean = false,
+    val storytelBreadcrumbs: List<MusicBreadcrumb> = emptyList(),
+    val storytelExploreItems: List<BrowserItem> = emptyList(),
+    val storytelSearchQuery: String = "",
+    val isStorytelExploreLoading: Boolean = false,
+    val pocketTab: String = "subs",
+    val pocketSubscriptions: List<PocketSubscription> = emptyList(),
+    val selectedPocketSub: PocketSubscription? = null,
+    val pocketSubEpisodes: List<PocketEpisode> = emptyList(),
+    val pocketEpisodes: List<PocketEpisode> = emptyList(),
+    val isPocketLoading: Boolean = false,
+    val nrkSubTab: NrkSubTab = NrkSubTab.FOR_YOU,
+    val nrkChannels: List<NrkChannel> = emptyList(),
+    val nrkFavorites: List<BoardTile> = emptyList(),
+    val nrkCategoryPages: List<NrkCategoryPage> = emptyList(),
+    val nrkOpenPageId: String? = null,
+    val nrkOpenPageTitle: String = "",
+    val nrkPageItems: List<NrkPageItem> = emptyList(),
+    val nrkForYouItems: List<NrkPageItem> = emptyList(),
+    val nrkSeriesDetail: NrkSeriesDetail? = null,
+    val nrkSearchQuery: String = "",
+    val nrkSearchHits: List<NrkSearchHit>? = null,
+    val isNrkLoading: Boolean = false,
+    val undoPosSec: Int? = null,
+    val showNowPlaying: Boolean = false,
+    val showTrackInfoSheet: Boolean = false,
+    val showZoneSheet: Boolean = false,
+    val isTransferringZone: Boolean = false,
+    val recentZoneMacs: List<String> = emptyList(),
+    val showSignalPathSheet: Boolean = false,
+    val showChaptersSheet: Boolean = false,
+    val showQueueSheet: Boolean = false,
+    val volumeHud: VolumeHudState? = null,
+    val toastMessage: String? = null
+) {
+    val selectedPlayer: LyrionPlayer?
+        get() = players.firstOrNull { it.id == selectedMac } ?: players.firstOrNull()
+}
+
+class RoonController(
+    context: Context,
+    private val rpc: LyrionRpcClient = LyrionRpcClient(),
+    private val phoneVirtualMacProvider: () -> String = { "" },
+    private val isPhonePlayerEnabledProvider: () -> Boolean = { false },
+    private val isPhonePlayerPlayingProvider: () -> Boolean = { false },
+    private val onLocalPhoneSetPause: (pause: Boolean) -> Unit = {},
+    private val onLocalPhoneStop: () -> Unit = {},
+    private val onEnablePhonePlayerForPlay: () -> Unit = {},
+    private val onPhoneSnapshotUpdated: (String, NowPlayingState, Int) -> Unit = { _, _, _ -> },
+    private val onRemoteSnapshotUpdated: (String, String, NowPlayingState, Int) -> Unit = { _, _, _, _ -> },
+    private val onMaxVolUpdated: (Int) -> Unit = {},
+    private val phonePlayerNameProvider: () -> String = { "Denne telefonen" },
+    private val isSlimPortBlockedProvider: () -> Boolean = { false },
+    private val shouldAutoPreferPhoneNowProvider: () -> Boolean = { false },
+    private val onYieldRemoteSession: () -> Unit = {}
+) {
+    private val prefs = context.getSharedPreferences("trm_roon_ui", Context.MODE_PRIVATE)
+    private val storytelSupport = StorytelSupport(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newFixedThreadPool(2)
+    private val transportExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "TrmTransportIo").apply { isDaemon = true }
+    }
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
+
+    var uiState by mutableStateOf(
+        RoonUiState(
+            selectedMac = prefs.getString("selected_mac", "").orEmpty(),
+            hasStorytel = storytelSupport.isAvailable
+        )
+    )
+        private set
+
+    init {
+        val sel = uiState.selectedMac
+        val loaded = loadStringListPref(PREF_RECENT_ZONES)
+        val merged = if (sel.isNotBlank() && loaded.firstOrNull() != sel) {
+            (listOf(sel) + loaded).distinct().take(12).also {
+                saveStringListPref(PREF_RECENT_ZONES, it)
+            }
+        } else {
+            loaded
+        }
+        if (merged.isNotEmpty()) {
+            uiState = uiState.copy(recentZoneMacs = merged)
+        }
+    }
+
+    private var pollFuture: ScheduledFuture<*>? = null
+    private var tickFuture: ScheduledFuture<*>? = null
+    private var undoClearFuture: ScheduledFuture<*>? = null
+    private var volumeHudFuture: ScheduledFuture<*>? = null
+    private var volumeHudSeq = 0L
+    private var pollTickCount = 0
+    private var lastTunnelConnected = false
+
+    @Volatile
+    private var hasCompletedInitialZoneResolve = false
+
+    @Volatile
+    private var lastConnectedWasSsh = false
+
+    @Volatile
+    private var rawBoardTiles: List<BoardTile> = emptyList()
+
+    @Volatile
+    private var nrkFavImageEnrichStarted = false
+
+    @Volatile
+    private var pocketLoadedForMac: String = ""
+
+    @Volatile
+    private var storytelLoadedForMac: String = ""
+
+    private fun updateOnMain(transform: (RoonUiState) -> RoonUiState) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            uiState = transform(uiState)
+        } else {
+            mainHandler.post { uiState = transform(uiState) }
+        }
+    }
+
+    fun start() {
+        stop()
+        pollFuture = scheduler.scheduleWithFixedDelay({
+            if (lastTunnelConnected) {
+                pollStep()
+            }
+        }, 0L, 3500L, TimeUnit.MILLISECONDS)
+
+        tickFuture = scheduler.scheduleWithFixedDelay({
+            mainHandler.post {
+                val np = uiState.nowPlaying
+                if (lastTunnelConnected && np.mode == "play" && !np.isLive) {
+                    val nextPos = if (np.durationSec > 0) {
+                        (np.posSec + 1).coerceAtMost(np.durationSec)
+                    } else {
+                        np.posSec + 1
+                    }
+                    uiState = uiState.copy(nowPlaying = np.copy(posSec = nextPos))
+                }
+            }
+        }, 1000L, 1000L, TimeUnit.MILLISECONDS)
+    }
+
+    fun stop() {
+        pollFuture?.cancel(false)
+        pollFuture = null
+        tickFuture?.cancel(false)
+        tickFuture = null
+        undoClearFuture?.cancel(false)
+        undoClearFuture = null
+        volumeHudFuture?.cancel(false)
+        volumeHudFuture = null
+    }
+
+    fun shutdown() {
+        stop()
+        transportExecutor.shutdownNow()
+        ioExecutor.shutdownNow()
+        scheduler.shutdownNow()
+    }
+
+    fun onTunnelStateChanged(tunnelState: TunnelState) {
+        val connected = tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh
+        val isSshPlayable = tunnelState is TunnelState.ConnectedSsh && !tunnelState.slimPortBlocked
+        val transitionedToSsh = isSshPlayable && !lastConnectedWasSsh
+        if (tunnelState is TunnelState.ConnectedSsh) {
+            lastConnectedWasSsh = true
+        } else if (tunnelState is TunnelState.ConnectedLan) {
+            lastConnectedWasSsh = false
+        }
+        val justConnected = connected && !lastTunnelConnected
+        lastTunnelConnected = connected
+        if (transitionedToSsh) {
+            onYieldRemoteSession()
+        }
+        if (justConnected || transitionedToSsh) {
+            pollTickCount = 0
+            ioExecutor.execute {
+                refreshStorytelSupport()
+                loadInitialAndActive(forceSwitchToPhone = transitionedToSsh)
+            }
+        }
+    }
+
+    private fun refreshStorytelSupport() {
+        val available = storytelSupport.refresh(rpc)
+        updateOnMain {
+            if (it.hasStorytel == available) {
+                it
+            } else {
+                it.copy(
+                    hasStorytel = available,
+                    activeTab = if (!available && it.activeTab == RoonTab.STORYTEL) RoonTab.OVERSIKT else it.activeTab
+                )
+            }
+        }
+    }
+
+    fun selectTab(tab: RoonTab) {
+        if (tab == RoonTab.STORYTEL && !uiState.hasStorytel) return
+        updateOnMain { it.copy(activeTab = tab) }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            when (tab) {
+                RoonTab.OVERSIKT -> refreshOverviewLists()
+                RoonTab.MUSIKK_TIDAL -> ensureMusicLoaded()
+                RoonTab.NRK -> ensureNrkLoaded()
+                RoonTab.STORYTEL -> {
+                    if (uiState.storytelSubTab == StorytelSubTab.SHELF) {
+                        ensureStorytelLoaded(force = false)
+                    } else {
+                        ensureStorytelExploreLoaded()
+                    }
+                }
+                RoonTab.PODKASTER -> ensurePocketLoaded(force = false)
+            }
+        }
+    }
+
+    fun selectZone(mac: String) {
+        val changed = !mac.equals(uiState.selectedMac, ignoreCase = true)
+        prefs.edit().putString("selected_mac", mac).apply()
+        val recent = recordRecentZone(mac)
+        val phoneMac = phoneVirtualMacProvider()
+        updateOnMain { cur ->
+            cur.copy(
+                selectedMac = mac,
+                recentZoneMacs = recent,
+                players = sortPlayersByRecency(cur.players, mac, recent, phoneMac),
+                showZoneSheet = false,
+                undoPosSec = null
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            refreshBoardAndStatus(mac)
+            if (changed) {
+                onSelectedZoneSwitched(mac)
+            }
+        }
+    }
+
+    private fun onSelectedZoneSwitched(newMac: String) {
+        if (!newMac.equals(pocketLoadedForMac, ignoreCase = true)) {
+            updateOnMain {
+                it.copy(
+                    selectedPocketSub = null,
+                    pocketSubEpisodes = emptyList(),
+                    pocketSubscriptions = emptyList(),
+                    pocketEpisodes = emptyList()
+                )
+            }
+        }
+        if (!newMac.equals(storytelLoadedForMac, ignoreCase = true)) {
+            updateOnMain { it.copy(storytelBooks = emptyList()) }
+        }
+        when (uiState.activeTab) {
+            RoonTab.PODKASTER -> ensurePocketLoaded(force = true, targetMac = newMac)
+            RoonTab.STORYTEL -> {
+                if (uiState.storytelSubTab == StorytelSubTab.SHELF) {
+                    ensureStorytelLoaded(force = true, targetMac = newMac)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun setNowPlayingOpen(open: Boolean) {
+        updateOnMain {
+            it.copy(
+                showNowPlaying = open,
+                showTrackInfoSheet = if (!open) false else it.showTrackInfoSheet
+            )
+        }
+    }
+
+    fun setTrackInfoOpen(open: Boolean) {
+        updateOnMain { it.copy(showTrackInfoSheet = open) }
+    }
+
+    fun setZoneSheetOpen(open: Boolean) {
+        updateOnMain { it.copy(showZoneSheet = open) }
+        if (open && lastTunnelConnected) {
+            ioExecutor.execute { refreshPlayers() }
+        }
+    }
+
+    fun refreshPlayersNow() {
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { refreshPlayers() }
+    }
+
+    fun onPhonePlayerConnected(mac: String, selectIfRequested: Boolean) {
+        if (!lastTunnelConnected || mac.isBlank()) return
+        ioExecutor.execute {
+            var players = runCatching { rpc.fetchPlayers() }.getOrElse { emptyList() }
+            if (players.none { it.id == mac && it.connected }) {
+                runCatching { Thread.sleep(500L) }
+                players = runCatching { rpc.fetchPlayers() }.getOrElse { players }
+            }
+            val phoneMac = phoneVirtualMacProvider()
+            if (selectIfRequested) {
+                prefs.edit().putString("selected_mac", mac).apply()
+                val recent = recordRecentZone(mac)
+                updateOnMain { cur ->
+                    val list = if (players.isNotEmpty()) players else cur.players
+                    cur.copy(
+                        players = sortPlayersByRecency(list, mac, recent, phoneMac),
+                        selectedMac = mac,
+                        recentZoneMacs = recent,
+                        showZoneSheet = false,
+                        undoPosSec = null
+                    )
+                }
+                refreshBoardAndStatus(mac)
+                onSelectedZoneSwitched(mac)
+            } else if (players.isNotEmpty()) {
+                updateOnMain { cur ->
+                    cur.copy(
+                        players = sortPlayersByRecency(players, cur.selectedMac, cur.recentZoneMacs, phoneMac)
+                    )
+                }
+            }
+        }
+    }
+
+    fun onPhonePlayerDisabled(phoneMac: String) {
+        if (phoneMac.isBlank()) return
+        ioExecutor.execute {
+            val players = runCatching { rpc.fetchPlayers() }.getOrElse { uiState.players }
+            val stillSelectedPhone = uiState.selectedMac.equals(phoneMac, ignoreCase = true)
+            if (!stillSelectedPhone) {
+                updateOnMain { cur ->
+                    cur.copy(players = sortPlayersByRecency(players, cur.selectedMac, cur.recentZoneMacs, phoneMac))
+                }
+                return@execute
+            }
+            val fallback = pickFallbackRemoteZone(players, phoneMac, uiState.recentZoneMacs)
+            if (fallback != null) {
+                prefs.edit().putString("selected_mac", fallback.id).apply()
+                val recent = recordRecentZone(fallback.id)
+                updateOnMain { cur ->
+                    cur.copy(
+                        selectedMac = fallback.id,
+                        recentZoneMacs = recent,
+                        players = sortPlayersByRecency(players, fallback.id, recent, phoneMac),
+                        showZoneSheet = false,
+                        undoPosSec = null,
+                        toastMessage = "Telefonspiller slått av · Styrer ${fallback.name}"
+                    )
+                }
+                refreshBoardAndStatus(fallback.id)
+                onSelectedZoneSwitched(fallback.id)
+            } else {
+                updateOnMain { cur ->
+                    cur.copy(players = sortPlayersByRecency(players, cur.selectedMac, cur.recentZoneMacs, phoneMac))
+                }
+            }
+        }
+    }
+
+    fun setSignalPathOpen(open: Boolean) {
+        updateOnMain { it.copy(showSignalPathSheet = open) }
+    }
+
+    fun setChaptersOpen(open: Boolean) {
+        updateOnMain { it.copy(showChaptersSheet = open) }
+    }
+
+    fun setQueueSheetOpen(open: Boolean) {
+        updateOnMain { it.copy(showQueueSheet = open) }
+    }
+
+    fun consumeToast() {
+        updateOnMain { it.copy(toastMessage = null) }
+    }
+
+    // ---------- Flishåndtering (flytt & arkiver på mobil) ----------
+
+    fun openTileManager(tile: BoardTile) {
+        updateOnMain { it.copy(managingTileKey = tile.stableKey()) }
+    }
+
+    fun closeTileManager() {
+        updateOnMain { it.copy(managingTileKey = null) }
+    }
+
+    fun setArchivedTilesSheetOpen(open: Boolean) {
+        updateOnMain { it.copy(showArchivedTilesSheet = open) }
+    }
+
+    fun moveTile(tileKey: String, mode: TileMoveMode) {
+        val currentOrder = uiState.tiles.map { it.stableKey() }.toMutableList()
+        val idx = currentOrder.indexOf(tileKey)
+        if (idx < 0) return
+        val targetIdx = when (mode) {
+            TileMoveMode.FIRST -> 0
+            TileMoveMode.EARLIER -> (idx - 1).coerceAtLeast(0)
+            TileMoveMode.LATER -> (idx + 1).coerceAtMost(currentOrder.lastIndex)
+            TileMoveMode.LAST -> currentOrder.lastIndex
+        }
+        if (targetIdx == idx) return
+        val item = currentOrder.removeAt(idx)
+        currentOrder.add(targetIdx, item)
+        saveStringListPref(PREF_TILE_ORDER, currentOrder)
+        val (visible, archived) = applyMobileTilePrefs(rawBoardTiles)
+        updateOnMain { it.copy(tiles = visible, archivedTiles = archived) }
+    }
+
+    fun archiveTile(tileKey: String) {
+        val archived = loadStringListPref(PREF_TILE_ARCHIVED).toMutableList()
+        if (tileKey !in archived) archived.add(tileKey)
+        saveStringListPref(PREF_TILE_ARCHIVED, archived)
+        val (visible, archList) = applyMobileTilePrefs(rawBoardTiles)
+        updateOnMain {
+            it.copy(
+                tiles = visible,
+                archivedTiles = archList,
+                managingTileKey = null,
+                toastMessage = "Flis arkivert"
+            )
+        }
+    }
+
+    fun restoreArchivedTile(tileKey: String) {
+        val archived = loadStringListPref(PREF_TILE_ARCHIVED).filterNot { it == tileKey }
+        saveStringListPref(PREF_TILE_ARCHIVED, archived)
+        val (visible, archList) = applyMobileTilePrefs(rawBoardTiles)
+        updateOnMain {
+            it.copy(
+                tiles = visible,
+                archivedTiles = archList,
+                showArchivedTilesSheet = archList.isNotEmpty()
+            )
+        }
+    }
+
+    fun restoreAllArchivedTiles() {
+        saveStringListPref(PREF_TILE_ARCHIVED, emptyList())
+        val (visible, archList) = applyMobileTilePrefs(rawBoardTiles)
+        updateOnMain {
+            it.copy(
+                tiles = visible,
+                archivedTiles = archList,
+                showArchivedTilesSheet = false,
+                toastMessage = "Alle fliser gjenopprettet"
+            )
+        }
+    }
+
+    private fun loadStringListPref(key: String): List<String> {
+        val raw = prefs.getString(key, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "").trim()
+            if (s.isNotEmpty() && s !in out) out.add(s)
+        }
+        return out
+    }
+
+    private fun saveStringListPref(key: String, values: List<String>) {
+        val arr = JSONArray()
+        values.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun recordRecentZone(mac: String): List<String> {
+        val clean = mac.trim()
+        val current = loadStringListPref(PREF_RECENT_ZONES)
+        if (clean.isEmpty()) return current
+        val updated = (listOf(clean) + current.filterNot { it == clean }).take(12)
+        saveStringListPref(PREF_RECENT_ZONES, updated)
+        return updated
+    }
+
+    private fun applyMobileTilePrefs(raw: List<BoardTile>): Pair<List<BoardTile>, List<BoardTile>> {
+        if (raw.isEmpty()) return emptyList<BoardTile>() to emptyList()
+        val deduped = LinkedHashMap<String, BoardTile>()
+        for (tile in raw) {
+            val k = tile.stableKey()
+            if (!deduped.containsKey(k)) {
+                deduped[k] = tile
+            }
+        }
+        val archivedKeys = loadStringListPref(PREF_TILE_ARCHIVED).toSet()
+        val orderKeys = loadStringListPref(PREF_TILE_ORDER)
+        val orderPos = orderKeys.withIndex().associate { it.value to it.index }
+
+        val visible = mutableListOf<BoardTile>()
+        val archived = mutableListOf<BoardTile>()
+        for ((k, tile) in deduped) {
+            if (k in archivedKeys) archived.add(tile) else visible.add(tile)
+        }
+        val sortedVisible = if (orderPos.isEmpty()) {
+            visible
+        } else {
+            visible.withIndex()
+                .sortedWith(compareBy({ orderPos[it.value.stableKey()] ?: (orderPos.size + it.index) }, { it.index }))
+                .map { it.value }
+        }
+        return sortedVisible to archived
+    }
+
+    // ---------- Musikk (TIDAL / Bibliotek / Spotify) ----------
+
+    fun selectMusicApp(cmd: String) {
+        updateOnMain {
+            it.copy(
+                activeMusicAppCmd = cmd,
+                musicBreadcrumbs = emptyList(),
+                musicSearchQuery = "",
+                selectedAlbum = null,
+                selectedAlbumTracks = emptyList(),
+                selectedArtist = null,
+                isArtistLoading = false,
+                isMusicLoading = true
+            )
+        }
+        if (!lastTunnelConnected) return
+        if (cmd == LIBRARY_APP_CMD) {
+            if (uiState.libraryViewMode == LibraryViewMode.ARTISTS) {
+                ioExecutor.execute { loadLibraryArtists(search = null, scope = uiState.libraryScope) }
+            } else {
+                ioExecutor.execute { loadLibraryAlbums(search = null, sort = uiState.librarySort, scope = uiState.libraryScope) }
+            }
+        } else if (cmd == LISTEN_LATER_APP_CMD) {
+            ioExecutor.execute { loadListenLater(refresh = false) }
+        } else {
+            ioExecutor.execute { loadMusicBrowser(cmd, null, null) }
+        }
+    }
+
+    fun openMusicFolder(item: BrowserItem) {
+        val cmd = uiState.activeMusicAppCmd.ifBlank { return }
+        if (cmd == LIBRARY_APP_CMD) return
+        val crumbs = uiState.musicBreadcrumbs + MusicBreadcrumb(item.id, item.name, item.isAudio)
+        updateOnMain { it.copy(musicBreadcrumbs = crumbs, isMusicLoading = true) }
+        ioExecutor.execute { loadMusicBrowser(cmd, item.id, null) }
+    }
+
+    fun openLibraryAlbum(album: AlbumSummary) {
+        updateOnMain {
+            it.copy(
+                selectedAlbum = album,
+                selectedAlbumTracks = emptyList(),
+                isAlbumTracksLoading = true
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            val tracks = runCatching { rpc.fetchAlbumTracks(album.id) }.getOrElse { emptyList() }
+            if (tracks.isEmpty()) {
+                updateOnMain { cur ->
+                    cur.copy(
+                        recentAlbums = cur.recentAlbums.filterNot { it.id == album.id },
+                        libraryAlbums = cur.libraryAlbums.filterNot { it.id == album.id },
+                        selectedAlbum = null,
+                        selectedAlbumTracks = emptyList(),
+                        isAlbumTracksLoading = false,
+                        toastMessage = "Tomt eller sperret album skjult"
+                    )
+                }
+            } else {
+                updateOnMain { it.copy(selectedAlbumTracks = tracks, isAlbumTracksLoading = false) }
+            }
+        }
+    }
+
+    fun playArtistTrack(track: AlbumTrack) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        if (track.id.isBlank()) return
+        ioExecutor.execute {
+            runAction("Spiller «${track.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playLibraryTrackId(mac, track.id)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun openTidalSearchFor(query: String) {
+        val clean = query.trim()
+        val tidalCmd = uiState.musicApps
+            .firstOrNull { it.cmd.contains("tidal", ignoreCase = true) || it.name.contains("tidal", ignoreCase = true) }
+            ?.cmd ?: "tidal"
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                activeMusicAppCmd = tidalCmd,
+                musicSearchQuery = clean,
+                musicBreadcrumbs = emptyList(),
+                selectedAlbum = null,
+                selectedArtist = null,
+                isMusicLoading = true,
+                showNowPlaying = false,
+                showTrackInfoSheet = false
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { loadMusicBrowser(tidalCmd, null, clean.ifBlank { null }) }
+    }
+
+    fun openNowPlayingArtist() {
+        val np = uiState.nowPlaying
+        val artistQuery = np.artist.ifBlank { np.subtitle }.trim()
+        updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false) }
+        if (artistQuery.isBlank() && np.artistId.isBlank()) return
+
+        when (np.source) {
+            "storytel" -> {
+                if (!uiState.hasStorytel) return
+                updateOnMain { it.copy(activeTab = RoonTab.STORYTEL) }
+                searchStorytelExplore(artistQuery)
+            }
+            "pocket" -> {
+                updateOnMain { it.copy(activeTab = RoonTab.PODKASTER) }
+                if (!lastTunnelConnected) return
+                ioExecutor.execute {
+                    ensurePocketLoaded(force = false)
+                    val matched = uiState.pocketSubscriptions.firstOrNull {
+                        it.title.equals(artistQuery, ignoreCase = true) ||
+                            it.title.contains(artistQuery, ignoreCase = true)
+                    }
+                    if (matched != null) {
+                        openPocketSubscription(matched)
+                    }
+                }
+            }
+            "nrk_prog", "nrk_live" -> {
+                val query = np.channel.takeIf { np.source == "nrk_prog" && it.isNotBlank() }
+                updateOnMain { it.copy(activeTab = RoonTab.NRK) }
+                if (query != null) {
+                    openNrkSeries(query, artistQuery)
+                } else {
+                    searchNrk(artistQuery)
+                }
+            }
+            else -> {
+                updateOnMain {
+                    it.copy(
+                        activeTab = RoonTab.MUSIKK_TIDAL,
+                        activeMusicAppCmd = LIBRARY_APP_CMD,
+                        selectedAlbum = null,
+                        selectedArtist = ArtistDetail(name = artistQuery, artistId = np.artistId),
+                        isArtistLoading = true
+                    )
+                }
+                if (!lastTunnelConnected) return
+                ioExecutor.execute {
+                    val detail = rpc.fetchArtistDetail(np.artistId, artistQuery, scope = LibrarySourceScope.ALL)
+                    if (detail.albums.isEmpty() && detail.tracks.isEmpty()) {
+                        val hasTidal = uiState.musicApps.any { it.cmd.contains("tidal", ignoreCase = true) }
+                        if (hasTidal) {
+                            openTidalSearchFor(artistQuery)
+                            return@execute
+                        }
+                    }
+                    updateOnMain { it.copy(selectedArtist = detail, isArtistLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun openNowPlayingAlbum() {
+        val np = uiState.nowPlaying
+        updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false) }
+        if (np.chapters.isNotEmpty() && LyrionFormatters.isSpokenWordSource(np.source)) {
+            updateOnMain { it.copy(showNowPlaying = true, showChaptersSheet = true) }
+            return
+        }
+        when (np.source) {
+            "storytel" -> selectTab(RoonTab.STORYTEL)
+            "pocket" -> openNowPlayingArtist()
+            "nrk_prog" -> {
+                val q = np.channel.ifBlank { np.artist.ifBlank { np.title } }
+                updateOnMain { it.copy(activeTab = RoonTab.NRK) }
+                if (np.channel.isNotBlank()) openNrkSeries(np.channel, np.artist) else searchNrk(q)
+            }
+            "nrk_live" -> selectTab(RoonTab.NRK)
+            else -> {
+                val albumTitle = np.album.trim()
+                if (np.albumId.isBlank() && albumTitle.isBlank()) return
+                if (!lastTunnelConnected) return
+                updateOnMain {
+                    it.copy(
+                        activeTab = RoonTab.MUSIKK_TIDAL,
+                        activeMusicAppCmd = LIBRARY_APP_CMD,
+                        selectedArtist = null,
+                        isMusicLoading = true
+                    )
+                }
+                ioExecutor.execute {
+                    val found = rpc.findLibraryAlbum(np.albumId, albumTitle, np.artist)
+                    if (found != null) {
+                        updateOnMain { it.copy(isMusicLoading = false) }
+                        openLibraryAlbum(found)
+                    } else {
+                        val q = listOf(np.artist, albumTitle).filter { it.isNotBlank() }.joinToString(" ")
+                        openTidalSearchFor(q.ifBlank { np.title })
+                    }
+                }
+            }
+        }
+    }
+
+    fun playLibraryAlbumTrack(album: AlbumSummary, trackIndexZeroBased: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Spiller «${album.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playTrackInAlbum(mac, album.id, trackIndexZeroBased)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun hasMusicBack(): Boolean {
+        return uiState.selectedAlbum != null ||
+            uiState.selectedArtist != null ||
+            uiState.musicBreadcrumbs.isNotEmpty() ||
+            uiState.musicSearchQuery.isNotEmpty()
+    }
+
+    fun navigateMusicBack(): Boolean {
+        if (uiState.selectedAlbum != null) {
+            updateOnMain { it.copy(selectedAlbum = null, selectedAlbumTracks = emptyList()) }
+            return true
+        }
+        if (uiState.selectedArtist != null) {
+            updateOnMain { it.copy(selectedArtist = null, isArtistLoading = false) }
+            return true
+        }
+        val crumbs = uiState.musicBreadcrumbs
+        if (crumbs.isNotEmpty()) {
+            val newCrumbs = crumbs.dropLast(1)
+            val cmd = uiState.activeMusicAppCmd.ifBlank { return false }
+            updateOnMain { it.copy(musicBreadcrumbs = newCrumbs, isMusicLoading = true) }
+            val fallbackSearch = if (newCrumbs.isEmpty()) uiState.musicSearchQuery.ifBlank { null } else null
+            ioExecutor.execute { loadMusicBrowser(cmd, newCrumbs.lastOrNull()?.itemId, fallbackSearch) }
+            return true
+        }
+        if (uiState.musicSearchQuery.isNotEmpty()) {
+            searchMusic("")
+            return true
+        }
+        return false
+    }
+
+    fun searchMusic(query: String) {
+        val cmd = uiState.activeMusicAppCmd.ifBlank { return }
+        val clean = query.trim()
+        updateOnMain {
+            it.copy(
+                musicSearchQuery = clean,
+                isMusicLoading = true,
+                musicBreadcrumbs = emptyList(),
+                selectedAlbum = null,
+                selectedArtist = null
+            )
+        }
+        if (cmd == LIBRARY_APP_CMD) {
+            if (uiState.libraryViewMode == LibraryViewMode.ARTISTS) {
+                updateOnMain { it.copy(libraryAlbums = emptyList(), isMusicLoading = false, isLibraryArtistsLoading = true) }
+                ioExecutor.execute { loadLibraryArtists(clean.ifBlank { null }, uiState.libraryScope) }
+            } else {
+                updateOnMain { it.copy(libraryArtists = emptyList()) }
+                ioExecutor.execute { loadLibraryAlbums(clean.ifBlank { null }, uiState.librarySort, uiState.libraryScope) }
+            }
+        } else if (cmd == LISTEN_LATER_APP_CMD) {
+            updateOnMain { it.copy(isMusicLoading = false) }
+        } else {
+            ioExecutor.execute { loadMusicBrowser(cmd, null, clean.ifBlank { null }) }
+        }
+    }
+
+    fun playMusicItem(item: BrowserItem) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val cmd = uiState.activeMusicAppCmd.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter ${item.name}…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playXmlItem(mac, cmd, item.id)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun playCurrentMusicFolder() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val cmd = uiState.activeMusicAppCmd.ifBlank { return }
+        val parent = uiState.musicBreadcrumbs.lastOrNull() ?: return
+        val itemId = parent.itemId ?: return
+        ioExecutor.execute {
+            runAction("Spiller «${parent.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playXmlItem(mac, cmd, itemId)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    // ---------- NRK Radio ----------
+
+    fun switchNrkSubTab(subTab: NrkSubTab) {
+        updateOnMain {
+            it.copy(
+                nrkSubTab = subTab,
+                nrkSeriesDetail = null,
+                nrkSearchHits = null
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { ensureNrkLoaded() }
+    }
+
+    fun openNrkCategoryPage(page: NrkCategoryPage) {
+        updateOnMain {
+            it.copy(
+                nrkSubTab = NrkSubTab.EXPLORE,
+                nrkOpenPageId = page.id,
+                nrkOpenPageTitle = page.title,
+                nrkPageItems = emptyList(),
+                nrkSeriesDetail = null,
+                isNrkLoading = true
+            )
+        }
+        ioExecutor.execute {
+            val items = runCatching { rpc.fetchNrkPageItems(page.id) }.getOrElse { emptyList() }
+            updateOnMain { it.copy(nrkPageItems = items, isNrkLoading = false) }
+        }
+    }
+
+    fun openNrkSeries(ref: String, fallbackTitle: String = "") {
+        updateOnMain { it.copy(isNrkLoading = true) }
+        ioExecutor.execute {
+            val detail = runCatching { rpc.fetchNrkSeries(ref) }.getOrNull()
+            updateOnMain { cur ->
+                cur.copy(
+                    nrkSeriesDetail = detail ?: NrkSeriesDetail(
+                        id = ref,
+                        title = fallbackTitle.ifBlank { ref },
+                        episodes = emptyList()
+                    ),
+                    isNrkLoading = false
+                )
+            }
+        }
+    }
+
+    fun playNrkEpisode(ep: NrkEpisode) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter «${ep.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playNrkEpisode(mac, ep.podRef, ep.id, latest = false)
+                updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun playNrkSearchHit(hit: NrkSearchHit) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        when (hit.kind) {
+            "channel" -> {
+                ioExecutor.execute {
+                    runAction("Starter ${hit.title}…") {
+                        ensurePhonePlayerReadyIfSelected(mac)
+                        rpc.playNrkLive(mac, hit.id)
+                        updateOnMain { it.copy(undoPosSec = null) }
+                        refreshBoardAndStatus(mac)
+                    }
+                }
+            }
+            "episode" -> {
+                ioExecutor.execute {
+                    runAction("Starter «${hit.title}»…") {
+                        ensurePhonePlayerReadyIfSelected(mac)
+                        rpc.playNrkEpisode(mac, "", hit.id, latest = false)
+                        updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                        refreshBoardAndStatus(mac)
+                    }
+                }
+            }
+            else -> {
+                val ref = if (hit.kind == "series") "serie:${hit.id}" else hit.id
+                openNrkSeries(ref, hit.title)
+            }
+        }
+    }
+
+    fun searchNrk(query: String) {
+        val clean = query.trim()
+        updateOnMain { it.copy(nrkSearchQuery = clean, nrkSeriesDetail = null) }
+        if (clean.isEmpty()) {
+            updateOnMain { it.copy(nrkSearchHits = null) }
+            return
+        }
+        if (!lastTunnelConnected) return
+        updateOnMain { it.copy(isNrkLoading = true) }
+        ioExecutor.execute {
+            val hits = runCatching { rpc.searchNrk(clean) }.getOrElse { emptyList() }
+            updateOnMain { it.copy(nrkSearchHits = hits, isNrkLoading = false) }
+        }
+    }
+
+    fun hasNrkBack(): Boolean {
+        return uiState.nrkSeriesDetail != null || uiState.nrkSearchHits != null || uiState.nrkOpenPageId != null
+    }
+
+    fun navigateNrkBack(): Boolean {
+        if (uiState.nrkSeriesDetail != null) {
+            updateOnMain { it.copy(nrkSeriesDetail = null) }
+            return true
+        }
+        if (uiState.nrkSearchHits != null) {
+            updateOnMain { it.copy(nrkSearchHits = null, nrkSearchQuery = "") }
+            return true
+        }
+        if (uiState.nrkOpenPageId != null) {
+            updateOnMain { it.copy(nrkOpenPageId = null, nrkOpenPageTitle = "", nrkPageItems = emptyList()) }
+            return true
+        }
+        return false
+    }
+
+    // ---------- Storytel ----------
+
+    fun switchStorytelSubTab(subTab: StorytelSubTab) {
+        updateOnMain { it.copy(storytelSubTab = subTab) }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            if (subTab == StorytelSubTab.SHELF) {
+                ensureStorytelLoaded(force = false)
+            } else {
+                ensureStorytelExploreLoaded()
+            }
+        }
+    }
+
+    fun openStorytelFolder(item: BrowserItem) {
+        val crumbs = uiState.storytelBreadcrumbs + MusicBreadcrumb(item.id, item.name, item.isAudio)
+        updateOnMain { it.copy(storytelBreadcrumbs = crumbs, isStorytelExploreLoading = true) }
+        ioExecutor.execute { loadStorytelExplore(item.id, null) }
+    }
+
+    fun searchStorytelExplore(query: String) {
+        val clean = query.trim()
+        updateOnMain {
+            it.copy(
+                storytelSearchQuery = clean,
+                storytelSubTab = StorytelSubTab.EXPLORE,
+                storytelBreadcrumbs = emptyList(),
+                isStorytelExploreLoading = true
+            )
+        }
+        ioExecutor.execute { loadStorytelExplore(null, clean.ifBlank { null }) }
+    }
+
+    fun playStorytelBrowserItem(item: BrowserItem) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter «${item.name}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playXmlItem(mac, "trmstorytel", item.id)
+                updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun hasStorytelBack(): Boolean {
+        return uiState.storytelBreadcrumbs.isNotEmpty() ||
+            uiState.storytelSearchQuery.isNotEmpty() ||
+            uiState.storytelSubTab == StorytelSubTab.EXPLORE
+    }
+
+    fun navigateStorytelBack(): Boolean {
+        val crumbs = uiState.storytelBreadcrumbs
+        if (crumbs.isNotEmpty()) {
+            val newCrumbs = crumbs.dropLast(1)
+            updateOnMain { it.copy(storytelBreadcrumbs = newCrumbs, isStorytelExploreLoading = true) }
+            val fallbackSearch = if (newCrumbs.isEmpty()) uiState.storytelSearchQuery.ifBlank { null } else null
+            ioExecutor.execute { loadStorytelExplore(newCrumbs.lastOrNull()?.itemId, fallbackSearch) }
+            return true
+        }
+        if (uiState.storytelSearchQuery.isNotEmpty()) {
+            searchStorytelExplore("")
+            return true
+        }
+        if (uiState.storytelSubTab == StorytelSubTab.EXPLORE) {
+            switchStorytelSubTab(StorytelSubTab.SHELF)
+            return true
+        }
+        return false
+    }
+
+    // ---------- Pocket Casts ----------
+
+    fun switchPocketTab(tab: String) {
+        updateOnMain {
+            it.copy(
+                pocketTab = tab,
+                selectedPocketSub = null,
+                pocketSubEpisodes = emptyList(),
+                isPocketLoading = true
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { ensurePocketLoaded(force = true) }
+    }
+
+    fun reloadPocketNow() {
+        if (!lastTunnelConnected) return
+        updateOnMain { it.copy(isPocketLoading = true) }
+        ioExecutor.execute { ensurePocketLoaded(force = true) }
+    }
+
+    fun openPocketSubscription(sub: PocketSubscription) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        updateOnMain {
+            it.copy(
+                selectedPocketSub = sub,
+                pocketSubEpisodes = emptyList(),
+                isPocketLoading = true
+            )
+        }
+        ioExecutor.execute {
+            val eps = runCatching { rpc.fetchPocketPodcastEpisodes(mac, sub.uuid, sub.title) }.getOrElse { emptyList() }
+            updateOnMain { it.copy(pocketSubEpisodes = eps, isPocketLoading = false) }
+        }
+    }
+
+    fun hasPocketBack(): Boolean = uiState.selectedPocketSub != null
+
+    fun navigatePocketBack(): Boolean {
+        if (uiState.selectedPocketSub == null) return false
+        updateOnMain { it.copy(selectedPocketSub = null, pocketSubEpisodes = emptyList()) }
+        return true
+    }
+
+    fun markPocketDone() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Markerer episode som ferdig…") {
+                rpc.markPocketEpisodeDone(mac)
+                updateOnMain { it.copy(showNowPlaying = false) }
+                refreshStatusOnly(mac)
+                ensurePocketLoaded(force = true)
+            }
+        }
+    }
+
+    // ---------- Avspilling & Transport ----------
+
+    fun playTile(tile: BoardTile) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        when (tile.kind) {
+            "app" -> when (tile.ref.lowercase()) {
+                "nrk" -> selectTab(RoonTab.NRK)
+                "horespill" -> {
+                    selectTab(RoonTab.NRK)
+                    openNrkCategoryPage(NrkCategoryPage(id = "hoerespill", title = "Lyddrama"))
+                }
+                "storytel" -> selectTab(RoonTab.STORYTEL)
+                "pocket" -> selectTab(RoonTab.PODKASTER)
+                else -> Unit
+            }
+            "lms_app" -> {
+                val cmd = when {
+                    tile.ref.equals("tidal", true) -> "tidal"
+                    tile.ref.equals("spotty", true) -> "spotty"
+                    else -> tile.ref.lowercase()
+                }
+                updateOnMain { it.copy(activeTab = RoonTab.MUSIKK_TIDAL) }
+                selectMusicApp(cmd)
+            }
+            "roon_listen_later" -> {
+                updateOnMain { it.copy(activeTab = RoonTab.MUSIKK_TIDAL) }
+                selectMusicApp(LISTEN_LATER_APP_CMD)
+            }
+            else -> ioExecutor.execute {
+                runAction("Starter ${tile.name}…") {
+                    ensurePhonePlayerReadyIfSelected(mac)
+                    rpc.playTile(mac, tile)
+                    updateOnMain { it.copy(undoPosSec = null) }
+                    refreshBoardAndStatus(mac)
+                }
+            }
+        }
+    }
+
+    fun transferPlaybackToZone(toMac: String) {
+        val fromMac = uiState.selectedMac
+        if (fromMac.isBlank() || toMac.isBlank() || fromMac == toMac || uiState.isTransferringZone) return
+        val targetName = uiState.players.firstOrNull { it.id == toMac }?.name ?: "ny sone"
+        updateOnMain { it.copy(isTransferringZone = true) }
+        ioExecutor.execute {
+            try {
+                rpc.transferPlayback(fromMac, toMac)
+                prefs.edit().putString("selected_mac", toMac).apply()
+                val recent = recordRecentZone(toMac)
+                val phoneMac = phoneVirtualMacProvider()
+                updateOnMain { cur ->
+                    cur.copy(
+                        selectedMac = toMac,
+                        recentZoneMacs = recent,
+                        players = sortPlayersByRecency(cur.players, toMac, recent, phoneMac),
+                        showZoneSheet = false,
+                        isTransferringZone = false,
+                        undoPosSec = null,
+                        toastMessage = "Overførte avspilling til $targetName"
+                    )
+                }
+                refreshBoardAndStatus(toMac)
+                onSelectedZoneSwitched(toMac)
+                refreshPlayers()
+            } catch (e: Throwable) {
+                updateOnMain {
+                    it.copy(
+                        isTransferringZone = false,
+                        toastMessage = "Kunne ikke overføre: ${e.message ?: "ukjent feil"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun playStorytelBook(book: StorytelBook) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter «${book.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playStorytelBook(mac, book.id)
+                updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun playPocketEpisode(ep: PocketEpisode) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter «${ep.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playPocketEpisode(mac, ep)
+                updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun playNrkChannel(ch: NrkChannel) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Starter ${ch.name}…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playNrkLive(mac, ch.id)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    private fun queueToast(mode: QueueMode, title: String) = when (mode) {
+        QueueMode.PLAY -> "Spiller «$title»…"
+        QueueMode.NEXT -> "«$title» spilles neste"
+        QueueMode.END -> "«$title» lagt i køen"
+    }
+
+    fun queueAlbum(album: AlbumSummary, mode: QueueMode) {
+        if (mode == QueueMode.PLAY) return playAlbum(album)
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction(queueToast(mode, album.title)) {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.queueAlbum(mac, album.id, mode)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun queueAlbumTrack(album: AlbumSummary, trackIndexZeroBased: Int, track: AlbumTrack, mode: QueueMode) {
+        if (mode == QueueMode.PLAY) return playLibraryAlbumTrack(album, trackIndexZeroBased)
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction(queueToast(mode, track.title)) {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.queueTrack(mac, album.id, track.id, mode)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun queueMusicItem(item: BrowserItem, mode: QueueMode) {
+        if (mode == QueueMode.PLAY) return playMusicItem(item)
+        val mac = uiState.selectedMac.ifBlank { return }
+        val cmd = uiState.activeMusicAppCmd.ifBlank { return }
+        ioExecutor.execute {
+            runAction(queueToast(mode, item.name)) {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.queueXmlItem(mac, cmd, item.id, mode)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    /** Listen Later: åpne albumsiden (låtliste, spill/spill neste/legg i kø) i stedet for å spille med en gang. */
+    fun openListenLater(item: RoonListenLaterItem) {
+        ioExecutor.execute {
+            updateOnMain { it.copy(toastMessage = "Åpner «${item.title}»…") }
+            val album = runCatching { rpc.findListenLaterAlbum(item) }.getOrNull()
+            if (album != null) {
+                updateOnMain { it.copy(toastMessage = null) }
+                mainHandler.post { openOverviewRecentAlbum(album) }
+            } else {
+                val q = listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+                updateOnMain { it.copy(toastMessage = "Fant ikke albumet i biblioteket – søker i TIDAL") }
+                mainHandler.post { openTidalSearchFor(q.ifBlank { item.title }) }
+            }
+        }
+    }
+
+    fun playAlbum(album: AlbumSummary) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction("Spiller «${album.title}»…") {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playAlbum(mac, album.id)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        transportExecutor.execute {
+            runCatching {
+                rpc.jumpToQueueIndex(mac, index)
+                updateOnMain { it.copy(showQueueSheet = false, undoPosSec = null) }
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val phoneMac = phoneVirtualMacProvider()
+        val isLocalPhone = phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)
+        if (isLocalPhone) {
+            val currentlyPlaying = uiState.nowPlaying.mode == "play" || isPhonePlayerPlayingProvider()
+            updateOnMain { cur ->
+                cur.copy(nowPlaying = cur.nowPlaying.copy(mode = if (currentlyPlaying) "pause" else "play"))
+            }
+            if (currentlyPlaying) {
+                onLocalPhoneSetPause(true)
+                transportExecutor.execute {
+                    runCatching { Thread.sleep(450L) }
+                    refreshStatusOnly(mac)
+                }
+            } else {
+                onLocalPhoneSetPause(false)
+                transportExecutor.execute {
+                    runCatching { Thread.sleep(450L) }
+                    refreshStatusOnly(mac)
+                }
+            }
+            return
+        }
+
+        val currentlyPlaying = uiState.nowPlaying.mode == "play"
+        val nextSnap = uiState.nowPlaying.copy(mode = if (currentlyPlaying) "pause" else "play")
+        updateOnMain { cur ->
+            cur.copy(nowPlaying = nextSnap)
+        }
+        notifyZoneSnapshot(mac, nextSnap, uiState.maxVol)
+        transportExecutor.execute {
+            runCatching {
+                rpc.setExplicitPause(mac, pause = currentlyPlaying)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun stopPlayback() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val phoneMac = phoneVirtualMacProvider()
+        val isLocalPhone = phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)
+        val nextSnap = uiState.nowPlaying.copy(mode = "stop")
+        updateOnMain {
+            it.copy(
+                showNowPlaying = false,
+                nowPlaying = nextSnap
+            )
+        }
+        if (isLocalPhone && isPhonePlayerEnabledProvider()) {
+            onLocalPhoneStop()
+            return
+        }
+        notifyZoneSnapshot(mac, nextSnap, uiState.maxVol)
+        transportExecutor.execute {
+            runCatching {
+                rpc.stopPlayback(mac)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun skipTrack(delta: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        transportExecutor.execute {
+            runCatching {
+                rpc.skipTrack(mac, delta)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun togglePower() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val next = !uiState.nowPlaying.power
+        transportExecutor.execute {
+            runCatching {
+                rpc.setPower(mac, next)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun setVolume(target: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val maxV = uiState.maxVol
+        val clamped = target.coerceIn(0, maxV)
+        val nextSnap = uiState.nowPlaying.copy(volume = clamped)
+        updateOnMain { it.copy(nowPlaying = nextSnap) }
+        notifyZoneSnapshot(mac, nextSnap, maxV)
+        transportExecutor.execute {
+            runCatching { rpc.setVolume(mac, clamped, maxV) }
+        }
+    }
+
+    fun adjustVolumeDelta(delta: Int, showHud: Boolean = false) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val np = uiState.nowPlaying
+        val next = (np.volume + delta).coerceIn(0, uiState.maxVol)
+        val atCap = delta > 0 && np.volume >= uiState.maxVol && uiState.maxVol < 100
+        if (atCap && !showHud) {
+            updateOnMain { it.copy(toastMessage = "Volumsperre: maks ${uiState.maxVol} %") }
+        }
+        val nextSnap = np.copy(volume = next)
+        updateOnMain { it.copy(nowPlaying = nextSnap) }
+        if (showHud) {
+            showVolumeHud(volume = next, isAtCap = atCap, isLocalPhone = false)
+        }
+        notifyZoneSnapshot(mac, nextSnap, uiState.maxVol)
+        transportExecutor.execute {
+            runCatching { rpc.setVolume(mac, next, uiState.maxVol) }
+        }
+    }
+
+    fun showVolumeHud(
+        volume: Int = uiState.nowPlaying.volume,
+        isAtCap: Boolean = false,
+        isLocalPhone: Boolean = false
+    ) {
+        val zoneName = if (isLocalPhone) {
+            "Denne telefonen"
+        } else {
+            uiState.selectedPlayer?.name?.takeIf { it.isNotBlank() } ?: "Aktiv sone"
+        }
+        val safeMax = uiState.maxVol.coerceIn(10, 100)
+        val clamped = volume.coerceIn(0, safeMax)
+        val seq = ++volumeHudSeq
+        updateOnMain { cur ->
+            cur.copy(
+                volumeHud = VolumeHudState(
+                    zoneName = zoneName,
+                    volume = clamped,
+                    maxVol = safeMax,
+                    isAtCap = isAtCap,
+                    isLocalPhone = isLocalPhone,
+                    triggerSeq = seq
+                )
+            )
+        }
+        volumeHudFuture?.cancel(false)
+        volumeHudFuture = scheduler.schedule({
+            updateOnMain { cur ->
+                if (cur.volumeHud?.triggerSeq == seq) {
+                    cur.copy(volumeHud = null)
+                } else {
+                    cur
+                }
+            }
+        }, 1800L, TimeUnit.MILLISECONDS)
+    }
+
+    fun onExternalRemoteVolumeSynced(mac: String, newVol: Int) {
+        updateOnMain { cur ->
+            if (!cur.selectedMac.equals(mac, ignoreCase = true)) return@updateOnMain cur
+            val clamped = newVol.coerceIn(0, cur.maxVol)
+            cur.copy(nowPlaying = cur.nowPlaying.copy(volume = clamped))
+        }
+    }
+
+    private fun notifyZoneSnapshot(mac: String, snap: NowPlayingState, maxVol: Int) {
+        val phoneMac = phoneVirtualMacProvider()
+        if (phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)) {
+            onPhoneSnapshotUpdated(mac, snap, maxVol)
+            return
+        }
+        val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
+            ?.name
+            ?.takeIf { it.isNotBlank() }
+            ?: "Lyrion-sone"
+        onRemoteSnapshotUpdated(mac, zoneName, snap, maxVol)
+    }
+
+    fun dismissUndoSeek() {
+        undoClearFuture?.cancel(false)
+        undoClearFuture = null
+        updateOnMain { it.copy(undoPosSec = null) }
+    }
+
+    fun seekTo(targetSec: Int, recordUndo: Boolean = true) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val np = uiState.nowPlaying
+        val prev = np.posSec
+        val safeTarget = targetSec.coerceIn(0, if (np.durationSec > 0) np.durationSec else Int.MAX_VALUE)
+        val isLargeJump = recordUndo && kotlin.math.abs(safeTarget - prev) >= 60
+        updateOnMain {
+            it.copy(
+                undoPosSec = if (isLargeJump) prev else it.undoPosSec,
+                nowPlaying = it.nowPlaying.copy(posSec = safeTarget)
+            )
+        }
+        if (isLargeJump) {
+            undoClearFuture?.cancel(false)
+            undoClearFuture = scheduler.schedule({
+                updateOnMain { it.copy(undoPosSec = null) }
+            }, 8L, TimeUnit.SECONDS)
+        }
+        transportExecutor.execute {
+            runCatching {
+                rpc.seekPosition(mac, posSec = safeTarget)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun jumpChapterDelta(deltaChapters: Int) {
+        val np = uiState.nowPlaying
+        val chapters = np.chapters
+        if (chapters.isEmpty()) {
+            seekTo(np.posSec + (deltaChapters * 300))
+            return
+        }
+        val cur = LyrionFormatters.findCurrentChapter(chapters, np.posSec)
+        val idx = chapters.indexOf(cur).coerceAtLeast(0)
+        val targetIdx = if (deltaChapters < 0 && cur != null && np.posSec - cur.startSec > 8) {
+            idx
+        } else {
+            (idx + deltaChapters).coerceIn(0, chapters.lastIndex)
+        }
+        seekTo(chapters[targetIdx].startSec)
+    }
+
+    fun undoLastSeek() {
+        val prev = uiState.undoPosSec ?: return
+        dismissUndoSeek()
+        seekTo(prev, recordUndo = false)
+    }
+
+    fun seekLiveLag(newLagSec: Int, fromStart: Boolean = false) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        transportExecutor.execute {
+            runCatching {
+                if (fromStart) {
+                    rpc.playNrkLive(mac, uiState.nowPlaying.channel, fromStart = true)
+                } else {
+                    rpc.seekPosition(mac, lagSec = newLagSec.coerceIn(0, 10_590))
+                }
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun buildSignalPath(tunnelState: TunnelState): List<SignalPathNode> {
+        val st = uiState
+        val np = st.nowPlaying
+        val player = st.selectedPlayer
+        val phoneMac = phoneVirtualMacProvider()
+        val isPhoneZone = phoneMac.isNotBlank() && player?.id == phoneMac
+        val sourceLabel = when (np.source) {
+            "storytel" -> "Storytel Lydbok"
+            "pocket" -> "Pocket Casts"
+            "nrk_live", "nrk_prog" -> "NRK Radio"
+            else -> np.badge.ifBlank { "Lyrion / TIDAL" }
+        }
+        val transportDetail = when (tunnelState) {
+            is TunnelState.ConnectedLan -> "Direkte hjemme-LAN"
+            is TunnelState.ConnectedSsh -> "Kryptert Ed25519 SSH-tunnel via LocalRouter"
+            else -> "Kobler til RallarMekk…"
+        }
+        return listOf(
+            SignalPathNode(
+                title = "Kilde: $sourceLabel",
+                detail = np.audioFormatLabel.ifBlank { "Standard strøm" },
+                isHighlight = true
+            ),
+            SignalPathNode(
+                title = "Server: Lyrion Music Server (RallarMekk)",
+                detail = "Bit-presis / Lyrion HTTP-proxy (:9000)"
+            ),
+            SignalPathNode(
+                title = "Transportvei",
+                detail = transportDetail,
+                isEncrypted = tunnelState is TunnelState.ConnectedSsh
+            ),
+            SignalPathNode(
+                title = if (isPhoneZone) {
+                    "Utgang: ${player?.name ?: "Denne telefonen"} (Denne telefonen)"
+                } else {
+                    "Utgang: ${player?.name ?: "Ingen spiller valgt"}"
+                },
+                detail = if (isPhoneZone) {
+                    listOfNotNull(
+                        "Innebygd Squeezelite · AAudio SHARED",
+                        if (np.power) "På · Volum ${np.volume} %" else "Standby"
+                    ).joinToString(" · ")
+                } else {
+                    listOfNotNull(
+                        player?.modelName?.takeIf { it.isNotBlank() },
+                        if (np.power) "På · Volum ${np.volume} %" else "Standby"
+                    ).joinToString(" · ")
+                }
+            )
+        )
+    }
+
+    // ---------- Polling & Internal Loaders ----------
+
+    private fun pollStep() {
+        pollTickCount++
+        val curMac = uiState.selectedMac
+        if (pollTickCount % STORYTEL_CHECK_TICKS == 0) {
+            refreshStorytelSupport()
+        }
+        if (curMac.isBlank() || pollTickCount % 6 == 0) {
+            loadInitialAndActive()
+        } else {
+            refreshStatusOnly(curMac)
+        }
+    }
+
+    private fun loadInitialAndActive(forceSwitchToPhone: Boolean = false) {
+        val rawPlayers = runCatching { rpc.fetchPlayers() }.getOrElse { return }
+        val savedMac = uiState.selectedMac
+        val phoneMac = phoneVirtualMacProvider()
+        val phoneEnabled = isPhonePlayerEnabledProvider()
+        val slimBlocked = isSlimPortBlockedProvider()
+        val players = if (phoneMac.isNotBlank() && !slimBlocked &&
+            rawPlayers.none { it.id.equals(phoneMac, ignoreCase = true) }
+        ) {
+            rawPlayers + LyrionPlayer(
+                id = phoneMac,
+                name = phonePlayerNameProvider().ifBlank { "Denne telefonen" },
+                model = "squeezelite",
+                modelName = "Denne telefonen",
+                connected = phoneEnabled,
+                power = phoneEnabled,
+                isPlaying = false
+            )
+        } else {
+            rawPlayers
+        }
+        val savedIsPhone = phoneMac.isNotBlank() && savedMac.equals(phoneMac, ignoreCase = true)
+        val isFirstResolve = !hasCompletedInitialZoneResolve
+        hasCompletedInitialZoneResolve = true
+        val autoSwitchToPhone = CarZoneSwitchPolicy.shouldAutoSwitchToPhone(
+            phoneMac = phoneMac,
+            slimPortBlocked = slimBlocked,
+            isAutomotiveOrCarMode = false,
+            newlyConnectedBluetoothAudio = false,
+            transitionedToRemoteSsh = forceSwitchToPhone,
+            isInitialProcessResolveWithBluetoothAudio = isFirstResolve && shouldAutoPreferPhoneNowProvider()
+        )
+        val mac = when {
+            autoSwitchToPhone -> phoneMac
+            CarZoneSwitchPolicy.shouldKeepSleepingPhoneSelected(savedIsPhone, slimBlocked) -> phoneMac
+            savedIsPhone -> {
+                pickFallbackRemoteZone(players, phoneMac, uiState.recentZoneMacs)?.id
+                    ?: players.firstOrNull { it.isPlaying && it.connected }?.id
+                    ?: players.firstOrNull { it.connected }?.id
+                    ?: players.firstOrNull()?.id.orEmpty()
+            }
+            else -> {
+                val chosen = players.firstOrNull { it.id.equals(savedMac, ignoreCase = true) }
+                    ?: players.firstOrNull { it.isPlaying && it.connected }
+                    ?: players.firstOrNull { it.connected }
+                    ?: players.firstOrNull()
+                chosen?.id.orEmpty()
+            }
+        }
+        val recent = if (mac.isNotBlank() && !mac.equals(savedMac, ignoreCase = true)) {
+            prefs.edit().putString("selected_mac", mac).apply()
+            recordRecentZone(mac)
+        } else {
+            loadStringListPref(PREF_RECENT_ZONES)
+        }
+        updateOnMain { cur ->
+            val effRecent = if (recent.isNotEmpty()) recent else cur.recentZoneMacs
+            cur.copy(
+                players = sortPlayersByRecency(players, mac, effRecent, phoneMac),
+                selectedMac = mac,
+                recentZoneMacs = effRecent
+            )
+        }
+        if (mac.isNotBlank()) {
+            refreshBoardAndStatus(mac)
+            if (!mac.equals(savedMac, ignoreCase = true)) {
+                onSelectedZoneSwitched(mac)
+            }
+        }
+        refreshOverviewLists()
+    }
+
+    private fun refreshPlayers() {
+        val players = runCatching { rpc.fetchPlayers() }.getOrNull() ?: return
+        val phoneMac = phoneVirtualMacProvider()
+        updateOnMain { cur ->
+            cur.copy(
+                players = sortPlayersByRecency(players, cur.selectedMac, cur.recentZoneMacs, phoneMac)
+            )
+        }
+    }
+
+    private fun refreshBoardAndStatus(mac: String) {
+        val boardPair = runCatching { rpc.fetchBoard(mac) }.getOrNull()
+        val maxVol = boardPair?.first ?: uiState.maxVol
+        if (boardPair != null) {
+            rawBoardTiles = boardPair.second
+        }
+        val (visibleTiles, archivedTiles) = applyMobileTilePrefs(rawBoardTiles)
+        var snap = runCatching { rpc.fetchPlayerSnapshot(mac, maxVol) }.getOrNull()
+        if (snap != null && snap.source == "nrk_prog" && snap.channel.isNotBlank() &&
+            (snap.artworkPath == null || snap.artworkPath.endsWith("/nrk.png"))
+        ) {
+            val resolvedArt = rpc.resolveNrkPodImage(snap.channel)
+            if (resolvedArt != null) {
+                snap = snap.copy(artworkPath = resolvedArt)
+            }
+        }
+        onMaxVolUpdated(maxVol)
+        if (snap != null) {
+            val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
+                ?.name
+                ?.takeIf { it.isNotBlank() }
+                ?: "Lyrion-sone"
+            val phoneMac = phoneVirtualMacProvider()
+            if (phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)) {
+                onPhoneSnapshotUpdated(mac, snap, maxVol)
+            } else {
+                onRemoteSnapshotUpdated(mac, zoneName, snap, maxVol)
+            }
+        }
+        updateOnMain { cur ->
+            cur.copy(
+                maxVol = maxVol,
+                tiles = if (boardPair != null) visibleTiles else cur.tiles,
+                archivedTiles = if (boardPair != null) archivedTiles else cur.archivedTiles,
+                nowPlaying = snap ?: cur.nowPlaying
+            )
+        }
+        if (boardPair != null) {
+            enrichNrkPodBoardTileImagesAsync()
+        }
+    }
+
+    private fun refreshStatusOnly(mac: String) {
+        var snap = runCatching { rpc.fetchPlayerSnapshot(mac, uiState.maxVol) }.getOrNull() ?: return
+        if (snap.source == "nrk_prog" && snap.channel.isNotBlank() &&
+            (snap.artworkPath == null || snap.artworkPath.endsWith("/nrk.png"))
+        ) {
+            val resolvedArt = rpc.resolveNrkPodImage(snap.channel)
+            if (resolvedArt != null) {
+                snap = snap.copy(artworkPath = resolvedArt)
+            }
+        }
+        val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
+            ?.name
+            ?.takeIf { it.isNotBlank() }
+            ?: "Lyrion-sone"
+        val phoneMac = phoneVirtualMacProvider()
+        if (phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)) {
+            onPhoneSnapshotUpdated(mac, snap, uiState.maxVol)
+        } else {
+            onRemoteSnapshotUpdated(mac, zoneName, snap, uiState.maxVol)
+        }
+        updateOnMain { it.copy(nowPlaying = snap) }
+    }
+
+    private fun enrichNrkPodBoardTileImagesAsync() {
+        val targets = rawBoardTiles.filter {
+            it.kind == "nrk_pod" && it.ref.isNotBlank() &&
+                (it.imagePath.isNullOrBlank() || it.imagePath.endsWith("/nrk.png"))
+        }
+        if (targets.isEmpty()) return
+        ioExecutor.execute {
+            var changed = false
+            val updated = rawBoardTiles.map { tile ->
+                if (tile.kind == "nrk_pod" && tile.ref.isNotBlank() &&
+                    (tile.imagePath.isNullOrBlank() || tile.imagePath.endsWith("/nrk.png"))
+                ) {
+                    val img = rpc.resolveNrkPodImage(tile.ref)
+                    if (img != null && img != tile.imagePath) {
+                        changed = true
+                        tile.copy(imagePath = img)
+                    } else tile
+                } else tile
+            }
+            if (changed) {
+                rawBoardTiles = updated
+                val (vis, arch) = applyMobileTilePrefs(updated)
+                updateOnMain { it.copy(tiles = vis, archivedTiles = arch) }
+            }
+        }
+    }
+
+    private fun resolveBrowseMac(): String {
+        val cur = uiState.players.firstOrNull { it.id == uiState.selectedMac && it.connected }?.id
+        return cur
+            ?: uiState.players.firstOrNull { it.connected }?.id
+            ?: uiState.selectedMac.ifBlank { phoneVirtualMacProvider() }
+    }
+
+    private fun buildMusicAppTabs(rawApps: List<LyrionAppEntry>): List<LyrionAppEntry> {
+        val tidal = mutableListOf<LyrionAppEntry>()
+        val middle = mutableListOf<LyrionAppEntry>()
+        val spotify = mutableListOf<LyrionAppEntry>()
+        for (a in rawApps) {
+            val low = "${a.cmd} ${a.name}".lowercase()
+            when {
+                low.contains("tidal") -> tidal.add(a)
+                low.contains("spotty") || low.contains("spotify") -> spotify.add(a)
+                else -> middle.add(a)
+            }
+        }
+        val lib = LyrionAppEntry(cmd = LIBRARY_APP_CMD, name = "Bibliotek", iconPath = null)
+        val listenLater = LyrionAppEntry(
+            cmd = LISTEN_LATER_APP_CMD,
+            name = "Listen Later",
+            iconPath = LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later")
+        )
+        return tidal + listOf(lib) + middle + spotify + listOf(listenLater)
+    }
+
+    private fun refreshOverviewLists() {
+        val tidalRecent = runCatching {
+            rpc.fetchRecentAlbums(18, scope = LibrarySourceScope.TIDAL_ONLY)
+        }.getOrNull()
+        val albums = if (tidalRecent != null && tidalRecent.isEmpty()) {
+            runCatching { rpc.fetchRecentAlbums(18, scope = LibrarySourceScope.ALL) }.getOrNull()
+        } else {
+            tidalRecent
+        }
+        val mac = resolveBrowseMac()
+        val apps = runCatching { rpc.fetchMusicApps(mac) }.getOrNull()?.let { buildMusicAppTabs(it) }
+        val nrk = if (uiState.nrkChannels.isEmpty()) runCatching { rpc.fetchNrkChannels() }.getOrNull() else null
+        updateOnMain { cur ->
+            val preferredCmd = cur.activeMusicAppCmd.ifBlank {
+                apps?.firstOrNull()?.cmd.orEmpty()
+            }
+            cur.copy(
+                recentAlbums = albums ?: cur.recentAlbums,
+                musicApps = apps ?: cur.musicApps,
+                activeMusicAppCmd = preferredCmd,
+                nrkChannels = nrk ?: cur.nrkChannels
+            )
+        }
+    }
+
+    fun openTidalLibraryRecent() {
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                activeMusicAppCmd = LIBRARY_APP_CMD,
+                libraryScope = LibrarySourceScope.TIDAL_ONLY,
+                libraryViewMode = LibraryViewMode.ALBUMS,
+                librarySort = "new",
+                musicBreadcrumbs = emptyList(),
+                musicSearchQuery = "",
+                selectedAlbum = null,
+                selectedAlbumTracks = emptyList(),
+                selectedArtist = null,
+                isArtistLoading = false,
+                libraryAlbums = emptyList(),
+                isMusicLoading = true
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            loadLibraryAlbums(search = null, sort = "new", scope = LibrarySourceScope.TIDAL_ONLY)
+        }
+    }
+
+    fun openOverviewRecentAlbum(album: AlbumSummary) {
+        val targetScope = if (LyrionFormatters.isTidalExtId(album.extId)) {
+            LibrarySourceScope.TIDAL_ONLY
+        } else {
+            LibrarySourceScope.ALL
+        }
+        val needGridLoad = uiState.libraryAlbums.isEmpty() || uiState.libraryScope != targetScope
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                activeMusicAppCmd = LIBRARY_APP_CMD,
+                libraryScope = targetScope,
+                libraryViewMode = LibraryViewMode.ALBUMS,
+                musicBreadcrumbs = emptyList(),
+                selectedArtist = null,
+                isMusicLoading = false
+            )
+        }
+        openLibraryAlbum(album)
+        if (lastTunnelConnected && needGridLoad) {
+            ioExecutor.execute {
+                loadLibraryAlbums(search = null, sort = uiState.librarySort, scope = targetScope)
+            }
+        }
+    }
+
+    private fun ensureMusicLoaded() {
+        val mac = resolveBrowseMac()
+        if (uiState.musicApps.isEmpty()) {
+            val apps = runCatching { rpc.fetchMusicApps(mac) }.getOrElse { emptyList() }.let { buildMusicAppTabs(it) }
+            val firstCmd = apps.firstOrNull()?.cmd.orEmpty()
+            updateOnMain {
+                it.copy(
+                    musicApps = apps,
+                    activeMusicAppCmd = it.activeMusicAppCmd.ifBlank { firstCmd }
+                )
+            }
+        }
+        val cmd = uiState.activeMusicAppCmd
+        if (cmd == LIBRARY_APP_CMD) {
+            val search = uiState.musicSearchQuery.ifBlank { null }
+            if (uiState.libraryViewMode == LibraryViewMode.ARTISTS) {
+                if (uiState.libraryArtists.isEmpty()) {
+                    loadLibraryArtists(search, uiState.libraryScope)
+                }
+            } else if (uiState.libraryAlbums.isEmpty()) {
+                loadLibraryAlbums(search, uiState.librarySort, uiState.libraryScope)
+            }
+        } else if (cmd == LISTEN_LATER_APP_CMD) {
+            if (!uiState.isListenLaterLoading && (uiState.listenLaterState.items.isEmpty() || !uiState.listenLaterState.paired)) {
+                loadListenLater(refresh = false)
+            }
+        } else if (cmd.isNotBlank() && uiState.musicItems.isEmpty() && !uiState.isMusicLoading) {
+            updateOnMain { it.copy(isMusicLoading = true) }
+            loadMusicBrowser(cmd, uiState.musicBreadcrumbs.lastOrNull()?.itemId, uiState.musicSearchQuery.ifBlank { null })
+        }
+    }
+
+    fun setLibrarySort(sort: String) {
+        val safeSort = when (sort) {
+            "artflow", "album", "yearalbum", "new" -> sort
+            else -> "new"
+        }
+        if (uiState.librarySort == safeSort && uiState.libraryAlbums.isNotEmpty()) return
+        val search = uiState.musicSearchQuery.ifBlank { null }
+        val scope = uiState.libraryScope
+        updateOnMain { it.copy(librarySort = safeSort, isMusicLoading = true) }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { loadLibraryAlbums(search, safeSort, scope) }
+    }
+
+    fun setLibraryScope(scope: LibrarySourceScope) {
+        if (uiState.libraryScope == scope) return
+        val search = uiState.musicSearchQuery.ifBlank { null }
+        val mode = uiState.libraryViewMode
+        val sort = uiState.librarySort
+        updateOnMain {
+            it.copy(
+                libraryScope = scope,
+                libraryAlbums = emptyList(),
+                libraryArtists = emptyList(),
+                isMusicLoading = mode == LibraryViewMode.ALBUMS,
+                isLibraryArtistsLoading = mode == LibraryViewMode.ARTISTS
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            if (mode == LibraryViewMode.ARTISTS) {
+                loadLibraryArtists(search, scope)
+            } else {
+                loadLibraryAlbums(search, sort, scope)
+            }
+        }
+    }
+
+    fun setLibraryViewMode(mode: LibraryViewMode) {
+        if (uiState.libraryViewMode == mode && uiState.selectedAlbum == null && uiState.selectedArtist == null) return
+        val search = uiState.musicSearchQuery.ifBlank { null }
+        val scope = uiState.libraryScope
+        val sort = uiState.librarySort
+        val needLoad = when (mode) {
+            LibraryViewMode.ARTISTS -> uiState.libraryArtists.isEmpty()
+            LibraryViewMode.ALBUMS -> uiState.libraryAlbums.isEmpty()
+        }
+        updateOnMain {
+            it.copy(
+                libraryViewMode = mode,
+                selectedAlbum = null,
+                selectedArtist = null,
+                isMusicLoading = needLoad && mode == LibraryViewMode.ALBUMS,
+                isLibraryArtistsLoading = needLoad && mode == LibraryViewMode.ARTISTS
+            )
+        }
+        if (!lastTunnelConnected || !needLoad) return
+        ioExecutor.execute {
+            if (mode == LibraryViewMode.ARTISTS) {
+                loadLibraryArtists(search, scope)
+            } else {
+                loadLibraryAlbums(search, sort, scope)
+            }
+        }
+    }
+
+    fun openLibraryArtist(item: LibraryArtistItem) {
+        val scope = uiState.libraryScope
+        updateOnMain {
+            it.copy(
+                selectedAlbum = null,
+                selectedArtist = ArtistDetail(name = item.name, artistId = item.id),
+                isArtistLoading = true
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            val detail = rpc.fetchArtistDetail(item.id, item.name, scope = scope)
+            updateOnMain { it.copy(selectedArtist = detail, isArtistLoading = false) }
+        }
+    }
+
+    fun loadMoreLibraryAlbums() {
+        val st = uiState
+        if (!lastTunnelConnected || !st.libraryHasMore || st.isLibraryLoadingMore || st.isMusicLoading) return
+        val offset = st.libraryNextOffset
+        val sort = st.librarySort
+        val scope = st.libraryScope
+        val search = st.musicSearchQuery.ifBlank { null }
+        updateOnMain { it.copy(isLibraryLoadingMore = true) }
+        ioExecutor.execute {
+            val page = runCatching {
+                rpc.fetchLibraryAlbumsPage(
+                    offset = offset,
+                    pageSize = 200,
+                    search = search,
+                    sort = sort,
+                    scope = scope
+                )
+            }.getOrNull()
+            if (page == null) {
+                updateOnMain { it.copy(isLibraryLoadingMore = false) }
+                return@execute
+            }
+            updateOnMain { cur ->
+                if (cur.librarySort != sort || cur.libraryScope != scope || cur.musicSearchQuery.ifBlank { null } != search) {
+                    return@updateOnMain cur.copy(isLibraryLoadingMore = false)
+                }
+                val existingIds = cur.libraryAlbums.asSequence().map { it.id }.toHashSet()
+                val appended = page.albums.filter { existingIds.add(it.id) }
+                cur.copy(
+                    libraryAlbums = cur.libraryAlbums + appended,
+                    libraryTotalCount = page.totalCount.coerceAtLeast(cur.libraryAlbums.size + appended.size),
+                    libraryNextOffset = page.nextOffset,
+                    libraryHasMore = page.hasMore,
+                    isLibraryLoadingMore = false
+                )
+            }
+        }
+    }
+
+    private fun loadLibraryAlbums(
+        search: String?,
+        sort: String = uiState.librarySort,
+        scope: LibrarySourceScope = uiState.libraryScope
+    ) {
+        val page = runCatching {
+            rpc.fetchLibraryAlbumsPage(
+                offset = 0,
+                pageSize = 200,
+                search = search,
+                sort = sort,
+                scope = scope
+            )
+        }.getOrNull()
+        updateOnMain {
+            it.copy(
+                libraryAlbums = page?.albums ?: emptyList(),
+                libraryTotalCount = page?.totalCount ?: 0,
+                libraryNextOffset = page?.nextOffset ?: 0,
+                libraryHasMore = page?.hasMore ?: false,
+                isLibraryLoadingMore = false,
+                isMusicLoading = false
+            )
+        }
+    }
+
+    private fun loadLibraryArtists(search: String?, scope: LibrarySourceScope = uiState.libraryScope) {
+        val artists = runCatching {
+            rpc.fetchLibraryArtists(search = search, scope = scope)
+        }.getOrElse { emptyList() }
+        updateOnMain {
+            it.copy(
+                libraryArtists = artists,
+                isLibraryArtistsLoading = false,
+                isMusicLoading = false
+            )
+        }
+    }
+
+    private fun loadMusicBrowser(cmd: String, itemId: String?, search: String?) {
+        val mac = resolveBrowseMac()
+        val items = runCatching { rpc.browseXmlItems(mac, cmd, itemId, search) }.getOrElse { emptyList() }
+        updateOnMain { it.copy(musicItems = items, isMusicLoading = false) }
+    }
+
+    private fun loadListenLater(refresh: Boolean) {
+        updateOnMain { it.copy(isListenLaterLoading = true, isMusicLoading = it.listenLaterState.items.isEmpty()) }
+        val state = runCatching { rpc.fetchListenLater(refresh = refresh) }.getOrNull()
+        updateOnMain {
+            it.copy(
+                listenLaterState = state ?: it.listenLaterState,
+                isListenLaterLoading = false,
+                isMusicLoading = false
+            )
+        }
+    }
+
+    fun refreshListenLaterFromRoon() {
+        if (!lastTunnelConnected) return
+        ioExecutor.execute {
+            loadListenLater(refresh = true)
+            scheduler.schedule({
+                if (lastTunnelConnected) {
+                    val updated = runCatching { rpc.fetchListenLater(refresh = false) }.getOrNull()
+                    if (updated != null) {
+                        updateOnMain { it.copy(listenLaterState = updated, isListenLaterLoading = false) }
+                    }
+                }
+            }, 4L, TimeUnit.SECONDS)
+            scheduler.schedule({
+                if (lastTunnelConnected) {
+                    val updated = runCatching { rpc.fetchListenLater(refresh = false) }.getOrNull()
+                    if (updated != null) {
+                        updateOnMain { it.copy(listenLaterState = updated, isListenLaterLoading = false) }
+                    }
+                }
+            }, 9L, TimeUnit.SECONDS)
+        }
+    }
+
+    fun playListenLater(item: RoonListenLaterItem) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            updateOnMain { it.copy(toastMessage = "Søker «${item.title}» i TIDAL…") }
+            try {
+                ensurePhonePlayerReadyIfSelected(mac)
+                val via = rpc.playListenLaterItem(mac, item)
+                updateOnMain { it.copy(undoPosSec = null, toastMessage = "Spiller «${item.title}» via $via") }
+                refreshBoardAndStatus(mac)
+            } catch (_: Throwable) {
+                val q = listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+                updateOnMain {
+                    it.copy(toastMessage = "Fant ikke direkte treff – åpner TIDAL-søk for «${item.title}»")
+                }
+                openTidalSearchFor(q.ifBlank { item.title })
+            }
+        }
+    }
+
+    private fun ensureNrkLoaded() {
+        val needFavs = uiState.nrkFavorites.isEmpty() || uiState.nrkChannels.isEmpty()
+        val needPages = uiState.nrkCategoryPages.isEmpty()
+        if (!needFavs && !needPages && uiState.nrkForYouItems.isNotEmpty()) return
+
+        updateOnMain { it.copy(isNrkLoading = true) }
+        val chs = if (uiState.nrkChannels.isEmpty()) runCatching { rpc.fetchNrkChannels() }.getOrNull() else null
+        val favsRaw = runCatching { rpc.fetchNrkFavorites() }.getOrNull().orEmpty()
+        val boardNrk = rawBoardTiles.ifEmpty { uiState.tiles }.filter { it.kind == "nrk_pod" || it.kind == "nrk_live" }
+        val seenFavs = mutableSetOf<String>()
+        val mergedFavs = mutableListOf<BoardTile>()
+        for (item in favsRaw + boardNrk) {
+            val key = "${item.kind}:${item.ref}"
+            if (item.ref.isNotBlank() && seenFavs.add(key)) {
+                mergedFavs.add(item)
+            }
+        }
+
+        val pages = uiState.nrkCategoryPages.ifEmpty {
+            runCatching { rpc.fetchNrkCategoryPages() }.getOrElse { emptyList() }
+        }
+        val forYouItems = if (uiState.nrkForYouItems.isEmpty() && pages.isNotEmpty()) {
+            val podPage = pages.firstOrNull {
+                it.id.contains("podcast", true) || it.title.contains("podkast", true)
+            } ?: pages.first()
+            runCatching { rpc.fetchNrkPageItems(podPage.id) }.getOrElse { emptyList() }
+        } else {
+            uiState.nrkForYouItems
+        }
+
+        updateOnMain {
+            it.copy(
+                nrkChannels = chs ?: it.nrkChannels,
+                nrkFavorites = if (mergedFavs.isNotEmpty()) mergedFavs else it.nrkFavorites,
+                nrkCategoryPages = pages,
+                nrkForYouItems = forYouItems,
+                isNrkLoading = false
+            )
+        }
+        if (mergedFavs.isNotEmpty() && !nrkFavImageEnrichStarted) {
+            nrkFavImageEnrichStarted = true
+            ioExecutor.execute {
+                var changed = false
+                val enriched = mergedFavs.map { fav ->
+                    if ((fav.kind == "nrk_pod" || fav.kind == "nrk_series") &&
+                        fav.ref.isNotBlank() &&
+                        (fav.imagePath.isNullOrBlank() || fav.imagePath.endsWith("/nrk.png"))
+                    ) {
+                        val img = rpc.resolveNrkPodImage(fav.ref)
+                        if (img != null && img != fav.imagePath) {
+                            changed = true
+                            fav.copy(imagePath = img)
+                        } else fav
+                    } else fav
+                }
+                if (changed) {
+                    updateOnMain { it.copy(nrkFavorites = enriched) }
+                }
+            }
+        }
+    }
+
+    private fun ensureStorytelLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
+        val mac = targetMac.ifBlank { resolveBrowseMac() }
+        if (!force && mac.equals(storytelLoadedForMac, ignoreCase = true) && uiState.storytelBooks.isNotEmpty()) return
+        updateOnMain { it.copy(isStorytelLoading = true) }
+        val books = runCatching { rpc.fetchStorytelBooks(mac) }.getOrNull()
+        if (books != null) {
+            storytelLoadedForMac = mac
+        }
+        updateOnMain {
+            it.copy(storytelBooks = books ?: it.storytelBooks, isStorytelLoading = false)
+        }
+    }
+
+    private fun ensureStorytelExploreLoaded() {
+        if (uiState.storytelExploreItems.isNotEmpty() || uiState.isStorytelExploreLoading) return
+        updateOnMain { it.copy(isStorytelExploreLoading = true) }
+        loadStorytelExplore(uiState.storytelBreadcrumbs.lastOrNull()?.itemId, uiState.storytelSearchQuery.ifBlank { null })
+    }
+
+    private fun loadStorytelExplore(itemId: String?, search: String?) {
+        val mac = resolveBrowseMac()
+        val items = runCatching { rpc.browseXmlItems(mac, "trmstorytel", itemId, search) }.getOrElse { emptyList() }
+        updateOnMain { it.copy(storytelExploreItems = items, isStorytelExploreLoading = false) }
+    }
+
+    private fun ensurePocketLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
+        val mac = targetMac.ifBlank { return }
+        if (uiState.pocketTab == "subs") {
+            if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketSubscriptions.isNotEmpty()) return
+            updateOnMain { it.copy(isPocketLoading = true) }
+            val subs = runCatching { rpc.fetchPocketSubscriptions(mac) }.getOrNull()
+            if (subs != null) {
+                pocketLoadedForMac = mac
+            }
+            updateOnMain {
+                it.copy(pocketSubscriptions = subs ?: it.pocketSubscriptions, isPocketLoading = false)
+            }
+            return
+        }
+        if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketEpisodes.isNotEmpty()) return
+        updateOnMain { it.copy(isPocketLoading = true) }
+        val eps = runCatching { rpc.fetchPocketEpisodes(mac, uiState.pocketTab) }.getOrNull()
+        if (eps != null) {
+            pocketLoadedForMac = mac
+        }
+        updateOnMain {
+            it.copy(pocketEpisodes = eps ?: it.pocketEpisodes, isPocketLoading = false)
+        }
+    }
+
+    private fun ensurePhonePlayerReadyIfSelected(mac: String) {
+        val phoneMac = phoneVirtualMacProvider()
+        if (phoneMac.isBlank() || !mac.equals(phoneMac, ignoreCase = true)) return
+        if (isPhonePlayerEnabledProvider() &&
+            uiState.players.any { it.id.equals(mac, ignoreCase = true) && it.connected }
+        ) {
+            return
+        }
+        if (!isPhonePlayerEnabledProvider()) {
+            mainHandler.post { onEnablePhonePlayerForPlay() }
+        }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3_000L)
+        while (System.nanoTime() < deadline) {
+            val connected = runCatching {
+                rpc.fetchPlayers().any { it.id.equals(mac, ignoreCase = true) && it.connected }
+            }.getOrDefault(false)
+            if (isPhonePlayerEnabledProvider() && connected) {
+                break
+            }
+            runCatching { Thread.sleep(150L) }
+        }
+    }
+
+    private fun runAction(label: String, block: () -> Unit) {
+        updateOnMain { it.copy(toastMessage = label) }
+        try {
+            block()
+        } catch (e: Throwable) {
+            updateOnMain { it.copy(toastMessage = "Feil: ${e.message ?: "ukjent"}") }
+        }
+    }
+
+    companion object {
+        const val LIBRARY_APP_CMD = "__library__"
+        const val LISTEN_LATER_APP_CMD = "__roon_listen_later__"
+        private const val PREF_TILE_ORDER = "mobile_tile_order"
+        /** Omtrent hvert 5. minutt med 3,5 s mellom hvert steg. */
+        private const val STORYTEL_CHECK_TICKS = 86
+        private const val PREF_TILE_ARCHIVED = "mobile_archived_tiles"
+        private const val PREF_RECENT_ZONES = "mobile_recent_zone_macs"
+
+        fun sortPlayersByRecency(
+            players: List<LyrionPlayer>,
+            selectedMac: String,
+            recentMacs: List<String>,
+            phoneMac: String
+        ): List<LyrionPlayer> {
+            val recentIndex = recentMacs.withIndex().associate { it.value to it.index }
+            return players.sortedWith(
+                compareBy<LyrionPlayer> { p ->
+                    when {
+                        p.id == selectedMac -> 0
+                        p.connected && recentIndex.containsKey(p.id) -> 1
+                        p.connected && p.isPlaying -> 2
+                        p.connected && phoneMac.isNotBlank() && p.id == phoneMac -> 3
+                        p.connected -> 4
+                        else -> 5
+                    }
+                }.thenBy { p ->
+                    recentIndex[p.id] ?: Int.MAX_VALUE
+                }.thenBy { p ->
+                    p.name.lowercase()
+                }
+            )
+        }
+
+        fun pickFallbackRemoteZone(
+            players: List<LyrionPlayer>,
+            excludedPhoneMac: String,
+            recentMacs: List<String>
+        ): LyrionPlayer? {
+            val remote = players.filterNot {
+                excludedPhoneMac.isNotBlank() && it.id.equals(excludedPhoneMac, ignoreCase = true)
+            }
+            if (remote.isEmpty()) return null
+            for (recentId in recentMacs) {
+                val match = remote.firstOrNull { it.id.equals(recentId, ignoreCase = true) && it.connected }
+                if (match != null) return match
+            }
+            return remote.firstOrNull { it.connected && it.isPlaying }
+                ?: remote.firstOrNull { it.connected }
+                ?: remote.firstOrNull()
+        }
+    }
+}

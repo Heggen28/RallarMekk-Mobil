@@ -1,0 +1,38 @@
+# Gradle / Android Studio / NDK
+.gradle/
+.kotlin/
+build/
+**/build/
+.cxx/
+.externalNativeBuild/
+local.properties
+.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+*.so
+app/src/main/jniLibs/
+captures/
+.navigation/
+output.json
+
+# Signering og krypto-nøkler (ALDRI i Git)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*id_ed25519*
+*id_rsa*
+
+# TRM lokale hemmeligheter, IP-er, DDNS, tokens og konfigurasjon
+hjem.conf
+lokalt/
+*tokens*
+*secret*
+*.env
+.env.*
+*jks-info*

@@ -1,0 +1,2724 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package no.trm.mobil.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import no.trm.mobil.lyrion.AlbumSummary
+import no.trm.mobil.lyrion.ArtistDetail
+import no.trm.mobil.lyrion.BoardTile
+import no.trm.mobil.lyrion.BrowserItem
+import no.trm.mobil.lyrion.LibraryArtistItem
+import no.trm.mobil.lyrion.LibrarySourceScope
+import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.NrkPageItem
+import no.trm.mobil.lyrion.PocketEpisode
+import no.trm.mobil.lyrion.QueueMode
+import no.trm.mobil.lyrion.RoonListenLaterItem
+import no.trm.mobil.lyrion.StorytelBook
+
+// ==================== MUSIKK (TIDAL / BIBLIOTEK / SPOTIFY) ====================
+
+@Composable
+fun RoonMusicTab(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val activeCmd = ui.activeMusicAppCmd
+    val isTidal = activeCmd.contains("tidal", true)
+    val isSpotify = activeCmd.contains("spotty", true) || activeCmd.contains("spotify", true)
+    val isLibrary = activeCmd == RoonController.LIBRARY_APP_CMD
+    val isListenLater = activeCmd == RoonController.LISTEN_LATER_APP_CMD
+    val accent = when {
+        isTidal -> RoonColors.TidalCyan
+        isSpotify -> RoonColors.SpotifyGreen
+        isListenLater -> RoonColors.SignalViolet
+        else -> RoonColors.Accent
+    }
+    var searchDraft by remember(activeCmd, ui.musicSearchQuery) { mutableStateOf(ui.musicSearchQuery) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (ui.musicApps.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ui.musicApps) { appEntry ->
+                    val active = appEntry.cmd == activeCmd
+                    val pillColor = when {
+                        !active -> RoonColors.Surface
+                        appEntry.cmd == RoonController.LISTEN_LATER_APP_CMD -> RoonColors.SignalViolet
+                        appEntry.cmd.contains("tidal", true) -> RoonColors.TidalCyan
+                        appEntry.cmd.contains("spotty", true) || appEntry.cmd.contains("spotify", true) -> RoonColors.SpotifyGreen
+                        else -> RoonColors.Accent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pillColor)
+                            .border(
+                                1.dp,
+                                if (active) pillColor else RoonColors.Hairline,
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { controller.selectMusicApp(appEntry.cmd) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = appEntry.name,
+                            color = if (active) Color(0xFF0E1014) else RoonColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        val activeAppName = ui.musicApps.firstOrNull { it.cmd == activeCmd }?.name ?: "Musikk"
+        ServiceSearchBar(
+            value = searchDraft,
+            onValueChange = { searchDraft = it },
+            placeholder = when {
+                isLibrary && ui.libraryViewMode == LibraryViewMode.ARTISTS -> {
+                    val cnt = ui.libraryArtists.size
+                    if (cnt > 0) "Søk blant $cnt albumartister…" else "Søk blant albumartister…"
+                }
+                isLibrary && ui.libraryAlbums.isNotEmpty() -> {
+                    val cntLabel = if (ui.libraryHasMore && ui.libraryTotalCount <= ui.libraryAlbums.size) {
+                        "${ui.libraryAlbums.size}+"
+                    } else {
+                        "${ui.libraryTotalCount.coerceAtLeast(ui.libraryAlbums.size)}"
+                    }
+                    "Søk blant $cntLabel album (${ui.libraryScope.searchHintLabel})…"
+                }
+                isLibrary -> "Søk i biblioteket (${ui.libraryScope.searchHintLabel})…"
+                isListenLater -> "Søk i Listen Later…"
+                else -> "Søk i $activeAppName…"
+            },
+            accentColor = accent,
+            onSearch = { controller.searchMusic(searchDraft) },
+            onClear = {
+                searchDraft = ""
+                controller.searchMusic("")
+            }
+        )
+
+        if (isLibrary) {
+            val album = ui.selectedAlbum
+            val artist = ui.selectedArtist
+            if (album != null) {
+                LibraryAlbumDetailView(album = album, ui = ui, controller = controller)
+            } else if (artist != null) {
+                LibraryArtistDetailView(artist = artist, ui = ui, controller = controller)
+            } else {
+                LibraryMainView(ui = ui, controller = controller)
+            }
+            return
+        }
+
+        if (isListenLater) {
+            ListenLaterView(ui = ui, controller = controller)
+            return
+        }
+
+        val curParent = ui.musicBreadcrumbs.lastOrNull()
+        if (ui.musicBreadcrumbs.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateMusicBack() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Tilbake",
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = (listOf(activeAppName) + ui.musicBreadcrumbs.map { it.title }).joinToString(" / "),
+                    color = accent,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (curParent != null && curParent.isAudio) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent)
+                            .clickable { controller.playCurrentMusicFolder() }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (isSpotify) "▶ Spill liste" else "▶ Spill alle",
+                            color = Color(0xFF0E1014),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (ui.isMusicLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = accent, modifier = Modifier.size(28.dp))
+            }
+        } else if (ui.musicItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Ingen elementer funnet", color = RoonColors.TextMuted, fontSize = 13.sp)
+            }
+        } else {
+            val isRoot = ui.musicBreadcrumbs.isEmpty() && ui.musicSearchQuery.isBlank()
+            val artworkCount = ui.musicItems.count { it.imagePath != null && it.hasItems }
+            val useArtworkGrid = !isRoot && artworkCount >= (ui.musicItems.size / 2).coerceAtLeast(2)
+
+            if (isRoot && (isTidal || isSpotify)) {
+                MusicRootShortcutGrid(
+                    items = ui.musicItems,
+                    isSpotify = isSpotify,
+                    accent = accent,
+                    controller = controller
+                )
+            } else if (useArtworkGrid) {
+                MusicArtworkGrid(
+                    items = ui.musicItems,
+                    accent = accent,
+                    controller = controller
+                )
+            } else {
+                MusicTrackAndFolderList(
+                    items = ui.musicItems,
+                    accent = accent,
+                    controller = controller
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicRootShortcutGrid(
+    items: List<BrowserItem>,
+    isSpotify: Boolean,
+    accent: Color,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(items.chunked(2)) { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (item in pair) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(62.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSpotify) RoonColors.SurfaceElevated else RoonColors.Surface)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (item.hasItems) controller.openMusicFolder(item)
+                                else controller.playMusicItem(item)
+                            }
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (item.imagePath != null) {
+                            LyrionArtwork(
+                                imagePath = item.imagePath,
+                                fallbackText = item.name.take(3),
+                                modifier = Modifier.size(62.dp),
+                                cornerRadiusDp = 6
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .background(RoonColors.Background),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (item.hasItems) TrmIcons.Folder else TrmIcons.GraphicEq,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = item.name,
+                            color = RoonColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicArtworkGrid(
+    items: List<BrowserItem>,
+    accent: Color,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        items(items.chunked(2)) { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                for (item in pair) {
+                    val queueable = item.isAudio && item.id.isNotBlank()
+                    var menuOpen by remember(item.id) { mutableStateOf(false) }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                onClick = {
+                                    if (item.hasItems) controller.openMusicFolder(item)
+                                    else controller.playMusicItem(item)
+                                },
+                                onLongClick = { if (queueable) menuOpen = true }
+                            )
+                    ) {
+                        QueueMenu(menuOpen, { menuOpen = false }) { mode -> controller.queueMusicItem(item, mode) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        ) {
+                            LyrionArtwork(
+                                imagePath = item.imagePath,
+                                fallbackText = item.name,
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadiusDp = 8
+                            )
+                            if (item.isAudio || !item.hasItems) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                        .clickable { controller.playMusicItem(item) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Spill",
+                                        tint = Color(0xFF0E1014),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = item.name,
+                            color = RoonColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.subtitle.isNotBlank()) {
+                            Text(
+                                text = item.subtitle,
+                                color = RoonColors.TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicTrackAndFolderList(
+    items: List<BrowserItem>,
+    accent: Color,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items) { item ->
+            val queueable = item.isAudio && item.id.isNotBlank()
+            var menuOpen by remember(item.id) { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = {
+                            if (item.hasItems) controller.openMusicFolder(item)
+                            else controller.playMusicItem(item)
+                        },
+                        onLongClick = { if (queueable) menuOpen = true }
+                    )
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (item.imagePath != null) {
+                    LyrionArtwork(
+                        imagePath = item.imagePath,
+                        fallbackText = item.name.take(3),
+                        modifier = Modifier.size(46.dp),
+                        cornerRadiusDp = 5
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(RoonColors.SurfaceElevated)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(5.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (item.hasItems) TrmIcons.Folder else TrmIcons.GraphicEq,
+                            contentDescription = null,
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.subtitle.isNotBlank()) {
+                        Text(
+                            text = item.subtitle,
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (item.hasItems) {
+                    if (item.isAudio) {
+                        IconButton(onClick = { controller.playMusicItem(item) }) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = accent)
+                        }
+                    }
+                    Icon(TrmIcons.ChevronRight, contentDescription = null, tint = RoonColors.TextMuted)
+                } else {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = accent, modifier = Modifier.size(20.dp))
+                }
+                if (queueable) {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Valg", tint = RoonColors.TextMuted)
+                        }
+                        QueueMenu(menuOpen, { menuOpen = false }) { mode -> controller.queueMusicItem(item, mode) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryMainView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Kildebryter: Kun TIDAL (standard) | Kun lokalt | Alle
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (scopeOpt in LibrarySourceScope.entries) {
+                    val active = ui.libraryScope == scopeOpt
+                    val activeColor = when (scopeOpt) {
+                        LibrarySourceScope.TIDAL_ONLY -> RoonColors.TidalCyan
+                        LibrarySourceScope.LOCAL_ONLY -> RoonColors.LosslessGreen
+                        LibrarySourceScope.ALL -> RoonColors.Accent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (active) activeColor else RoonColors.Surface)
+                            .border(
+                                1.dp,
+                                if (active) activeColor else RoonColors.Hairline,
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { controller.setLibraryScope(scopeOpt) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = scopeOpt.label,
+                            color = if (active) Color(0xFF0E1014) else RoonColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Visningsbryter: Album vs. Artister
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (mode in LibraryViewMode.entries) {
+                    val selected = ui.libraryViewMode == mode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) RoonColors.Accent else RoonColors.Surface)
+                            .border(
+                                1.dp,
+                                if (selected) RoonColors.Accent else RoonColors.Hairline,
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { controller.setLibraryViewMode(mode) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) Color(0xFF0E1014) else RoonColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        if (ui.libraryViewMode == LibraryViewMode.ARTISTS) {
+            LibraryArtistListView(ui = ui, controller = controller)
+        } else {
+            LibraryAlbumGridView(ui = ui, controller = controller)
+        }
+    }
+}
+
+@Composable
+private fun LibraryAlbumGridView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    if (ui.isMusicLoading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(28.dp))
+        }
+        return
+    }
+    val rows = remember(ui.libraryAlbums) { ui.libraryAlbums.chunked(2) }
+    val sortOptions = remember {
+        listOf(
+            "new" to "Nylig",
+            "artflow" to "Artist",
+            "album" to "A–Å",
+            "yearalbum" to "Årstall"
+        )
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val shownCount = ui.libraryAlbums.size
+                val totalCount = ui.libraryTotalCount.coerceAtLeast(shownCount)
+                val countText = when {
+                    ui.libraryHasMore && totalCount > shownCount -> "$shownCount av $totalCount"
+                    ui.libraryHasMore -> "$shownCount+ album"
+                    else -> "$totalCount album"
+                }
+                Text(
+                    text = countText,
+                    color = RoonColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for ((key, label) in sortOptions) {
+                        val selected = ui.librarySort == key
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) RoonColors.Accent else RoonColors.Surface)
+                                .border(
+                                    1.dp,
+                                    if (selected) RoonColors.Accent else RoonColors.Hairline,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable { controller.setLibrarySort(key) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color(0xFF0E1014) else RoonColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (rows.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val emptyText = when {
+                        ui.musicSearchQuery.isNotBlank() -> "Ingen album funnet"
+                        ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> "Ingen lokale album skannet på Pi ennå"
+                        ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> "Ingen TIDAL-album i Lyrion-biblioteket ennå"
+                        else -> "Ingen album funnet"
+                    }
+                    Text(
+                        text = emptyText,
+                        color = RoonColors.TextMuted,
+                        fontSize = 13.sp
+                    )
+                    if (ui.musicSearchQuery.isBlank() && ui.libraryScope != LibrarySourceScope.ALL) {
+                        val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY) {
+                            LibrarySourceScope.TIDAL_ONLY
+                        } else {
+                            LibrarySourceScope.ALL
+                        }
+                        val nextLabel = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
+                            "Bytt til Kun TIDAL"
+                        } else {
+                            "Vis Alle"
+                        }
+                        val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
+                            RoonColors.TidalCyan
+                        } else {
+                            RoonColors.Accent
+                        }
+                        OutlinedButton(
+                            onClick = { controller.setLibraryScope(nextScope) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, nextColor)
+                        ) {
+                            Text(nextLabel, color = nextColor, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        itemsIndexed(
+            items = rows,
+            key = { index, pair -> "${pair.firstOrNull()?.id.orEmpty()}_$index" }
+        ) { pairIndex, pair ->
+            if (ui.libraryHasMore && !ui.isLibraryLoadingMore && pairIndex >= (rows.lastIndex - 3).coerceAtLeast(0)) {
+                LaunchedEffect(pairIndex, ui.libraryNextOffset, ui.librarySort, ui.libraryScope) {
+                    controller.loadMoreLibraryAlbums()
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                for (album in pair) {
+                    val showBadge = ui.libraryScope == LibrarySourceScope.ALL
+                    val badgeLabel = album.sourceBadge.ifBlank { "LOKAL" }
+                    val badgeBg = if (album.isOnlineStream) {
+                        RoonColors.TidalCyan.copy(alpha = 0.92f)
+                    } else {
+                        Color(0xD8111317)
+                    }
+                    val badgeFg = if (album.isOnlineStream) {
+                        Color(0xFF0E1014)
+                    } else {
+                        RoonColors.LosslessGreen
+                    }
+                    var menuOpen by remember(album.id) { mutableStateOf(false) }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                onClick = { controller.openLibraryAlbum(album) },
+                                onLongClick = { menuOpen = true }
+                            )
+                    ) {
+                        QueueMenu(menuOpen, { menuOpen = false }) { mode -> controller.queueAlbum(album, mode) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        ) {
+                            LyrionArtwork(
+                                imagePath = album.imagePath,
+                                fallbackText = album.title,
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadiusDp = 8
+                            )
+                            if (showBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(badgeBg)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        color = badgeFg,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = album.title,
+                            color = RoonColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val artistSub = listOfNotNull(
+                            album.artist.takeIf { it.isNotBlank() },
+                            album.year.takeIf { it > 0 }?.toString()
+                        ).joinToString(" · ")
+                        if (artistSub.isNotBlank()) {
+                            Text(
+                                text = artistSub,
+                                color = RoonColors.TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (ui.isLibraryLoadingMore) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryArtistListView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    if (ui.isLibraryArtistsLoading || ui.isMusicLoading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(28.dp))
+        }
+        return
+    }
+    if (ui.libraryArtists.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            val emptyArtistText = when {
+                ui.musicSearchQuery.isNotBlank() -> "Ingen artister funnet"
+                ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> "Ingen lokale artister skannet på Pi ennå"
+                ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> "Ingen TIDAL-artister funnet"
+                else -> "Ingen artister funnet"
+            }
+            Text(
+                text = emptyArtistText,
+                color = RoonColors.TextMuted,
+                fontSize = 13.sp
+            )
+            if (ui.musicSearchQuery.isBlank() && ui.libraryScope != LibrarySourceScope.ALL) {
+                val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY) {
+                    LibrarySourceScope.TIDAL_ONLY
+                } else {
+                    LibrarySourceScope.ALL
+                }
+                val nextLabel = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
+                    "Bytt til Kun TIDAL"
+                } else {
+                    "Vis Alle"
+                }
+                val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
+                    RoonColors.TidalCyan
+                } else {
+                    RoonColors.Accent
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { controller.setLibraryScope(nextScope) },
+                    shape = RoundedCornerShape(999.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, nextColor)
+                ) {
+                    Text(nextLabel, color = nextColor, fontSize = 12.sp)
+                }
+            }
+        }
+        return
+    }
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val letterFirstItemIndex = remember(ui.libraryArtists) {
+        val map = LinkedHashMap<String, Int>()
+        ui.libraryArtists.forEachIndexed { idx, art ->
+            val letter = art.bucketLetter
+            if (!map.containsKey(letter)) {
+                map[letter] = idx + 1 // +1 pga toppteller-raden
+            }
+        }
+        map
+    }
+
+    Row(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item {
+                Text(
+                    text = "${ui.libraryArtists.size} albumartister",
+                    color = RoonColors.TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            itemsIndexed(
+                items = ui.libraryArtists,
+                key = { idx, item -> "${item.id}_$idx" }
+            ) { idx, artist ->
+                val badge = LyrionFormatters.sourceBadgeFromExtId(artist.extId)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                        .clickable { controller.openLibraryArtist(artist) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(RoonColors.SurfaceElevated)
+                            .border(1.dp, RoonColors.Hairline, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = artist.bucketLetter,
+                            color = RoonColors.Accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = artist.name,
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (ui.libraryScope == LibrarySourceScope.ALL && badge.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(RoonColors.TidalCyan.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(badge, color = RoonColors.TidalCyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Icon(TrmIcons.ChevronRight, contentDescription = null, tint = RoonColors.TextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // Raskt A–Å bokstavhopp langs høyre kant
+        LazyColumn(
+            modifier = Modifier
+                .width(26.dp)
+                .padding(vertical = 6.dp, horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            items(LyrionFormatters.NORWEGIAN_INDEX_LETTERS) { letter ->
+                val targetIndex = letterFirstItemIndex[letter]
+                Text(
+                    text = letter,
+                    color = if (targetIndex != null) RoonColors.Accent else RoonColors.TextMuted.copy(alpha = 0.35f),
+                    fontSize = 10.sp,
+                    fontWeight = if (targetIndex != null) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(enabled = targetIndex != null) {
+                            if (targetIndex != null) {
+                                scope.launch { listState.scrollToItem(targetIndex) }
+                            }
+                        }
+                        .padding(vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryAlbumDetailView(
+    album: AlbumSummary,
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val hasMultipleDiscs = remember(ui.selectedAlbumTracks) {
+        ui.selectedAlbumTracks.map { it.disc }.distinct().size > 1
+    }
+    val albumFormatLabel = remember(ui.selectedAlbumTracks, album.sourceBadge) {
+        ui.selectedAlbumTracks.firstOrNull { it.formatBadge.isNotBlank() }?.formatBadge
+            ?: album.sourceBadge.ifBlank { if (!album.isOnlineStream) "LOKAL" else "" }
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateMusicBack() }
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Tilbake til album", color = RoonColors.Accent, fontSize = 13.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LyrionArtwork(
+                    imagePath = album.imagePath,
+                    fallbackText = album.title,
+                    modifier = Modifier.size(100.dp),
+                    cornerRadiusDp = 8
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = album.title,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoonColors.TextPrimary
+                    )
+                    if (album.artist.isNotBlank()) {
+                        Text(album.artist, color = RoonColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    if (albumFormatLabel.isNotBlank() || album.year > 0) {
+                        Spacer(Modifier.height(5.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (albumFormatLabel.isNotBlank()) {
+                                val fmtColor = if (album.isOnlineStream) RoonColors.TidalCyan else RoonColors.LosslessGreen
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(fmtColor.copy(alpha = 0.16f))
+                                        .border(1.dp, fmtColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = albumFormatLabel,
+                                        color = fmtColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (album.year > 0) {
+                                Text(
+                                    text = album.year.toString(),
+                                    color = RoonColors.TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { controller.playAlbum(album) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoonColors.Accent, contentColor = Color(0xFF111215)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Spill album", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (mode in listOf(QueueMode.NEXT, QueueMode.END)) {
+                    OutlinedButton(
+                        onClick = { controller.queueAlbum(album, mode) },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Text(mode.label, color = RoonColors.TextPrimary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        if (ui.isAlbumTracksLoading) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(26.dp))
+                }
+            }
+        } else {
+            itemsIndexed(ui.selectedAlbumTracks) { idx, tr ->
+                val showDiscHeader = hasMultipleDiscs && (idx == 0 || ui.selectedAlbumTracks[idx - 1].disc != tr.disc)
+                if (showDiscHeader) {
+                    Text(
+                        text = "Disk ${tr.disc}",
+                        color = RoonColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = if (idx == 0) 4.dp else 10.dp, bottom = 4.dp)
+                    )
+                }
+                var menuOpen by remember(tr.id) { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                        .combinedClickable(
+                            onClick = { controller.playLibraryAlbumTrack(album, idx) },
+                            onLongClick = { menuOpen = true }
+                        )
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr.trackNum.toString(),
+                        color = RoonColors.TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(26.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr.title, color = RoonColors.TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (tr.artist.isNotBlank() && tr.artist != album.artist) {
+                            Text(tr.artist, color = RoonColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (tr.durationSec > 0) {
+                        Text(LyrionFormatters.formatHms(tr.durationSec), color = RoonColors.TextMuted, fontSize = 12.sp)
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Valg", tint = RoonColors.TextMuted)
+                        }
+                        QueueMenu(menuOpen, { menuOpen = false }) { mode ->
+                            controller.queueAlbumTrack(album, idx, tr, mode)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryArtistDetailView(
+    artist: ArtistDetail,
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateMusicBack() }
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Tilbake til bibliotek", color = RoonColors.Accent, fontSize = 13.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LyrionArtwork(
+                    imagePath = artist.imagePath,
+                    fallbackText = artist.name,
+                    modifier = Modifier.size(84.dp),
+                    cornerRadiusDp = 42
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artist.name,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoonColors.TextPrimary
+                    )
+                    if (!ui.isArtistLoading) {
+                        val summary = listOfNotNull(
+                            artist.albums.size.takeIf { it > 0 }?.let { "$it album" },
+                            artist.tracks.size.takeIf { it > 0 }?.let { "$it låter" }
+                        ).joinToString(" · ")
+                        if (summary.isNotBlank()) {
+                            Text(summary, color = RoonColors.TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { controller.openTidalSearchFor(artist.name) },
+                        shape = RoundedCornerShape(999.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.TidalCyan),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Åpne i TIDAL →", color = RoonColors.TidalCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        if (ui.isArtistLoading) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(26.dp))
+                }
+            }
+        } else {
+            if (artist.albums.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Album",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoonColors.TextPrimary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(artist.albums) { album ->
+                            Column(
+                                modifier = Modifier
+                                    .width(128.dp)
+                                    .clickable { controller.openLibraryAlbum(album) }
+                            ) {
+                                LyrionArtwork(
+                                    imagePath = album.imagePath,
+                                    fallbackText = album.title,
+                                    modifier = Modifier.size(128.dp),
+                                    cornerRadiusDp = 6
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = album.title,
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (album.year > 0) {
+                                    Text(
+                                        text = album.year.toString(),
+                                        color = RoonColors.TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (artist.tracks.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Låter i biblioteket",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoonColors.TextPrimary
+                    )
+                }
+                items(artist.tracks) { tr ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RoonColors.Surface)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                            .clickable { controller.playArtistTrack(tr) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tr.title, color = RoonColors.TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (tr.artist.isNotBlank()) {
+                                Text(tr.artist, color = RoonColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (tr.durationSec > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(LyrionFormatters.formatHms(tr.durationSec), color = RoonColors.TextMuted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListenLaterView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val state = ui.listenLaterState
+    val q = ui.musicSearchQuery.trim().lowercase()
+    val filtered = remember(state.items, q) {
+        if (q.isEmpty()) {
+            state.items
+        } else {
+            state.items.filter { item ->
+                item.title.lowercase().contains(q) ||
+                    item.artist.lowercase().contains(q) ||
+                    item.album.lowercase().contains(q)
+            }
+        }
+    }
+    val rows = remember(filtered) { filtered.chunked(2) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.paired) "${filtered.size} i Listen Later" else "Roon Listen Later",
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val meta = listOfNotNull(
+                        state.coreName.takeIf { it.isNotBlank() },
+                        state.updatedAt.takeIf { it.isNotBlank() }?.let { "Oppdatert $it" }
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = RoonColors.TextMuted, fontSize = 11.sp)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { controller.refreshListenLaterFromRoon() },
+                    enabled = !ui.isListenLaterLoading,
+                    shape = RoundedCornerShape(999.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.SignalViolet),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    if (ui.isListenLaterLoading) {
+                        CircularProgressIndicator(
+                            color = RoonColors.SignalViolet,
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (ui.isListenLaterLoading) "Henter…" else "Oppdater fra Roon",
+                        color = RoonColors.SignalViolet,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (!state.paired && state.items.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.SignalViolet.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Koble til Roon for første synkronisering",
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Åpne Roon → Settings → Extensions og trykk Enable ved «Deep Roon MCP». Trykk deretter Oppdater fra Roon over.",
+                        color = RoonColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        } else if (rows.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (q.isNotEmpty()) "Ingen treff i Listen Later" else "Listen Later-køen i Roon er tom",
+                        color = RoonColors.TextMuted,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        } else {
+            items(rows) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    for (item in pair) {
+                        ListenLaterAlbumCard(
+                            item = item,
+                            onPlay = { controller.openListenLater(item) },
+                            onSearchTidal = {
+                                val searchQ = listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ")
+                                controller.openTidalSearchFor(searchQ)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListenLaterAlbumCard(
+    item: RoonListenLaterItem,
+    onPlay: () -> Unit,
+    onSearchTidal: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isLibrary = item.source.equals("library", ignoreCase = true)
+    val badgeBg = if (isLibrary) Color(0xD8111317) else RoonColors.TidalCyan.copy(alpha = 0.92f)
+    val badgeFg = if (isLibrary) RoonColors.LosslessGreen else Color(0xFF0E1014)
+    val badgeLabel = if (isLibrary) "LOKAL" else item.source.uppercase()
+
+    Column(
+        modifier = modifier.clickable(onClick = onPlay)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            LyrionArtwork(
+                imagePath = item.imagePath,
+                fallbackText = item.title,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadiusDp = 8
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(badgeBg)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = badgeLabel,
+                    color = badgeFg,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(RoonColors.SignalViolet)
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Spill i TIDAL",
+                    tint = Color(0xFF0E1014),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            color = RoonColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        val sub = listOfNotNull(
+            item.artist.takeIf { it.isNotBlank() },
+            item.year.takeIf { it > 0 }?.toString()
+        ).joinToString(" · ")
+        if (sub.isNotBlank()) {
+            Text(
+                text = sub,
+                color = RoonColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "Søk i TIDAL →",
+            color = RoonColors.TidalCyan,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.clickable(onClick = onSearchTidal)
+        )
+    }
+}
+
+// ==================== NRK RADIO (NRK ANDROID-OPPSETT) ====================
+
+@Composable
+fun RoonNrkTab(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    var searchDraft by remember(ui.nrkSearchQuery) { mutableStateOf(ui.nrkSearchQuery) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ServiceSearchBar(
+            value = searchDraft,
+            onValueChange = { searchDraft = it },
+            placeholder = "Søk i NRK Radio – podkast, serie, hørespill…",
+            accentColor = RoonColors.NrkBlue,
+            onSearch = { controller.searchNrk(searchDraft) },
+            onClear = {
+                searchDraft = ""
+                controller.searchNrk("")
+            }
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (sub in NrkSubTab.entries) {
+                val active = ui.nrkSubTab == sub && ui.nrkSearchHits == null && ui.nrkSeriesDetail == null
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) RoonColors.NrkBlue else RoonColors.Surface)
+                        .border(
+                            1.dp,
+                            if (active) RoonColors.NrkBlue else RoonColors.Hairline,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { controller.switchNrkSubTab(sub) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = sub.label,
+                        color = if (active) Color(0xFF0A1018) else RoonColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (ui.isNrkLoading && ui.nrkChannels.isEmpty() && ui.nrkSeriesDetail == null && ui.nrkPageItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoonColors.NrkBlue, modifier = Modifier.size(28.dp))
+            }
+            return
+        }
+
+        val series = ui.nrkSeriesDetail
+        if (series != null) {
+            NrkSeriesDetailView(ui = ui, controller = controller)
+            return
+        }
+
+        val hits = ui.nrkSearchHits
+        if (hits != null) {
+            NrkSearchResultsView(hits = hits, query = ui.nrkSearchQuery, controller = controller)
+            return
+        }
+
+        when (ui.nrkSubTab) {
+            NrkSubTab.FOR_YOU -> NrkForYouView(ui = ui, controller = controller)
+            NrkSubTab.EXPLORE -> NrkExploreView(ui = ui, controller = controller)
+            NrkSubTab.LIVE -> NrkLiveChannelsView(ui = ui, controller = controller)
+        }
+    }
+}
+
+@Composable
+private fun NrkForYouView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val grouped = remember(ui.nrkForYouItems) {
+        ui.nrkForYouItems
+            .groupBy { it.section.ifBlank { "Anbefalt fra NRK" } }
+            .entries
+            .take(5)
+            .toList()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        if (ui.nrkChannels.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Direkte nå",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(ui.nrkChannels.take(12)) { ch ->
+                        Column(
+                            modifier = Modifier
+                                .width(110.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RoonColors.Surface)
+                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                .clickable { controller.playNrkChannel(ch) }
+                                .padding(8.dp)
+                        ) {
+                            LyrionArtwork(
+                                imagePath = ch.imagePath,
+                                fallbackText = ch.tag.ifBlank { "NRK" },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f),
+                                cornerRadiusDp = 6
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "● DIREKTE",
+                                color = RoonColors.NrkBlue,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = ch.name.removePrefix("NRK "),
+                                color = RoonColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (ui.nrkFavorites.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Dine favoritter & podkaster",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (fav in ui.nrkFavorites) {
+                        NrkFavoriteRow(fav = fav, controller = controller)
+                    }
+                }
+            }
+        }
+
+        for ((secTitle, items) in grouped) {
+            item {
+                Text(
+                    text = secTitle,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(items) { item ->
+                        NrkPageItemCarouselCard(item = item, controller = controller)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NrkFavoriteRow(
+    fav: BoardTile,
+    controller: RoonController
+) {
+    val isLive = fav.kind == "nrk_live"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(RoonColors.Surface)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+            .clickable {
+                if (isLive) {
+                    controller.playTile(fav)
+                } else {
+                    val ref = if (fav.kind == "nrk_series") "serie:${fav.ref}" else fav.ref
+                    controller.openNrkSeries(ref, fav.name)
+                }
+            }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LyrionArtwork(
+            imagePath = fav.imagePath,
+            fallbackText = "NRK",
+            modifier = Modifier.size(48.dp),
+            cornerRadiusDp = 6
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = fav.name,
+                color = RoonColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (isLive) "Direktekanal · 3t tidsskift" else "NRK Podkast",
+                color = RoonColors.TextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = { controller.playTile(fav) }) {
+            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.NrkBlue)
+        }
+    }
+}
+
+@Composable
+private fun NrkPageItemCarouselCard(
+    item: NrkPageItem,
+    controller: RoonController
+) {
+    Column(
+        modifier = Modifier
+            .width(136.dp)
+            .clickable {
+                val ref = if (item.kind == "series") "serie:${item.id}" else item.id
+                controller.openNrkSeries(ref, item.title)
+            }
+    ) {
+        LyrionArtwork(
+            imagePath = item.imagePath,
+            fallbackText = item.title,
+            modifier = Modifier.size(136.dp),
+            cornerRadiusDp = 8
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            color = RoonColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun NrkExploreView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val openPageId = ui.nrkOpenPageId
+    if (openPageId == null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(ui.nrkCategoryPages.chunked(2)) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    for (page in pair) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RoonColors.Surface)
+                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                .clickable { controller.openNrkCategoryPage(page) }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LyrionArtwork(
+                                imagePath = page.imagePath,
+                                fallbackText = page.title,
+                                modifier = Modifier.size(50.dp),
+                                cornerRadiusDp = 6
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = page.title,
+                                color = RoonColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { controller.navigateNrkBack() }
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(ui.nrkOpenPageTitle.ifBlank { "Kategorier" }, color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (ui.isNrkLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoonColors.NrkBlue, modifier = Modifier.size(28.dp))
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(ui.nrkPageItems.chunked(2)) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        for (item in pair) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        val ref = if (item.kind == "series") "serie:${item.id}" else item.id
+                                        controller.openNrkSeries(ref, item.title)
+                                    }
+                            ) {
+                                LyrionArtwork(
+                                    imagePath = item.imagePath,
+                                    fallbackText = item.title,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f),
+                                    cornerRadiusDp = 8
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = item.title,
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.section.isNotBlank()) {
+                                    Text(
+                                        text = item.section,
+                                        color = RoonColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NrkSeriesDetailView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val detail = ui.nrkSeriesDetail ?: return
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateNrkBack() }
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Tilbake til NRK", color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LyrionArtwork(
+                    imagePath = detail.imagePath,
+                    fallbackText = detail.title,
+                    modifier = Modifier.size(92.dp),
+                    cornerRadiusDp = 8
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = detail.title,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoonColors.TextPrimary
+                    )
+                    Text(
+                        text = "${detail.episodes.size} episoder",
+                        color = RoonColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+        items(detail.episodes) { ep ->
+            val durMin = if (ep.durationSec > 0) "${(ep.durationSec / 60).coerceAtLeast(1)} min" else ""
+            val meta = listOf(ep.date.take(10), durMin).filter { it.isNotBlank() }.joinToString(" · ")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .clickable { controller.playNrkEpisode(ep) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LyrionArtwork(
+                    imagePath = ep.imagePath ?: detail.imagePath,
+                    fallbackText = "NRK",
+                    modifier = Modifier.size(52.dp),
+                    cornerRadiusDp = 6
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = RoonColors.NrkBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Text(
+                        text = ep.title,
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (ep.subtitle.isNotBlank()) {
+                        Text(
+                            text = ep.subtitle,
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(RoonColors.NrkBlue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = Color(0xFF0A1018), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NrkSearchResultsView(
+    hits: List<no.trm.mobil.lyrion.NrkSearchHit>,
+    query: String,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateNrkBack() }
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Søketreff for «$query» (${hits.size})", color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        items(hits) { hit ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .clickable { controller.playNrkSearchHit(hit) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LyrionArtwork(
+                    imagePath = hit.imagePath,
+                    fallbackText = "NRK",
+                    modifier = Modifier.size(48.dp),
+                    cornerRadiusDp = 6
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(hit.title, color = RoonColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (hit.subtitle.isNotBlank()) {
+                        Text(hit.subtitle, color = RoonColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Icon(
+                    imageVector = if (hit.kind == "episode" || hit.kind == "channel") Icons.Default.PlayArrow else TrmIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = RoonColors.NrkBlue
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NrkLiveChannelsView(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(ui.nrkChannels) { ch ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .clickable { controller.playNrkChannel(ch) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LyrionArtwork(
+                    imagePath = ch.imagePath,
+                    fallbackText = ch.tag.ifBlank { "NRK" },
+                    modifier = Modifier.size(46.dp),
+                    cornerRadiusDp = 6
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(ch.name, color = RoonColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Direkte · 3t tidsskift", color = RoonColors.TextSecondary, fontSize = 12.sp)
+                }
+                Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.NrkBlue)
+            }
+        }
+    }
+}
+
+// ==================== STORYTEL (STORYTEL ANDROID-OPPSETT) ====================
+
+@Composable
+fun RoonStorytelTab(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    var searchDraft by remember(ui.storytelSearchQuery) { mutableStateOf(ui.storytelSearchQuery) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (sub in StorytelSubTab.entries) {
+                val active = ui.storytelSubTab == sub
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) RoonColors.StorytelOrange else RoonColors.Surface)
+                        .border(
+                            1.dp,
+                            if (active) RoonColors.StorytelOrange else RoonColors.Hairline,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { controller.switchStorytelSubTab(sub) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = sub.label,
+                        color = if (active) Color(0xFF110D0A) else RoonColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (ui.storytelSubTab == StorytelSubTab.SHELF) {
+            if (ui.isStorytelLoading && ui.storytelBooks.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = RoonColors.StorytelOrange, modifier = Modifier.size(28.dp))
+                }
+                return
+            }
+            val hero = ui.storytelBooks.firstOrNull()
+            val rest = if (ui.storytelBooks.size > 1) ui.storytelBooks.drop(1) else emptyList()
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (hero != null) {
+                    item {
+                        StorytelHeroCard(book = hero, onPlay = { controller.playStorytelBook(hero) })
+                    }
+                }
+                if (rest.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Bokhylle",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoonColors.TextPrimary
+                        )
+                    }
+                    items(rest) { book ->
+                        StorytelBookRow(book = book, onPlay = { controller.playStorytelBook(book) })
+                    }
+                }
+            }
+            return
+        }
+
+        ServiceSearchBar(
+            value = searchDraft,
+            onValueChange = { searchDraft = it },
+            placeholder = "Søk i Storytel etter bok, forfatter eller serie…",
+            accentColor = RoonColors.StorytelOrange,
+            onSearch = { controller.searchStorytelExplore(searchDraft) },
+            onClear = {
+                searchDraft = ""
+                controller.searchStorytelExplore("")
+            }
+        )
+
+        if (ui.storytelBreadcrumbs.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigateStorytelBack() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.StorytelOrange, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = (listOf("Storytel") + ui.storytelBreadcrumbs.map { it.title }).joinToString(" / "),
+                    color = RoonColors.StorytelOrange,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Spacer(Modifier.height(6.dp))
+        }
+
+        if (ui.isStorytelExploreLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoonColors.StorytelOrange, modifier = Modifier.size(28.dp))
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ui.storytelExploreItems) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RoonColors.Surface)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (item.hasItems) controller.openStorytelFolder(item)
+                                else if (item.isAudio) controller.playStorytelBrowserItem(item)
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (item.imagePath != null) {
+                            LyrionArtwork(
+                                imagePath = item.imagePath,
+                                fallbackText = "BOK",
+                                modifier = Modifier.size(48.dp),
+                                cornerRadiusDp = 5
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.name, color = RoonColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (item.subtitle.isNotBlank()) {
+                                Text(item.subtitle, color = RoonColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Icon(
+                            imageVector = if (item.hasItems) TrmIcons.ChevronRight else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = if (item.isAudio) RoonColors.StorytelOrange else RoonColors.TextMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorytelHeroCard(
+    book: StorytelBook,
+    onPlay: () -> Unit
+) {
+    val rem = LyrionFormatters.formatRemaining(book.posSec, book.durationSec)
+    val progress = if (book.durationSec > 0) (book.posSec.toFloat() / book.durationSec).coerceIn(0f, 1f) else 0f
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(RoonColors.SurfaceElevated)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlay)
+            .padding(14.dp)
+    ) {
+        Text(
+            text = "FORTSETT Å LYTTE",
+            color = RoonColors.StorytelOrange,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LyrionArtwork(
+                imagePath = book.imagePath,
+                fallbackText = "BOK",
+                modifier = Modifier.size(84.dp),
+                cornerRadiusDp = 6
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = book.title,
+                    fontFamily = FontFamily.Serif,
+                    color = RoonColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(book.author, color = RoonColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (rem.isNotBlank()) {
+                    Text(rem, color = RoonColors.StorytelOrange, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        if (book.durationSec > 0) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(99.dp)),
+                color = RoonColors.StorytelOrange,
+                trackColor = RoonColors.Hairline
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onPlay,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = RoonColors.StorytelOrange, contentColor = Color(0xFF110D0A))
+        ) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Fortsett lydbok", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun StorytelBookRow(
+    book: StorytelBook,
+    onPlay: () -> Unit
+) {
+    val rem = LyrionFormatters.formatRemaining(book.posSec, book.durationSec)
+    val progress = if (book.durationSec > 0) (book.posSec.toFloat() / book.durationSec).coerceIn(0f, 1f) else 0f
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(RoonColors.Surface)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+            .clickable(onClick = onPlay)
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LyrionArtwork(
+                imagePath = book.imagePath,
+                fallbackText = "BOK",
+                modifier = Modifier.size(54.dp),
+                cornerRadiusDp = 5
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(book.title, color = RoonColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = listOf(book.author, rem).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = RoonColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.StorytelOrange)
+        }
+        if (book.durationSec > 0 && book.posSec > 0) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp)),
+                color = RoonColors.StorytelOrange,
+                trackColor = RoonColors.Hairline
+            )
+        }
+    }
+}
+
+// ==================== POCKET CASTS (POCKET CASTS ANDROID-OPPSETT) ====================
+
+@Composable
+fun RoonPocketTab(
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val subTabs = listOf(
+        "subs" to "Podkaster",
+        "up_next" to "Neste i kø",
+        "in_progress" to "Påbegynt",
+        "new_releases" to "Nye"
+    )
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(subTabs) { (key, label) ->
+                val active = ui.pocketTab == key
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) RoonColors.PocketCoral else RoonColors.Surface)
+                        .border(
+                            1.dp,
+                            if (active) RoonColors.PocketCoral else RoonColors.Hairline,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { controller.switchPocketTab(key) }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (active) Color(0xFF140B0B) else RoonColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        val openSub = ui.selectedPocketSub
+        if (openSub != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.navigatePocketBack() }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.PocketCoral, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(openSub.title, color = RoonColors.PocketCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (ui.isPocketLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ui.pocketSubEpisodes) { ep ->
+                        PocketEpisodeRow(ep = ep, onPlay = { controller.playPocketEpisode(ep) })
+                    }
+                }
+            }
+            return
+        }
+
+        if (ui.pocketTab == "subs") {
+            if (ui.isPocketLoading && ui.pocketSubscriptions.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
+                }
+            } else if (ui.pocketSubscriptions.isEmpty()) {
+                PocketEmptyState(onReload = { controller.reloadPocketNow() })
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(ui.pocketSubscriptions.chunked(3)) { trio ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            for (sub in trio) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { controller.openPocketSubscription(sub) }
+                                ) {
+                                    LyrionArtwork(
+                                        imagePath = sub.imagePath,
+                                        fallbackText = sub.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f),
+                                        cornerRadiusDp = 8
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = sub.title,
+                                        color = RoonColors.TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if (ui.isPocketLoading && ui.pocketEpisodes.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
+            }
+        } else if (ui.pocketEpisodes.isEmpty()) {
+            PocketEmptyState(onReload = { controller.reloadPocketNow() })
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ui.pocketEpisodes) { ep ->
+                    PocketEpisodeRow(ep = ep, onPlay = { controller.playPocketEpisode(ep) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PocketEmptyState(onReload: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Text(
+                text = "Ingen podkaster lastet ennå",
+                color = RoonColors.TextMuted,
+                fontSize = 14.sp
+            )
+            OutlinedButton(
+                onClick = onReload,
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.PocketCoral)
+            ) {
+                Text("Last inn på nytt", color = RoonColors.PocketCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PocketEpisodeRow(
+    ep: PocketEpisode,
+    onPlay: () -> Unit
+) {
+    val rem = LyrionFormatters.formatRemaining(ep.posSec, ep.durationSec)
+    val progress = if (ep.durationSec > 0 && ep.posSec > 0) (ep.posSec.toFloat() / ep.durationSec).coerceIn(0f, 1f) else 0f
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(RoonColors.Surface)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+            .clickable(onClick = onPlay)
+            .padding(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LyrionArtwork(
+                imagePath = ep.imagePath,
+                fallbackText = "POD",
+                modifier = Modifier.size(48.dp),
+                cornerRadiusDp = 6
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = listOf(ep.podcastTitle, rem).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = RoonColors.PocketCoral,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = ep.title,
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(RoonColors.PocketCoral),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = Color(0xFF140B0B), modifier = Modifier.size(18.dp))
+            }
+        }
+        if (progress > 0f) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp)),
+                color = RoonColors.PocketCoral,
+                trackColor = RoonColors.Hairline
+            )
+        }
+    }
+}
+
+// ==================== FELLES SØKEFELT ====================
+
+@Composable
+private fun ServiceSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    accentColor: Color,
+    onSearch: () -> Unit,
+    onClear: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        placeholder = { Text(placeholder, fontSize = 13.sp, color = RoonColors.TextMuted) },
+        singleLine = true,
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = RoonColors.TextSecondary) },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Default.Close, contentDescription = "Tøm", tint = RoonColors.TextSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = RoonColors.Surface,
+            unfocusedContainerColor = RoonColors.Surface,
+            focusedBorderColor = accentColor,
+            unfocusedBorderColor = RoonColors.Hairline,
+            focusedTextColor = RoonColors.TextPrimary,
+            unfocusedTextColor = RoonColors.TextPrimary
+        ),
+        shape = RoundedCornerShape(8.dp)
+    )
+}
+
+/** Felles meny: Spill, Spill neste, Legg i kø. */
+@Composable
+private fun QueueMenu(expanded: Boolean, onDismiss: () -> Unit, onPick: (QueueMode) -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        for (mode in QueueMode.values()) {
+            DropdownMenuItem(
+                text = { Text(mode.label) },
+                onClick = {
+                    onDismiss()
+                    onPick(mode)
+                }
+            )
+        }
+    }
+}

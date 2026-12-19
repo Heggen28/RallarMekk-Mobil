@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TrmMobil" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#1F4E79</item>
+        <item name="colorPrimaryDark">#13314D</item>
+        <item name="colorAccent">#2E86DE</item>
+    </style>
+</resources>

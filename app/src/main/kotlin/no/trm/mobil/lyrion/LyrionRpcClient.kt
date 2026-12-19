@@ -1,0 +1,2152 @@
+package no.trm.mobil.lyrion
+
+import no.trm.mobil.core.LocalRouter
+import no.trm.mobil.player.PersistedPhonePlayback
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+
+sealed interface LyrionResumePlan {
+    data object AlreadyPlaying : LyrionResumePlan
+    data object Unpause : LyrionResumePlan
+    data class ResumeNrkLive(val channel: String, val lagSec: Int) : LyrionResumePlan
+    data class ResumeStorytel(val bookId: String) : LyrionResumePlan
+    data class ResumePocketEpisode(val ep: PocketEpisode) : LyrionResumePlan
+    data class PlayQueue(val restorePosSec: Int, val targetQueueIndexZeroBased: Int = -1) : LyrionResumePlan
+    data class ReplayTrackId(val trackId: String, val restorePosSec: Int) : LyrionResumePlan
+    data class ReplayDirectUrl(val url: String, val title: String, val restorePosSec: Int) : LyrionResumePlan
+}
+
+object LyrionResumePlanner {
+    fun plan(
+        liveMode: String,
+        playlistTracks: Int,
+        sessActive: Boolean,
+        sessSource: String,
+        sessChannel: String,
+        sessLagSec: Int,
+        sessBookId: String,
+        sessEpUuid: String,
+        sessTitle: String,
+        sessSubtitle: String,
+        sessStreamUrl: String,
+        sessPosSec: Int,
+        sessDurationSec: Int,
+        statusTimeSec: Int,
+        fallbackSnapshot: NowPlayingState?,
+        currentQueueIndexZeroBased: Int = 0,
+        persistedQueueIndexZeroBased: Int = -1,
+        persistedPosSec: Int = 0,
+        persistedSource: String = "",
+        persistedPocketUuid: String = "",
+        persistedStorytelBookId: String = "",
+        persistedTrackId: String = "",
+        persistedTrackUrl: String = "",
+        persistedTitle: String = "",
+        persistedSubtitle: String = "",
+        persistedDurationSec: Int = 0
+    ): LyrionResumePlan {
+        val fallbackPos = fallbackSnapshot?.takeUnless { it.isLive }?.posSec ?: 0
+        val bestSavedPos = maxOf(
+            sessPosSec.coerceAtLeast(0),
+            statusTimeSec.coerceAtLeast(0),
+            persistedPosSec.coerceAtLeast(0),
+            fallbackPos.coerceAtLeast(0)
+        )
+        return when {
+            liveMode == "play" -> LyrionResumePlan.AlreadyPlaying
+            liveMode == "pause" -> LyrionResumePlan.Unpause
+            sessActive && sessSource == "nrk_live" && sessChannel.isNotBlank() ->
+                LyrionResumePlan.ResumeNrkLive(sessChannel, sessLagSec)
+            sessActive && sessSource == "storytel" ->
+                LyrionResumePlan.ResumeStorytel(sessBookId.ifBlank { persistedStorytelBookId })
+            sessActive && sessSource == "pocket" && playlistTracks <= 0 &&
+                (sessEpUuid.isNotBlank() || sessStreamUrl.isNotBlank() || persistedPocketUuid.isNotBlank() || persistedTrackUrl.isNotBlank()) ->
+                LyrionResumePlan.ResumePocketEpisode(
+                    PocketEpisode(
+                        uuid = sessEpUuid.ifBlank { persistedPocketUuid },
+                        podcastUuid = "",
+                        title = sessTitle.ifBlank { persistedTitle.ifBlank { "Podkast" } },
+                        podcastTitle = sessSubtitle.ifBlank { persistedSubtitle.ifBlank { "Pocket Casts" } },
+                        url = sessStreamUrl.ifBlank { persistedTrackUrl },
+                        posSec = maxOf(sessPosSec, persistedPosSec).takeIf { it > 0 } ?: (fallbackSnapshot?.posSec ?: 0),
+                        durationSec = maxOf(sessDurationSec, persistedDurationSec).takeIf { it > 0 } ?: (fallbackSnapshot?.durationSec ?: 0),
+                        imagePath = null
+                    )
+                )
+            fallbackSnapshot?.isLive == true && fallbackSnapshot.channel.isNotBlank() ->
+                LyrionResumePlan.ResumeNrkLive(fallbackSnapshot.channel, fallbackSnapshot.lagSec)
+            persistedSource == "nrk_live" && playlistTracks <= 0 && fallbackSnapshot?.channel?.isNotBlank() == true ->
+                LyrionResumePlan.ResumeNrkLive(fallbackSnapshot.channel, fallbackSnapshot.lagSec)
+            // Storytel-strømmen i køen er en tidsbegrenset lenke: start boka på nytt via Storytel
+            // (ny lenke og lagret posisjon) i stedet for å spille av den gamle køen.
+            persistedSource == "storytel" ->
+                LyrionResumePlan.ResumeStorytel(persistedStorytelBookId)
+            persistedSource == "pocket" && playlistTracks <= 0 &&
+                (persistedPocketUuid.isNotBlank() || persistedTrackUrl.isNotBlank()) ->
+                LyrionResumePlan.ResumePocketEpisode(
+                    PocketEpisode(
+                        uuid = persistedPocketUuid,
+                        podcastUuid = "",
+                        title = persistedTitle.ifBlank { "Podkast" },
+                        podcastTitle = persistedSubtitle.ifBlank { "Pocket Casts" },
+                        url = persistedTrackUrl,
+                        posSec = persistedPosSec.coerceAtLeast(0),
+                        durationSec = persistedDurationSec.coerceAtLeast(0),
+                        imagePath = null
+                    )
+                )
+            playlistTracks > 0 -> {
+                val restorePos = if (bestSavedPos > 3) bestSavedPos else 0
+                val targetIdx = if (persistedQueueIndexZeroBased in 0 until playlistTracks &&
+                    persistedQueueIndexZeroBased != currentQueueIndexZeroBased
+                ) {
+                    persistedQueueIndexZeroBased
+                } else {
+                    -1
+                }
+                LyrionResumePlan.PlayQueue(restorePosSec = restorePos, targetQueueIndexZeroBased = targetIdx)
+            }
+            persistedTrackId.trim().toLongOrNull()?.let { it > 0L } == true ->
+                LyrionResumePlan.ReplayTrackId(
+                    trackId = persistedTrackId.trim(),
+                    restorePosSec = if (bestSavedPos > 3) bestSavedPos else 0
+                )
+            persistedTrackUrl.isNotBlank() ->
+                LyrionResumePlan.ReplayDirectUrl(
+                    url = persistedTrackUrl,
+                    title = persistedTitle.ifBlank { "Fortsett avspilling" },
+                    restorePosSec = if (bestSavedPos > 3) bestSavedPos else 0
+                )
+            else -> {
+                val restorePos = if (bestSavedPos > 3) bestSavedPos else 0
+                LyrionResumePlan.PlayQueue(restorePosSec = restorePos)
+            }
+        }
+    }
+}
+
+class LyrionRpcClient(
+    private val endpointUrl: String = "http://${LocalRouter.LOOPBACK_HOST}:${LocalRouter.HTTP_PORT}/jsonrpc.js"
+) {
+    private val nrkSeriesImageCache = ConcurrentHashMap<String, String>()
+    private val searchNodeIdByCmd = ConcurrentHashMap<String, String>()
+    private val pocketAccByMac = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var fallbackPocketAcc: String = ""
+
+    @Volatile
+    private var cachedTechKey: String = ""
+
+    @Volatile
+    private var cachedTechMeta: TrackTechMeta = TrackTechMeta()
+
+    @Volatile
+    private var cachedLocalLibraryId: String? = null
+
+    @Volatile
+    private var cachedTidalLibraryId: String? = null
+
+    @Volatile
+    private var cachedLibrariesAtMs: Long = 0L
+
+    @Volatile
+    private var cachedFallbackTidalArtists: List<LibraryArtistItem> = emptyList()
+
+    @Volatile
+    private var cachedFallbackTidalArtistsAtMs: Long = 0L
+
+    fun resolveLibraryIdForScope(scope: LibrarySourceScope): String? {
+        if (scope == LibrarySourceScope.ALL) return null
+        val now = System.currentTimeMillis()
+        if (now - cachedLibrariesAtMs >= 60_000L || cachedLibrariesAtMs == 0L) {
+            val res = runCatching { call("", listOf("libraries"), readTimeoutMs = 4_000) }.getOrNull()
+            if (res != null) {
+                val arr = res.optJSONArray("folder_loop")
+                var foundLocal: String? = null
+                var foundTidal: String? = null
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.opt("id")?.toString()?.trim().orEmpty()
+                        val name = o.optString("name", "").trim().lowercase()
+                        if (id.isBlank()) continue
+                        if (foundLocal == null && (
+                                name.contains("local music only") ||
+                                    name.contains("local tracks only") ||
+                                    name.contains("kun lokal") ||
+                                    (name.contains("local") && !name.contains("prefer"))
+                                )
+                        ) {
+                            foundLocal = id
+                        }
+                        if (foundTidal == null && (
+                                name.contains("tidal tracks only") ||
+                                    name.contains("tidal music only") ||
+                                    name.contains("kun tidal")
+                                )
+                        ) {
+                            foundTidal = id
+                        }
+                    }
+                }
+                cachedLocalLibraryId = foundLocal
+                cachedTidalLibraryId = foundTidal
+                cachedLibrariesAtMs = now
+            }
+        }
+        return when (scope) {
+            LibrarySourceScope.TIDAL_ONLY -> cachedTidalLibraryId
+            LibrarySourceScope.LOCAL_ONLY -> cachedLocalLibraryId
+            LibrarySourceScope.ALL -> null
+        }
+    }
+
+    fun resolveLocalLibraryId(): String? = resolveLibraryIdForScope(LibrarySourceScope.LOCAL_ONLY)
+
+    fun call(playerMac: String, cmd: List<Any>, readTimeoutMs: Int = 8_000): JSONObject {
+        val params = JSONArray().apply {
+            put(playerMac)
+            val arr = JSONArray()
+            for (item in cmd) {
+                arr.put(item)
+            }
+            put(arr)
+        }
+        val body = JSONObject().apply {
+            put("id", 1)
+            put("method", "slim.request")
+            put("params", params)
+        }.toString()
+
+        val conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 4_000
+            readTimeout = readTimeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            val host = runCatching { URL(endpointUrl).host }.getOrNull().orEmpty()
+            if (host == LocalRouter.LOOPBACK_HOST || host.equals("localhost", ignoreCase = true)) {
+                setRequestProperty(LocalRouter.AUTH_HEADER, LocalRouter.SHARED_AUTH_TOKEN)
+            }
+        }
+        try {
+            conn.outputStream.use { os ->
+                os.write(body.toByteArray(StandardCharsets.UTF_8))
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IOException("Lyrion HTTP $code: $text")
+            }
+            val root = JSONObject(text)
+            if (root.has("error") && !root.isNull("error")) {
+                throw IOException(root.opt("error")?.toString() ?: "JSON-RPC feil")
+            }
+            return root.optJSONObject("result") ?: JSONObject()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Har serveren Storytel? Null når svaret mangler eller ikke kan tolkes. */
+    fun fetchStorytelSupport(): Boolean? =
+        StorytelSupport.parseCan(call("", listOf("can", "trm", "st_books", "?"), readTimeoutMs = 4_000).opt("_can"))
+
+    fun fetchPlayers(): List<LyrionPlayer> {
+        val res = call("", listOf("serverstatus", 0, 50))
+        val arr = res.optJSONArray("players_loop") ?: return emptyList()
+        val out = mutableListOf<LyrionPlayer>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("playerid").trim()
+            if (id.isEmpty()) continue
+            out.add(
+                LyrionPlayer(
+                    id = id,
+                    name = o.optString("name", id),
+                    model = o.optString("model", ""),
+                    modelName = o.optString("modelname", ""),
+                    connected = o.optInt("connected", 1) == 1,
+                    power = o.optInt("power", 1) == 1,
+                    isPlaying = o.optInt("isplaying", 0) == 1
+                )
+            )
+        }
+        return out
+    }
+
+    fun isRestrictedBrowsePlayer(mac: String): Boolean {
+        if (mac.isBlank()) return false
+        val res = runCatching {
+            call(mac, listOf("trm", "board", "mac:$mac"), readTimeoutMs = 2_500)
+        }.getOrNull() ?: return false
+        val profile = res.optString("profile", "").trim().lowercase()
+        val lockMenu = res.optInt("lock_menu", 0) == 1
+        return profile == "barn" || profile == "kids" || lockMenu
+    }
+
+    fun fetchBoard(mac: String): Pair<Int, List<BoardTile>> {
+        val res = call(mac, listOf("trm", "board", "mac:$mac"))
+        val profile = res.optString("profile", "").trim().lowercase()
+        val lockMenu = res.optInt("lock_menu", 0) == 1
+        val maxVol = res.optInt("max_vol", 100).coerceIn(10, 100)
+        val pcAcc = res.optString("pocket_acc", "").trim()
+        if (pcAcc.isNotEmpty()) {
+            if (mac.isNotBlank()) pocketAccByMac[mac.lowercase()] = pcAcc
+            if (fallbackPocketAcc.isEmpty()) fallbackPocketAcc = pcAcc
+        }
+        val arr = res.optJSONArray("tiles_loop") ?: return maxVol to emptyList()
+        val tiles = mutableListOf<BoardTile>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val kind = o.optString("kind", "lms_fav")
+            val ref = o.optString("ref", "")
+            val name = o.optString("name", "Flis")
+            val url = o.optString("url", "")
+            if (LyrionFormatters.isTouchOnlyUnsupportedTile(kind, ref, name)) continue
+            if (LyrionFormatters.isProtectedAlarmMedia(title = name, url = url)) continue
+            val rawImg = o.optString("image", "")
+            val cachedNrk = if (kind == "nrk_pod") nrkSeriesImageCache[ref.removePrefix("serie:").trim()] else null
+            val img = LyrionFormatters.normalizeArtworkUrl(rawImg)
+                ?: cachedNrk
+                ?: LyrionFormatters.logoUrlForKnownRef(kind, ref, name)
+            tiles.add(
+                BoardTile(
+                    kind = kind,
+                    ref = ref,
+                    acc = o.optString("acc", ""),
+                    url = url,
+                    name = name,
+                    sub = o.optString("sub", ""),
+                    colorHex = o.optString("color", ""),
+                    imagePath = img
+                )
+            )
+        }
+        val sortedTiles = LyrionFormatters.prioritizeTidalOverSpotify(tiles) {
+            if (it.kind == "lms_app") "${it.ref} ${it.name}" else ""
+        }
+        val restricted = profile == "barn" || profile == "kids" || profile == "bestefar" || profile == "enkel" || lockMenu
+        val withListenLater = if (!restricted && sortedTiles.none {
+                it.kind.equals("roon_listen_later", ignoreCase = true) ||
+                    it.ref.equals("roon_listen_later", ignoreCase = true)
+            }
+        ) {
+            sortedTiles + BoardTile(
+                kind = "roon_listen_later",
+                ref = "roon_listen_later",
+                name = "Listen Later",
+                sub = "Roon · TIDAL",
+                colorHex = "0x312E81FF",
+                imagePath = LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later", "Roon")
+            )
+        } else {
+            sortedTiles
+        }
+        return maxVol to withListenLater
+    }
+
+    fun fetchListenLater(refresh: Boolean = false): RoonListenLaterState {
+        val args = if (refresh) listOf("trm", "listen_later", "refresh:1") else listOf("trm", "listen_later")
+        val res = call("", args, readTimeoutMs = 8_000)
+        val arr = res.optJSONArray("items_loop")
+        val items = mutableListOf<RoonListenLaterItem>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title", "").trim()
+                if (title.isEmpty()) continue
+                items.add(
+                    RoonListenLaterItem(
+                        kind = o.optString("kind", "album"),
+                        key = o.optString("key", ""),
+                        title = title,
+                        artist = o.optString("artist", "").trim(),
+                        album = o.optString("album", "").trim(),
+                        year = o.optInt("year", 0),
+                        source = o.optString("source", "TIDAL").ifBlank { "TIDAL" },
+                        format = o.optString("format", "").trim(),
+                        added = o.optString("added", "").trim(),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(o.optString("image", ""))
+                    )
+                )
+            }
+        }
+        return RoonListenLaterState(
+            paired = res.optInt("paired", 0) == 1,
+            awaitingEnable = res.optInt("awaiting_enable", 0) == 1,
+            coreName = res.optString("core_name", "").trim(),
+            updatedAt = res.optString("updated_at", "").trim(),
+            waitingCount = res.optInt("waiting", items.size),
+            items = items
+        )
+    }
+
+    private fun searchTidalCategoryItems(mac: String, query: String, kind: String): List<BrowserItem> {
+        val searchNodeId = findSearchNodeId(mac, "tidal")
+        val args = mutableListOf<Any>("tidal", "items", 0, 30, "want_url:1")
+        if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
+        args.add("search:$query")
+        val raw = parseXmlLoop(call(mac, args, readTimeoutMs = 15_000))
+        if (raw.isNotEmpty() && raw.size <= 6 && raw.none { it.isAudio } && raw.all { it.hasItems }) {
+            val wantedKind = kind.trim().lowercase()
+            val bucket = raw.firstOrNull { b ->
+                val n = b.name.trim().lowercase()
+                when (wantedKind) {
+                    "track" -> n.contains("track") || n.contains("song") || n.contains("sanger") || n.contains("låt")
+                    "artist" -> n.contains("artist")
+                    else -> n.contains("album")
+                }
+            } ?: raw.firstOrNull { b ->
+                val n = b.name.trim().lowercase()
+                !n.startsWith("playlist") && !n.startsWith("spillelist")
+            } ?: raw.first()
+            if (bucket.id.isNotBlank()) {
+                return runCatching {
+                    parseXmlLoop(
+                        call(
+                            mac,
+                            listOf("tidal", "items", 0, 25, "want_url:1", "item_id:${bucket.id}"),
+                            readTimeoutMs = 12_000
+                        )
+                    )
+                }.getOrElse { raw }
+            }
+        }
+        return raw
+    }
+
+    fun playListenLaterItem(mac: String, item: RoonListenLaterItem): String {
+        if (item.source.equals("library", ignoreCase = true) && item.kind.lowercase() != "artist") {
+            val localMatch = runCatching { findLibraryAlbum("", item.title, item.artist) }.getOrNull()
+            if (localMatch != null) {
+                playAlbum(mac, localMatch.id)
+                return "lokalt bibliotek"
+            }
+        }
+
+        val cleanTitle = RoonListenLaterMatcher.cleanSearchTitle(item.title)
+        val queries = listOfNotNull(
+            listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ").trim().takeIf { it.isNotEmpty() },
+            listOf(item.artist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim().takeIf { it.isNotEmpty() },
+            cleanTitle.takeIf { it.isNotEmpty() }
+        ).distinct()
+
+        var matched: BrowserItem? = null
+        for (q in queries) {
+            val candidates = runCatching { searchTidalCategoryItems(mac, q, item.kind) }.getOrElse { emptyList() }
+            matched = RoonListenLaterMatcher.pickBestTidalCandidate(item, candidates)
+            if (matched != null) break
+        }
+
+        if (matched != null) {
+            if (matched.isAudio) {
+                playXmlItem(mac, "tidal", matched.id)
+                return "TIDAL"
+            }
+            if (matched.hasItems) {
+                val children = runCatching { browseXmlItems(mac, "tidal", itemId = matched.id) }.getOrElse { emptyList() }
+                val playableChild = children.firstOrNull { it.isAudio }
+                    ?: children.firstOrNull { it.hasItems && it.id.isNotBlank() }
+                if (playableChild != null) {
+                    playXmlItem(mac, "tidal", playableChild.id)
+                    return "TIDAL"
+                }
+            }
+            playXmlItem(mac, "tidal", matched.id)
+            return "TIDAL"
+        }
+
+        if (item.kind.lowercase() != "artist") {
+            val fallbackLocal = runCatching { findLibraryAlbum("", item.title, item.artist) }.getOrNull()
+            if (fallbackLocal != null) {
+                playAlbum(mac, fallbackLocal.id)
+                return "biblioteket"
+            }
+        }
+        throw IOException("Fant ikke «${item.title}» direkte i TIDAL")
+    }
+
+    fun fetchPlayerSnapshot(mac: String, maxVol: Int): NowPlayingState {
+        val st = call(mac, listOf("status", 0, 50, "tags:aAluKcJNjdrTIoeyts"))
+        val sess = runCatching { call(mac, listOf("trm", "session")) }.getOrNull() ?: JSONObject()
+
+        val loop = st.optJSONArray("playlist_loop")
+        val curIndex = st.optInt("playlist_cur_index", 0).coerceAtLeast(0)
+        val cur = findCurrentTrackObject(loop, curIndex)
+        val remoteMeta = st.optJSONObject("remoteMeta")
+
+        val mode = st.optString("mode", "stop")
+        val power = st.optInt("power", 1) == 1
+        val volume = st.optDouble("mixer volume", 50.0).toInt().coerceIn(0, 100)
+        val queueTotal = st.optInt("playlist_tracks", loop?.length() ?: 0)
+
+        val stTitle = firstNonBlank(
+            cur.optString("title"),
+            remoteMeta?.optString("title"),
+            st.optString("current_title")
+        )
+        val stArtist = firstNonBlank(
+            cur.optString("artist"),
+            cur.optString("albumartist"),
+            remoteMeta?.optString("artist"),
+            remoteMeta?.optString("albumartist")
+        )
+        val stAlbum = firstNonBlank(
+            cur.optString("album"),
+            remoteMeta?.optString("album"),
+            cur.optString("remote_title"),
+            remoteMeta?.optString("remote_title")
+        )
+        val trackId = firstNonBlank(cur.optString("id"), remoteMeta?.optString("id"))
+        val albumId = firstNonBlank(cur.optString("album_id"), remoteMeta?.optString("album_id"))
+        val artistId = firstNonBlank(
+            cur.optString("artist_id"),
+            cur.optString("artist_ids"),
+            remoteMeta?.optString("artist_id")
+        ).substringBefore(",").trim()
+        val year = cur.optInt("year", 0).takeIf { it > 0 }
+            ?: (remoteMeta?.optInt("year", 0)?.takeIf { it > 0 } ?: 0)
+        val trackUrl = firstNonBlank(cur.optString("url"), remoteMeta?.optString("url"))
+
+        val rawArt = firstNonBlank(
+            cur.optString("artwork_url"),
+            remoteMeta?.optString("artwork_url"),
+            coverPathFromId(cur.optString("coverid")),
+            coverPathFromId(remoteMeta?.optString("coverid")),
+            coverPathFromId(cur.optString("artwork_track_id")),
+            coverPathFromId(remoteMeta?.optString("artwork_track_id"))
+        )
+        val stArtwork = LyrionFormatters.normalizeArtworkUrl(rawArt)
+
+        val hasMedia = mode != "stop" || stTitle.isNotBlank() || queueTotal > 0
+        val liveCoverFallback = if (hasMedia && mac.isNotBlank()) {
+            val encMac = URLEncoder.encode(mac, StandardCharsets.UTF_8.name())
+            val sig = (stTitle + "|" + stArtist + "|" + curIndex).hashCode()
+            "http://${LocalRouter.LOOPBACK_HOST}:${LocalRouter.HTTP_PORT}/music/current/cover.jpg?player=$encMac&t=$sig"
+        } else {
+            null
+        }
+
+        val rawType = firstNonBlank(cur.optString("type"), remoteMeta?.optString("type"))
+        val rateHz = cur.optDouble("samplerate", 0.0)
+        val bits = cur.optInt("samplesize", 0)
+        val rawBitrate = firstNonBlank(cur.optString("bitrate"), remoteMeta?.optString("bitrate"))
+        val sessActive = sess.optInt("active", 0) == 1
+
+        var techMeta: TrackTechMeta? = null
+        if (!sessActive && hasMedia && mac.isNotBlank() &&
+            LyrionFormatters.formatCleanBitrate(rawBitrate).isEmpty() &&
+            rawType.isNotBlank() && !rawType.trim().equals("Radio", ignoreCase = true)
+        ) {
+            val techKey = "$mac|$curIndex|$trackId|$stTitle"
+            techMeta = if (cachedTechKey == techKey) {
+                cachedTechMeta
+            } else {
+                val fetched = fetchTrackTechMeta(mac, curIndex)
+                cachedTechKey = techKey
+                cachedTechMeta = fetched
+                fetched
+            }
+        }
+
+        val trackNum = firstNonBlank(cur.optString("tracknum"), remoteMeta?.optString("tracknum"), techMeta?.trackNum)
+        val disc = firstNonBlank(cur.optString("disc"), remoteMeta?.optString("disc"), techMeta?.disc)
+        val bitrateLabel = LyrionFormatters.formatCleanBitrate(rawBitrate)
+            .ifBlank { techMeta?.bitrateLabel.orEmpty() }
+        val sampleRateLabel = if (rateHz > 0) {
+            val khz = rateHz / 1000.0
+            val khzStr = if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+            if (bits > 0) "$khzStr / ${bits}-bit" else khzStr
+        } else {
+            listOfNotNull(
+                techMeta?.sampleRateLabel?.takeIf { it.isNotBlank() },
+                techMeta?.bitDepthLabel?.takeIf { it.isNotBlank() }
+            ).joinToString(" / ")
+        }
+
+        val audioFormat = LyrionFormatters.formatAudioLabel(
+            typeRaw = rawType,
+            rateHz = rateHz,
+            bits = bits,
+            rawBitrate = rawBitrate,
+            techMeta = techMeta,
+            sessBadge = sess.optString("badge")
+        )
+        val queueTracks = parseQueueTracks(loop, curIndex)
+        if (sessActive) {
+            val chapters = parseChapters(sess.optJSONArray("chapters_loop"))
+            val src = sess.optString("source", "music")
+            val fallbackLogo = if (src == "nrk_live") {
+                LyrionFormatters.logoUrlForKnownRef("nrk_live", sess.optString("channel", ""), stTitle)
+            } else null
+            val sessImg = LyrionFormatters.normalizeArtworkUrl(sess.optString("image", ""))
+                ?: stArtwork
+                ?: fallbackLogo
+                ?: liveCoverFallback
+            val sessTitle = sess.optString("title").ifBlank { stTitle }.ifBlank { "Avspilling" }
+            val sessSub = sess.optString("subtitle").ifBlank { stArtist }.ifBlank { stAlbum }
+            return NowPlayingState(
+                mode = mode,
+                power = power,
+                volume = volume,
+                maxVol = maxVol,
+                title = sessTitle,
+                subtitle = sessSub,
+                artist = sessSub,
+                album = sess.optString("badge").ifBlank { stAlbum },
+                badge = sess.optString("badge").ifBlank { "RallarMekk" },
+                source = src,
+                isLive = sess.optInt("is_live", 0) == 1,
+                channel = sess.optString("channel", ""),
+                lagSec = sess.optInt("lag", 0),
+                posSec = sess.optInt("pos", st.optDouble("time", 0.0).toInt()),
+                durationSec = sess.optInt("duration", st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt()),
+                artworkPath = sessImg,
+                fallbackArtworkPath = liveCoverFallback ?: fallbackLogo,
+                audioFormatLabel = audioFormat.ifBlank { sess.optString("badge", "") },
+                chapters = chapters,
+                queueIndex = if (queueTotal > 0) curIndex + 1 else 0,
+                queueTotal = queueTotal,
+                queueTracks = queueTracks,
+                trackId = trackId,
+                albumId = albumId,
+                artistId = artistId,
+                year = year,
+                trackNum = trackNum,
+                disc = disc,
+                trackUrl = trackUrl,
+                bitrateLabel = bitrateLabel,
+                sampleRateLabel = sampleRateLabel
+            )
+        }
+
+        val nrkPodMatch = NRK_POD_URL_RE.find(trackUrl)
+        if (nrkPodMatch != null) {
+            val nrkSlug = nrkPodMatch.groupValues[1]
+            val nrkCachedImg = nrkSeriesImageCache[nrkSlug]
+            val nrkLogo = LyrionFormatters.logoUrlForKnownRef("nrk", "nrk")
+            val primaryNrkArt = stArtwork ?: nrkCachedImg ?: nrkLogo
+            return NowPlayingState(
+                mode = mode,
+                power = power,
+                volume = volume,
+                maxVol = maxVol,
+                title = stTitle.ifBlank { "NRK Podkast" },
+                subtitle = stArtist.ifBlank { nrkSlug.replace('_', ' ').replaceFirstChar { it.uppercase() } },
+                artist = stArtist.ifBlank { nrkSlug },
+                album = stAlbum.ifBlank { "NRK Radio" },
+                badge = "NRK Podkast",
+                source = "nrk_prog",
+                isLive = false,
+                channel = nrkSlug,
+                posSec = st.optDouble("time", 0.0).toInt(),
+                durationSec = st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt(),
+                artworkPath = primaryNrkArt,
+                fallbackArtworkPath = nrkLogo ?: liveCoverFallback,
+                audioFormatLabel = audioFormat.ifBlank { "NRK Podkast" },
+                queueIndex = if (queueTotal > 0) curIndex + 1 else 0,
+                queueTotal = queueTotal,
+                queueTracks = queueTracks,
+                trackId = trackId,
+                trackUrl = trackUrl,
+                bitrateLabel = bitrateLabel,
+                sampleRateLabel = sampleRateLabel
+            )
+        }
+
+        val subtitle = listOf(stArtist, stAlbum).filter { it.isNotBlank() }.joinToString(" · ")
+        return NowPlayingState(
+            mode = mode,
+            power = power,
+            volume = volume,
+            maxVol = maxVol,
+            title = stTitle.ifBlank { "Ingenting spilles" },
+            subtitle = subtitle,
+            artist = stArtist,
+            album = stAlbum,
+            badge = detectSourceBadge(cur, remoteMeta),
+            source = "music",
+            isLive = false,
+            posSec = st.optDouble("time", 0.0).toInt(),
+            durationSec = st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt(),
+            artworkPath = stArtwork ?: liveCoverFallback,
+            fallbackArtworkPath = liveCoverFallback,
+            audioFormatLabel = audioFormat.ifBlank { "Lyrion" },
+            queueIndex = if (queueTotal > 0) curIndex + 1 else 0,
+            queueTotal = queueTotal,
+            queueTracks = queueTracks,
+            trackId = trackId,
+            albumId = albumId,
+            artistId = artistId,
+            year = year,
+            trackNum = trackNum,
+            disc = disc,
+            trackUrl = trackUrl,
+            bitrateLabel = bitrateLabel,
+            sampleRateLabel = sampleRateLabel
+        )
+    }
+
+    fun jumpToQueueIndex(mac: String, index: Int) {
+        call(mac, listOf("playlist", "index", index.coerceAtLeast(0).toString()))
+    }
+
+    fun fetchStorytelBooks(mac: String): List<StorytelBook> {
+        val res = call(mac, listOf("trm", "st_books"), readTimeoutMs = 12_000)
+        val arr = res.optJSONArray("books_loop") ?: return emptyList()
+        val out = mutableListOf<StorytelBook>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rawCover = o.optString("image").ifBlank { o.optString("cover", "") }
+            out.add(
+                StorytelBook(
+                    id = o.opt("id")?.toString().orEmpty(),
+                    title = o.optString("title", "Lydbok"),
+                    author = o.optString("author").ifBlank { o.optString("narrator", "Storytel") },
+                    posSec = o.optInt("pos", 0),
+                    durationSec = o.optInt("duration", 0),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                )
+            )
+        }
+        return out
+    }
+
+    fun resolvePocketAccount(mac: String): String {
+        val key = mac.trim().lowercase()
+        if (key.isNotEmpty()) {
+            pocketAccByMac[key]?.takeIf { it.isNotEmpty() }?.let { return it }
+            val boardRes = runCatching { call(mac, listOf("trm", "board", "mac:$mac")) }.getOrNull()
+            val boardAcc = boardRes?.optString("pocket_acc", "")?.trim().orEmpty()
+            if (boardAcc.isNotEmpty()) {
+                pocketAccByMac[key] = boardAcc
+                if (fallbackPocketAcc.isEmpty()) fallbackPocketAcc = boardAcc
+                return boardAcc
+            }
+        }
+
+        val accsArr = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull()?.optJSONArray("accounts_loop")
+        val accountIds = mutableListOf<String>()
+        if (accsArr != null) {
+            for (i in 0 until accsArr.length()) {
+                val id = accsArr.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
+                if (id.isNotEmpty()) accountIds.add(id)
+            }
+        }
+        if (accountIds.size == 1) {
+            val single = accountIds[0]
+            if (key.isNotEmpty()) pocketAccByMac[key] = single
+            fallbackPocketAcc = single
+            return single
+        }
+
+        if (fallbackPocketAcc.isNotEmpty()) {
+            if (key.isNotEmpty()) pocketAccByMac[key] = fallbackPocketAcc
+            return fallbackPocketAcc
+        }
+
+        val players = runCatching { fetchPlayers() }.getOrElse { emptyList() }
+            .filter { !it.id.startsWith("02:4c:", ignoreCase = true) }
+        for (p in players) {
+            val bRes = runCatching { call(p.id, listOf("trm", "board", "mac:${p.id}")) }.getOrNull()
+            val pAcc = bRes?.optString("pocket_acc", "")?.trim().orEmpty()
+            if (pAcc.isNotEmpty()) {
+                fallbackPocketAcc = pAcc
+                pocketAccByMac[p.id.lowercase()] = pAcc
+                if (key.isNotEmpty()) pocketAccByMac[key] = pAcc
+                return pAcc
+            }
+        }
+
+        val firstAcc = accountIds.firstOrNull().orEmpty()
+        if (firstAcc.isNotEmpty() && key.isNotEmpty()) {
+            pocketAccByMac[key] = firstAcc
+        }
+        return firstAcc
+    }
+
+    fun fetchPocketEpisodes(mac: String, tab: String): List<PocketEpisode> {
+        val acc = resolvePocketAccount(mac)
+        val cmd = mutableListOf<Any>("trm", "pc_list", "tab:$tab")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 12_000)
+        val arr = res.optJSONArray("items_loop") ?: return emptyList()
+        val out = mutableListOf<PocketEpisode>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val podUuid = o.optString("podcast_uuid", "")
+            val rawCover = o.optString("image").ifBlank {
+                if (podUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$podUuid.jpg" else ""
+            }
+            out.add(
+                PocketEpisode(
+                    uuid = o.optString("uuid", ""),
+                    podcastUuid = podUuid,
+                    title = o.optString("title", "Episode"),
+                    podcastTitle = o.optString("podcast_title", "Pocket Casts"),
+                    url = o.optString("url", ""),
+                    posSec = o.optInt("pos", 0),
+                    durationSec = o.optInt("duration", 0),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchPocketSubscriptions(mac: String): List<PocketSubscription> {
+        val acc = resolvePocketAccount(mac)
+        val cmd = mutableListOf<Any>("trm", "pc_list", "tab:subs")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 12_000)
+        val arr = res.optJSONArray("items_loop") ?: return emptyList()
+        val out = mutableListOf<PocketSubscription>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uuid = o.optString("uuid", "").trim()
+            if (uuid.isEmpty()) continue
+            val rawCover = o.optString("image").ifBlank {
+                "https://static.pocketcasts.com/discover/images/200/$uuid.jpg"
+            }
+            out.add(
+                PocketSubscription(
+                    uuid = uuid,
+                    title = o.optString("title", "Podkast"),
+                    author = o.optString("author", ""),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchPocketPodcastEpisodes(mac: String, podcastUuid: String, fallbackPodcastTitle: String): List<PocketEpisode> {
+        val acc = resolvePocketAccount(mac)
+        val cmd = mutableListOf<Any>("trm", "pc_pod", "uuid:$podcastUuid")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        val podTitle = res.optString("title").ifBlank { fallbackPodcastTitle }
+        val arr = res.optJSONArray("episodes_loop") ?: return emptyList()
+        val out = mutableListOf<PocketEpisode>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val puuid = o.optString("podcast_uuid").ifBlank { podcastUuid }
+            val rawCover = o.optString("image").ifBlank {
+                if (puuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$puuid.jpg" else ""
+            }
+            out.add(
+                PocketEpisode(
+                    uuid = o.optString("uuid", ""),
+                    podcastUuid = puuid,
+                    title = o.optString("title", "Episode"),
+                    podcastTitle = o.optString("podcast_title").ifBlank { podTitle },
+                    url = o.optString("url", ""),
+                    posSec = o.optInt("pos", 0),
+                    durationSec = o.optInt("duration", 0),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                )
+            )
+        }
+        return out
+    }
+
+    fun markPocketEpisodeDone(mac: String) {
+        call(mac, listOf("trm", "pc_done"))
+    }
+
+    fun fetchNrkChannels(): List<NrkChannel> {
+        val res = call("", listOf("trm", "nrk_live"))
+        val arr = res.optJSONArray("channels_loop") ?: return emptyList()
+        val out = mutableListOf<NrkChannel>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "")
+            val name = o.optString("name", "NRK")
+            out.add(
+                NrkChannel(
+                    id = id,
+                    name = name,
+                    tag = o.optString("tag", ""),
+                    imagePath = LyrionFormatters.logoUrlForKnownRef("nrk_live", id, name)
+                )
+            )
+        }
+        return out
+    }
+
+    fun resolveNrkPodImage(ref: String): String? {
+        val cleanKey = ref.removePrefix("serie:").trim()
+        if (cleanKey.isEmpty()) return null
+        nrkSeriesImageCache[cleanKey]?.let { if (it.isNotBlank()) return it }
+        val detail = runCatching { fetchNrkSeries(ref) }.getOrNull()
+        val img = detail?.imagePath?.takeIf { it.isNotBlank() }
+        if (img != null) {
+            nrkSeriesImageCache[cleanKey] = img
+        }
+        return img
+    }
+
+    fun fetchNrkFavorites(): List<BoardTile> {
+        val res = call("", listOf("trm", "nrk_favs"))
+        val arr = res.optJSONArray("favs_loop") ?: return emptyList()
+        val out = mutableListOf<BoardTile>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val kind = o.optString("kind", "nrk_live")
+            val ref = o.optString("ref", "")
+            val name = o.optString("name", "NRK")
+            val cleanKey = ref.removePrefix("serie:").trim()
+            val cached = if (kind == "nrk_pod" || kind == "nrk_series") nrkSeriesImageCache[cleanKey] else null
+            out.add(
+                BoardTile(
+                    kind = kind,
+                    ref = ref,
+                    name = name,
+                    imagePath = cached ?: LyrionFormatters.logoUrlForKnownRef(kind, ref, name)
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchNrkCategoryPages(): List<NrkCategoryPage> {
+        val res = call("", listOf("trm", "nrk_pages"), readTimeoutMs = 15_000)
+        val arr = res.optJSONArray("items_loop") ?: return emptyList()
+        val out = mutableListOf<NrkCategoryPage>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            out.add(
+                NrkCategoryPage(
+                    id = id,
+                    title = o.optString("title", id),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(o.optString("image", ""))
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchNrkPageItems(pageId: String): List<NrkPageItem> {
+        val res = call("", listOf("trm", "nrk_pages", "page:$pageId"), readTimeoutMs = 15_000)
+        val arr = res.optJSONArray("items_loop") ?: return emptyList()
+        val out = mutableListOf<NrkPageItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val img = LyrionFormatters.normalizeArtworkUrl(o.optString("image", ""))
+            if (img != null) {
+                nrkSeriesImageCache[id.removePrefix("serie:").trim()] = img
+            }
+            out.add(
+                NrkPageItem(
+                    id = id,
+                    kind = o.optString("kind", "podcast"),
+                    title = o.optString("title", id),
+                    section = o.optString("section", ""),
+                    imagePath = img
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchNrkSeries(seriesRef: String): NrkSeriesDetail {
+        val res = call("", listOf("trm", "nrk_series", "id:$seriesRef"), readTimeoutMs = 15_000)
+        val seriesId = res.optString("id", seriesRef)
+        val seriesTitle = res.optString("title", seriesRef)
+        val seriesImg = LyrionFormatters.normalizeArtworkUrl(res.optString("image", ""))
+        if (seriesImg != null) {
+            nrkSeriesImageCache[seriesRef.removePrefix("serie:").trim()] = seriesImg
+            nrkSeriesImageCache[seriesId.removePrefix("serie:").trim()] = seriesImg
+        }
+        val arr = res.optJSONArray("episodes_loop")
+        val eps = mutableListOf<NrkEpisode>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                eps.add(
+                    NrkEpisode(
+                        id = o.optString("id", ""),
+                        podRef = o.optString("pod").ifBlank { seriesId },
+                        title = o.optString("title", "Episode"),
+                        subtitle = o.optString("subtitle", ""),
+                        durationSec = o.optInt("duration", 0),
+                        date = o.optString("date", ""),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(o.optString("image", "")) ?: seriesImg
+                    )
+                )
+            }
+        }
+        return NrkSeriesDetail(
+            id = seriesId,
+            title = seriesTitle,
+            imagePath = seriesImg,
+            episodes = eps
+        )
+    }
+
+    fun playNrkEpisode(mac: String, podRef: String, episodeId: String? = null, latest: Boolean = false) {
+        val cmd = mutableListOf<Any>("trm", "nrk_play_ep")
+        if (podRef.isNotBlank()) cmd.add("pod:$podRef")
+        if (!episodeId.isNullOrBlank()) cmd.add("id:$episodeId")
+        if (latest) cmd.add("latest:1")
+        call(mac, cmd, readTimeoutMs = 15_000)
+    }
+
+    fun searchNrk(query: String): List<NrkSearchHit> {
+        val res = call("", listOf("trm", "nrk_search", "q:$query"), readTimeoutMs = 15_000)
+        val arr = res.optJSONArray("hits_loop") ?: return emptyList()
+        val out = mutableListOf<NrkSearchHit>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val img = LyrionFormatters.normalizeArtworkUrl(o.optString("image", ""))
+            if (img != null) {
+                nrkSeriesImageCache[id.removePrefix("serie:").trim()] = img
+            }
+            out.add(
+                NrkSearchHit(
+                    id = id,
+                    kind = o.optString("kind", "podcast"),
+                    title = o.optString("title", id),
+                    subtitle = o.optString("subtitle", ""),
+                    imagePath = img
+                )
+            )
+        }
+        return out
+    }
+
+    data class LibraryAlbumsPage(
+        val albums: List<AlbumSummary>,
+        val totalCount: Int,
+        val nextOffset: Int,
+        val hasMore: Boolean
+    )
+
+    fun fetchRecentAlbums(
+        limit: Int = 24,
+        search: String? = null,
+        scope: LibrarySourceScope = LibrarySourceScope.TIDAL_ONLY
+    ): List<AlbumSummary> {
+        val safeLimit = limit.coerceIn(1, 120)
+        val libId = resolveLibraryIdForScope(scope)
+        val initialLimit = if (libId != null || scope == LibrarySourceScope.ALL) {
+            (safeLimit * 2).coerceAtLeast(36)
+        } else {
+            200
+        }
+        val args = mutableListOf<Any>("albums", 0, initialLimit, "tags:aljyEK", "sort:new")
+        if (libId != null) args.add("library_id:$libId")
+        if (!search.isNullOrBlank()) args.add("search:$search")
+        val collected = LinkedHashMap<String, AlbumSummary>()
+        val firstRes = runCatching { call("", args, readTimeoutMs = 10_000) }.getOrNull()
+        for (alb in parseAlbumSummaries(firstRes?.optJSONArray("albums_loop"), scopeFilter = scope)) {
+            if (!collected.containsKey(alb.id)) {
+                collected[alb.id] = alb
+                if (collected.size >= safeLimit) break
+            }
+        }
+        if (collected.size < safeLimit && scope == LibrarySourceScope.TIDAL_ONLY && search.isNullOrBlank()) {
+            val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            for (yr in curYear downTo (curYear - 4)) {
+                if (collected.size >= safeLimit) break
+                val yrRes = runCatching {
+                    call("", listOf("albums", 0, 100, "tags:aljyEK", "sort:new", "year:$yr"), readTimeoutMs = 10_000)
+                }.getOrNull() ?: continue
+                for (alb in parseAlbumSummaries(yrRes.optJSONArray("albums_loop"), scopeFilter = scope)) {
+                    if (!collected.containsKey(alb.id)) {
+                        collected[alb.id] = alb
+                        if (collected.size >= safeLimit) break
+                    }
+                }
+            }
+            if (collected.isEmpty()) {
+                val pageFallback = runCatching {
+                    fetchLibraryAlbumsPage(
+                        offset = 0,
+                        pageSize = safeLimit,
+                        search = null,
+                        sort = "album",
+                        scope = LibrarySourceScope.TIDAL_ONLY
+                    )
+                }.getOrNull()
+                for (alb in pageFallback?.albums.orEmpty()) {
+                    if (!collected.containsKey(alb.id)) {
+                        collected[alb.id] = alb
+                        if (collected.size >= safeLimit) break
+                    }
+                }
+            }
+        }
+        return collected.values.take(safeLimit)
+    }
+
+    fun fetchLibraryAlbumsPage(
+        offset: Int = 0,
+        pageSize: Int = 200,
+        search: String? = null,
+        sort: String = "new",
+        scope: LibrarySourceScope = LibrarySourceScope.TIDAL_ONLY
+    ): LibraryAlbumsPage {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeSize = pageSize.coerceIn(20, 250)
+        val safeSort = when (sort) {
+            "artflow", "album", "yearalbum", "new" -> sort
+            else -> "new"
+        }
+        val libId = resolveLibraryIdForScope(scope)
+        if (libId != null || scope == LibrarySourceScope.ALL) {
+            val args = mutableListOf<Any>("albums", safeOffset, safeSize, "tags:aljyEK", "sort:$safeSort")
+            if (libId != null) args.add("library_id:$libId")
+            if (!search.isNullOrBlank()) args.add("search:$search")
+            val res = call("", args, readTimeoutMs = 12_000)
+            val arr = res.optJSONArray("albums_loop")
+            val rawLen = arr?.length() ?: 0
+            val totalCount = res.optInt("count", safeOffset + rawLen).coerceAtLeast(safeOffset + rawLen)
+            val albums = parseAlbumSummaries(arr, scopeFilter = scope)
+            val nextOffset = safeOffset + rawLen
+            val hasMore = rawLen > 0 && nextOffset < totalCount
+            val effectiveTotal = if (libId == null && scope != LibrarySourceScope.ALL && !hasMore && albums.size < rawLen) {
+                safeOffset + albums.size
+            } else {
+                totalCount
+            }
+            return LibraryAlbumsPage(
+                albums = albums,
+                totalCount = effectiveTotal,
+                nextOffset = nextOffset,
+                hasMore = hasMore
+            )
+        }
+
+        val collected = LinkedHashMap<String, AlbumSummary>()
+        var cursor = safeOffset
+        var totalRawCount = safeOffset
+        var batches = 0
+        var reachedEnd = false
+        while (collected.size < safeSize && batches < 8) {
+            val batchSize = 250
+            val args = mutableListOf<Any>("albums", cursor, batchSize, "tags:aljyEK", "sort:$safeSort")
+            if (!search.isNullOrBlank()) args.add("search:$search")
+            val res = call("", args, readTimeoutMs = 12_000)
+            val arr = res.optJSONArray("albums_loop")
+            val rawLen = arr?.length() ?: 0
+            totalRawCount = res.optInt("count", cursor + rawLen).coerceAtLeast(cursor + rawLen)
+            for (alb in parseAlbumSummaries(arr, scopeFilter = scope)) {
+                collected.putIfAbsent(alb.id, alb)
+            }
+            cursor += rawLen
+            batches++
+            if (rawLen < batchSize || cursor >= totalRawCount) {
+                reachedEnd = true
+                break
+            }
+        }
+        val resultList = collected.values.toList()
+        val hasMore = !reachedEnd && cursor < totalRawCount
+        if (scope == LibrarySourceScope.TIDAL_ONLY && safeSort == "new" && search.isNullOrBlank() && safeOffset == 0 && resultList.size < 20) {
+            val fallback = fetchRecentAlbums(limit = safeSize.coerceAtMost(120), search = null, scope = LibrarySourceScope.TIDAL_ONLY)
+            if (fallback.size > resultList.size) {
+                return LibraryAlbumsPage(
+                    albums = fallback,
+                    totalCount = fallback.size,
+                    nextOffset = fallback.size,
+                    hasMore = false
+                )
+            }
+        }
+        return LibraryAlbumsPage(
+            albums = resultList,
+            totalCount = resultList.size,
+            nextOffset = cursor,
+            hasMore = hasMore
+        )
+    }
+
+    fun fetchLibraryArtists(search: String? = null, scope: LibrarySourceScope = LibrarySourceScope.TIDAL_ONLY): List<LibraryArtistItem> {
+        val libId = resolveLibraryIdForScope(scope)
+        if (libId == null && scope == LibrarySourceScope.TIDAL_ONLY) {
+            val now = System.currentTimeMillis()
+            if (search.isNullOrBlank() && cachedFallbackTidalArtists.isNotEmpty() && now - cachedFallbackTidalArtistsAtMs < 60_000L) {
+                return cachedFallbackTidalArtists
+            }
+            val byNameLower = LinkedHashMap<String, String>()
+            var cursor = 0
+            var batches = 0
+            while (batches < 24) {
+                val batchSize = 250
+                val args = mutableListOf<Any>("albums", cursor, batchSize, "tags:aljyEK", "sort:artflow")
+                if (!search.isNullOrBlank()) args.add("search:$search")
+                val res = call("", args, readTimeoutMs = 15_000)
+                val arr = res.optJSONArray("albums_loop") ?: break
+                val rawLen = arr.length()
+                if (rawLen == 0) break
+                for (alb in parseAlbumSummaries(arr, scopeFilter = LibrarySourceScope.TIDAL_ONLY)) {
+                    val aName = alb.artist.trim()
+                    if (aName.isNotEmpty()) {
+                        byNameLower.putIfAbsent(aName.lowercase(), aName)
+                    }
+                }
+                val totalCount = res.optInt("count", cursor + rawLen)
+                cursor += rawLen
+                batches++
+                if (rawLen < batchSize || cursor >= totalCount) break
+            }
+            val indexOrder = LyrionFormatters.NORWEGIAN_INDEX_LETTERS
+            val out = byNameLower.values
+                .map { name ->
+                    LibraryArtistItem(
+                        id = "",
+                        name = name,
+                        textKey = name,
+                        extId = "tidal:artist"
+                    )
+                }
+                .sortedWith(
+                    compareBy<LibraryArtistItem> {
+                        val idx = indexOrder.indexOf(it.bucketLetter)
+                        if (idx >= 0) idx else indexOrder.size
+                    }.thenBy { it.name.lowercase() }
+                )
+            if (search.isNullOrBlank() && out.isNotEmpty()) {
+                cachedFallbackTidalArtists = out
+                cachedFallbackTidalArtistsAtMs = now
+            }
+            return out
+        }
+
+        val out = mutableListOf<LibraryArtistItem>()
+        val seenIds = HashSet<String>()
+        var offset = 0
+        val batchSize = 1500
+        while (offset < 4500) {
+            val args = mutableListOf<Any>(
+                "artists", offset, batchSize,
+                "role_id:ALBUMARTIST",
+                "tags:Es"
+            )
+            if (libId != null) args.add("library_id:$libId")
+            if (!search.isNullOrBlank()) args.add("search:$search")
+            val res = call("", args, readTimeoutMs = 15_000)
+            val arr = res.optJSONArray("artists_loop") ?: break
+            val rawLen = arr.length()
+            if (rawLen == 0) break
+            for (i in 0 until rawLen) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.opt("id")?.toString()?.trim().orEmpty()
+                val name = o.optString("artist", "").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+                val extId = o.optString("extid", "").trim()
+                if (libId == null && !LyrionFormatters.matchesLibraryScope(extId, scope)) continue
+                if (LyrionFormatters.isProtectedAlarmMedia(title = name, artist = name)) continue
+                if (!seenIds.add(id)) continue
+                out.add(
+                    LibraryArtistItem(
+                        id = id,
+                        name = name,
+                        textKey = o.optString("textkey", "").trim(),
+                        extId = extId
+                    )
+                )
+            }
+            val totalCount = res.optInt("count", offset + rawLen)
+            offset += rawLen
+            if (rawLen < batchSize || offset >= totalCount) break
+        }
+        return out
+    }
+
+    private fun parseAlbumSummaries(arr: JSONArray?, scopeFilter: LibrarySourceScope = LibrarySourceScope.ALL): List<AlbumSummary> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<AlbumSummary>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.opt("id")?.toString()?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            val extId = o.optString("extid", "").trim()
+            if (!LyrionFormatters.matchesLibraryScope(extId, scopeFilter)) continue
+            val rawTitle = o.optString("album", "").trim()
+            val rawArtist = o.optString("artist", "").trim()
+            if (LyrionFormatters.isEmptyOrPlaceholderAlbumTitle(rawTitle)) continue
+            if (LyrionFormatters.isProtectedAlarmMedia(title = rawTitle, album = rawTitle, artist = rawArtist)) continue
+            val trackId = o.optString("artwork_track_id", "").trim()
+            val artworkUrl = o.optString("artwork_url", "").trim()
+            val rawImg = when {
+                trackId.isNotBlank() -> "/music/$trackId/cover_300x300_o"
+                artworkUrl.isNotBlank() -> artworkUrl
+                else -> ""
+            }
+            out.add(
+                AlbumSummary(
+                    id = id,
+                    title = rawTitle,
+                    artist = rawArtist,
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawImg),
+                    year = o.optInt("year", 0),
+                    extId = extId,
+                    sourceBadge = LyrionFormatters.sourceBadgeFromExtId(extId)
+                )
+            )
+        }
+        return out
+    }
+
+    fun fetchAlbumTracks(albumId: String): List<AlbumTrack> {
+        val res = call("", listOf("titles", 0, 300, "album_id:$albumId", "tags:altduiqoTIE", "sort:tracknum"))
+        val arr = res.optJSONArray("titles_loop") ?: return emptyList()
+        val out = mutableListOf<AlbumTrack>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title", "Spor ${i + 1}")
+            val artist = o.optString("artist", "")
+            val album = o.optString("album", "")
+            val url = o.optString("url", "")
+            if (LyrionFormatters.isProtectedAlarmMedia(title = title, album = album, artist = artist, url = url)) {
+                continue
+            }
+            val discNum = o.optString("disc", "").substringBefore('/').trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+            val discCnt = o.optInt("disccount", 1).coerceAtLeast(1)
+            val formatBadge = LyrionFormatters.shortTrackFormatBadge(
+                rawType = o.optString("type", ""),
+                sampleSizeBits = o.optInt("samplesize", 0),
+                sampleRateHz = o.optDouble("samplerate", 0.0),
+                extId = o.optString("extid", "")
+            )
+            out.add(
+                AlbumTrack(
+                    id = o.opt("id")?.toString().orEmpty(),
+                    trackNum = o.optInt("tracknum", i + 1),
+                    title = title,
+                    artist = artist,
+                    durationSec = o.optDouble("duration", 0.0).toInt(),
+                    disc = discNum,
+                    discCount = discCnt,
+                    formatBadge = formatBadge
+                )
+            )
+        }
+        return out.sortedWith(compareBy<AlbumTrack> { it.disc }.thenBy { it.trackNum })
+    }
+
+    fun findLibraryAlbum(albumId: String, title: String, artist: String): AlbumSummary? {
+        if (albumId.isNotBlank()) {
+            val byId = runCatching {
+                parseAlbumSummaries(call("", listOf("albums", 0, 5, "album_id:$albumId", "tags:aljyEK")).optJSONArray("albums_loop"))
+            }.getOrNull().orEmpty().firstOrNull()
+            if (byId != null) return byId
+        }
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return null
+        val candidates = runCatching {
+            parseAlbumSummaries(call("", listOf("albums", 0, 25, "search:$cleanTitle", "tags:aljyEK")).optJSONArray("albums_loop"))
+        }.getOrNull().orEmpty()
+        return candidates.firstOrNull {
+            it.title.equals(cleanTitle, ignoreCase = true) &&
+                (artist.isBlank() || it.artist.contains(artist, ignoreCase = true))
+        } ?: candidates.firstOrNull { it.title.equals(cleanTitle, ignoreCase = true) }
+    }
+
+    fun fetchArtistDetail(artistId: String, artistName: String, scope: LibrarySourceScope = LibrarySourceScope.ALL): ArtistDetail {
+        val cleanName = artistName.trim()
+        val libId = resolveLibraryIdForScope(scope)
+        val albumArgs = mutableListOf<Any>("albums", 0, 80, "tags:aljyEK", "sort:yearalbum")
+        if (libId != null) albumArgs.add("library_id:$libId")
+        if (artistId.isNotBlank()) albumArgs.add("artist_id:$artistId") else albumArgs.add("search:$cleanName")
+        val rawAlbums = parseAlbumSummaries(
+            runCatching { call("", albumArgs).optJSONArray("albums_loop") }.getOrNull(),
+            scopeFilter = scope
+        )
+        val filteredAlbums = if (artistId.isNotBlank()) {
+            rawAlbums
+        } else {
+            rawAlbums.filter { it.artist.contains(cleanName, ignoreCase = true) }
+        }
+
+        val trackArgs = mutableListOf<Any>("titles", 0, 60, "tags:altduiqoTIE")
+        if (libId != null) trackArgs.add("library_id:$libId")
+        if (artistId.isNotBlank()) trackArgs.add("artist_id:$artistId") else trackArgs.add("search:$cleanName")
+        val arr = runCatching { call("", trackArgs).optJSONArray("titles_loop") }.getOrNull()
+        val tracks = mutableListOf<AlbumTrack>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val tExtId = o.optString("extid", "").trim()
+                val tTitle = o.optString("title", "")
+                val tArtist = o.optString("artist", "")
+                val tAlbum = o.optString("album", "")
+                val tUrl = o.optString("url", "")
+                val scopeProbe = tExtId.ifBlank { tUrl }
+                if (!LyrionFormatters.matchesLibraryScope(scopeProbe, scope)) continue
+                if (tTitle.isBlank()) continue
+                if (LyrionFormatters.isProtectedAlarmMedia(tTitle, tAlbum, tArtist, tUrl)) continue
+                if (artistId.isBlank() && cleanName.isNotBlank() && !tArtist.contains(cleanName, ignoreCase = true)) {
+                    continue
+                }
+                tracks.add(
+                    AlbumTrack(
+                        id = o.opt("id")?.toString().orEmpty(),
+                        trackNum = o.optInt("tracknum", i + 1),
+                        title = tTitle,
+                        artist = listOf(tArtist, tAlbum).filter { it.isNotBlank() }.joinToString(" · "),
+                        durationSec = o.optDouble("duration", 0.0).toInt(),
+                        formatBadge = LyrionFormatters.shortTrackFormatBadge(
+                            rawType = o.optString("type", ""),
+                            sampleSizeBits = o.optInt("samplesize", 0),
+                            sampleRateHz = o.optDouble("samplerate", 0.0),
+                            extId = tExtId
+                        )
+                    )
+                )
+                if (tracks.size >= 40) break
+            }
+        }
+        return ArtistDetail(
+            name = cleanName,
+            artistId = artistId,
+            albums = filteredAlbums,
+            tracks = tracks,
+            imagePath = filteredAlbums.firstOrNull { it.imagePath != null }?.imagePath
+        )
+    }
+
+    fun playLibraryTrackId(mac: String, trackId: String) {
+        if (trackId.isBlank()) return
+        val res = call("", listOf("songinfo", 0, 30, "track_id:$trackId"))
+        val loop = res.optJSONArray("songinfo_loop")
+        var tTitle = ""
+        var tArtist = ""
+        var tAlbum = ""
+        var tUrl = ""
+        if (loop != null) {
+            for (i in 0 until loop.length()) {
+                val obj = loop.optJSONObject(i) ?: continue
+                if (obj.has("title")) tTitle = obj.optString("title")
+                if (obj.has("artist")) tArtist = obj.optString("artist")
+                if (obj.has("album")) tAlbum = obj.optString("album")
+                if (obj.has("extid")) tUrl = obj.optString("extid")
+                if (obj.has("url")) tUrl = obj.optString("url")
+            }
+        }
+        if (LyrionFormatters.isProtectedAlarmMedia(tTitle, tAlbum, tArtist, tUrl)) {
+            throw IOException("Blokkert: vekkerklokkelyd kan ikke spilles fra appen")
+        }
+        call(mac, listOf("playlistcontrol", "cmd:load", "track_id:$trackId"))
+    }
+
+    private fun assertAlbumSafeToPlay(albumId: String) {
+        val res = call("", listOf("titles", 0, 50, "album_id:$albumId", "tags:altdu"))
+        val arr = res.optJSONArray("titles_loop")
+        if (arr == null || arr.length() == 0) {
+            throw IOException("Kan ikke spille tomt eller utilgjengelig album")
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optString("title", "")
+            val al = o.optString("album", "")
+            val ar = o.optString("artist", "")
+            val u = o.optString("url", "")
+            if (LyrionFormatters.isProtectedAlarmMedia(title = t, album = al, artist = ar, url = u)) {
+                throw IOException("Blokkert: vekkerklokkelyd kan aldri spilles fra appen")
+            }
+        }
+    }
+
+    fun playTrackInAlbum(mac: String, albumId: String, trackIndexZeroBased: Int) {
+        assertAlbumSafeToPlay(albumId)
+        call(mac, listOf("playlistcontrol", "cmd:load", "album_id:$albumId"))
+        if (trackIndexZeroBased > 0) {
+            call(mac, listOf("playlist", "index", trackIndexZeroBased.toString()))
+        }
+    }
+
+    fun fetchMusicApps(mac: String): List<LyrionAppEntry> {
+        val entries = mutableListOf<LyrionAppEntry>()
+        val seenCmds = HashSet<String>()
+        val res = call(mac, listOf("apps", 0, 50))
+        val arr = res.optJSONArray("appss_loop")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val cmd = o.optString("cmd", "").trim()
+                if (cmd.isEmpty() || cmd in EXCLUDED_TRM_APP_CMDS || !seenCmds.add(cmd)) continue
+                val name = o.optString("name", cmd)
+                entries.add(
+                    LyrionAppEntry(
+                        cmd = cmd,
+                        name = name,
+                        iconPath = LyrionFormatters.normalizeArtworkUrl(o.optString("icon", ""))
+                            ?: LyrionFormatters.logoUrlForKnownRef("lms_app", cmd, name)
+                    )
+                )
+            }
+        }
+        val radiosRes = runCatching { call(mac, listOf("radios", 0, 50)) }.getOrNull()
+        val radiosArr = radiosRes?.optJSONArray("radioss_loop")
+        if (radiosArr != null) {
+            for (i in 0 until radiosArr.length()) {
+                val o = radiosArr.optJSONObject(i) ?: continue
+                val cmd = o.optString("cmd", "").trim()
+                if (cmd != "radioparadise" || !seenCmds.add(cmd)) continue
+                val name = o.optString("name", "Radio Paradise")
+                entries.add(
+                    LyrionAppEntry(
+                        cmd = cmd,
+                        name = name,
+                        iconPath = LyrionFormatters.normalizeArtworkUrl(o.optString("icon", ""))
+                            ?: LyrionFormatters.logoUrlForKnownRef("lms_app", cmd, name)
+                    )
+                )
+            }
+        }
+        return LyrionFormatters.prioritizeTidalOverSpotify(entries) { "${it.cmd} ${it.name}" }
+    }
+
+    private fun findSearchNodeId(mac: String, cmd: String): String? {
+        searchNodeIdByCmd[cmd]?.let { cached ->
+            return cached.ifEmpty { null }
+        }
+        val res = runCatching { call(mac, listOf(cmd, "items", 0, 30, "want_url:1"), readTimeoutMs = 12_000) }.getOrNull()
+            ?: return null
+        val arr = res.optJSONArray("loop_loop") ?: return null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optString("type", "").trim().lowercase()
+            val n = o.optString("name", "").trim().lowercase()
+            if (t == "search" || n == "søk" || n == "search") {
+                val id = o.opt("id")?.toString()?.trim().orEmpty()
+                if (id.isNotEmpty()) {
+                    searchNodeIdByCmd[cmd] = id
+                    return id
+                }
+            }
+        }
+        searchNodeIdByCmd[cmd] = ""
+        return null
+    }
+
+    private fun parseXmlLoop(res: JSONObject): List<BrowserItem> {
+        val arr = res.optJSONArray("loop_loop") ?: return emptyList()
+        val out = mutableListOf<BrowserItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rawName = o.optString("name").ifBlank { o.optString("title", "Element") }
+            val lines = rawName.split("\n")
+            val title = lines.firstOrNull().orEmpty().trim().ifBlank { rawName }
+            val sub = if (lines.size > 1) lines.drop(1).joinToString(" · ").trim() else o.optString("line2", "")
+            val url = o.optString("url", "").ifBlank { o.optString("play", "") }.ifBlank { null }
+            if (LyrionFormatters.isProtectedAlarmMedia(title = title, subtitleOrAlbum(sub), "", url.orEmpty())) {
+                continue
+            }
+            val rawImg = o.optString("image").ifBlank { o.optString("icon", "") }
+            out.add(
+                BrowserItem(
+                    id = o.opt("id")?.toString().orEmpty(),
+                    name = title,
+                    subtitle = sub,
+                    hasItems = o.optInt("hasitems", 0) == 1,
+                    isAudio = o.optInt("isaudio", 0) == 1,
+                    type = o.optString("type", ""),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawImg),
+                    url = url
+                )
+            )
+        }
+        return LyrionFormatters.prioritizeTidalOverSpotify(out) { "${it.name} ${it.subtitle}" }
+    }
+
+    private fun subtitleOrAlbum(sub: String): String = sub
+
+    fun browseXmlItems(
+        mac: String,
+        cmd: String,
+        itemId: String? = null,
+        search: String? = null
+    ): List<BrowserItem> {
+        if (!search.isNullOrBlank() && itemId.isNullOrBlank()) {
+            val searchNodeId = findSearchNodeId(mac, cmd)
+            val args = mutableListOf<Any>(cmd, "items", 0, 60, "want_url:1")
+            if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
+            args.add("search:$search")
+            val rawItems = parseXmlLoop(call(mac, args, readTimeoutMs = 15_000))
+            if (rawItems.isNotEmpty() && rawItems.size <= 6 && rawItems.none { it.isAudio } && rawItems.all { it.hasItems }) {
+                return flattenSearchCategoryBuckets(mac, cmd, rawItems)
+            }
+            return rawItems
+        }
+
+        val args = mutableListOf<Any>(cmd, "items", 0, 60, "want_url:1")
+        if (!itemId.isNullOrBlank()) args.add("item_id:$itemId")
+        if (!search.isNullOrBlank()) args.add("search:$search")
+        val res = call(mac, args, readTimeoutMs = 15_000)
+        return parseXmlLoop(res)
+    }
+
+    private fun flattenSearchCategoryBuckets(
+        mac: String,
+        cmd: String,
+        buckets: List<BrowserItem>
+    ): List<BrowserItem> {
+        val combined = mutableListOf<BrowserItem>()
+        val artistBucket = buckets.firstOrNull {
+            val n = it.name.trim().lowercase()
+            n.contains("artist")
+        }
+        val albumBucket = buckets.firstOrNull {
+            val n = it.name.trim().lowercase()
+            n.contains("album")
+        }
+        val trackBucket = buckets.firstOrNull {
+            val n = it.name.trim().lowercase()
+            n.contains("sanger") || n.contains("track") || n.contains("song") || n.contains("låter")
+        }
+
+        fun fetchCat(bucket: BrowserItem?, limit: Int, fallbackLabel: String) {
+            if (bucket == null || bucket.id.isBlank()) return
+            val items = runCatching {
+                parseXmlLoop(call(mac, listOf(cmd, "items", 0, limit, "want_url:1", "item_id:${bucket.id}"), readTimeoutMs = 12_000))
+            }.getOrElse { emptyList() }
+            for (it in items.take(limit)) {
+                combined.add(
+                    if (it.subtitle.isBlank()) it.copy(subtitle = fallbackLabel) else it
+                )
+            }
+        }
+
+        fetchCat(artistBucket, 3, "Artist")
+        fetchCat(albumBucket, 6, "Album")
+        fetchCat(trackBucket, 12, "Låt")
+
+        if (combined.isEmpty()) {
+            val first = buckets.first()
+            fetchCat(first, 20, first.name)
+        }
+
+        val nonAllBuckets = buckets.filterNot {
+            val n = it.name.trim().lowercase()
+            n == "alt" || n == "all"
+        }
+        val footerBuckets = nonAllBuckets.ifEmpty { buckets }
+        for (cat in footerBuckets) {
+            combined.add(
+                cat.copy(
+                    name = "Alle ${cat.name.lowercase()} →",
+                    subtitle = "Vis alle treff i denne kategorien"
+                )
+            )
+        }
+        return combined
+    }
+
+    fun playXmlItem(mac: String, cmd: String, itemId: String) {
+        call(mac, listOf(cmd, "playlist", "play", "item_id:$itemId"), readTimeoutMs = 15_000)
+    }
+
+    fun playTile(mac: String, tile: BoardTile) {
+        if (LyrionFormatters.isTouchOnlyUnsupportedTile(tile.kind, tile.ref, tile.name)) {
+            throw IOException("Denne Touch-funksjonen støttes ikke på mobil")
+        }
+        if (LyrionFormatters.isProtectedAlarmMedia(title = tile.name, album = tile.sub, url = tile.url)) {
+            throw IOException("Blokkert: vekkerklokkelyd kan ikke spilles fra appen")
+        }
+        when (tile.kind) {
+            "resume_st" -> call(mac, listOf("trm", "st_play", "resume:1", "mac:$mac"), readTimeoutMs = 15_000)
+            "st_book" -> {
+                val cmd = mutableListOf<Any>("trm", "st_play", "id:${tile.ref}")
+                if (tile.acc.isNotBlank()) cmd.add("acc:${tile.acc}")
+                call(mac, cmd, readTimeoutMs = 15_000)
+            }
+            "resume_pc" -> {
+                val effAcc = tile.acc.ifBlank { resolvePocketAccount(mac) }
+                val cmd = mutableListOf<Any>("trm", "pc_play", "resume:1")
+                if (effAcc.isNotEmpty()) cmd.add("acc:$effAcc")
+                call(mac, cmd, readTimeoutMs = 15_000)
+            }
+            "nrk_live" -> call(mac, listOf("trm", "nrk_play_live", "id:${tile.ref}"), readTimeoutMs = 15_000)
+            "nrk_pod" -> call(mac, listOf("trm", "nrk_play_ep", "pod:${tile.ref}", "latest:1"), readTimeoutMs = 15_000)
+            else -> {
+                if (tile.url.isNotBlank()) {
+                    call(mac, listOf("playlist", "play", tile.url, tile.name))
+                }
+            }
+        }
+    }
+
+    fun playStorytelBook(mac: String, bookId: String) {
+        call(mac, listOf("trm", "st_play", "id:$bookId"), readTimeoutMs = 15_000)
+    }
+
+    fun playPocketEpisode(mac: String, ep: PocketEpisode) {
+        val acc = resolvePocketAccount(mac)
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_play",
+            "uuid:${ep.uuid}",
+            "podcast:${ep.podcastUuid}",
+            "title:${ep.title}",
+            "pod_title:${ep.podcastTitle}",
+            "url:${ep.url}",
+            "duration:${ep.durationSec}",
+            "pos:${ep.posSec}"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        call(mac, cmd, readTimeoutMs = 15_000)
+    }
+
+    fun playNrkLive(mac: String, channelId: String, offsetBackSec: Int? = null, fromStart: Boolean = false) {
+        val cmd = mutableListOf<Any>("trm", "nrk_play_live", "id:$channelId")
+        if (fromStart) cmd.add("from_start:1")
+        if (offsetBackSec != null) cmd.add("offset_back:$offsetBackSec")
+        call(mac, cmd, readTimeoutMs = 15_000)
+    }
+
+    fun queueAlbum(mac: String, albumId: String, mode: QueueMode) {
+        assertAlbumSafeToPlay(albumId)
+        call(mac, listOf("playlistcontrol", "cmd:${mode.playlistControlCmd}", "album_id:$albumId"))
+    }
+
+    fun queueTrack(mac: String, albumId: String, trackId: String, mode: QueueMode) {
+        if (trackId.isBlank()) return
+        assertAlbumSafeToPlay(albumId)
+        call(mac, listOf("playlistcontrol", "cmd:${mode.playlistControlCmd}", "track_id:$trackId"))
+    }
+
+    fun queueXmlItem(mac: String, cmd: String, itemId: String, mode: QueueMode) {
+        call(mac, listOf(cmd, "playlist", mode.xmlCmd, "item_id:$itemId"), readTimeoutMs = 15_000)
+    }
+
+    /** Finner albumet for et Listen Later-element i Lyrion-biblioteket (TIDAL-albumene er importert dit). */
+    fun findListenLaterAlbum(item: RoonListenLaterItem): AlbumSummary? {
+        if (item.kind.equals("artist", ignoreCase = true)) return null
+        val title = if (item.kind.equals("track", ignoreCase = true) && item.album.isNotBlank()) item.album else item.title
+        return findLibraryAlbum("", title, item.artist)
+            ?: RoonListenLaterMatcher.cleanSearchTitle(title).takeIf { it.isNotBlank() && it != title }
+                ?.let { findLibraryAlbum("", it, item.artist) }
+    }
+
+    fun playAlbum(mac: String, albumId: String) {
+        assertAlbumSafeToPlay(albumId)
+        call(mac, listOf("playlistcontrol", "cmd:load", "album_id:$albumId"))
+    }
+
+    fun transferPlayback(fromMac: String, toMac: String) {
+        if (fromMac.isBlank() || toMac.isBlank() || fromMac == toMac) return
+        val sess = runCatching { call(fromMac, listOf("trm", "session")) }.getOrNull() ?: JSONObject()
+        val st = call(fromMac, listOf("status", 0, 200, "tags:u"))
+        call(toMac, listOf("power", 1))
+
+        val sessActive = sess.optInt("active", 0) == 1
+        val src = sess.optString("source", "")
+        if (sessActive && src == "storytel") {
+            val bookId = sess.optString("book_id", "")
+            runCatching { call(fromMac, listOf("trm", "sync_now")) }
+            call(fromMac, listOf("stop"))
+            if (bookId.isNotBlank()) {
+                playStorytelBook(toMac, bookId)
+            } else {
+                call(toMac, listOf("trm", "st_play", "resume:1", "mac:$fromMac"), readTimeoutMs = 15_000)
+            }
+            return
+        }
+        if (sessActive && src == "pocket") {
+            val loop0 = st.optJSONArray("playlist_loop")?.optJSONObject(0)
+            val curUrl = loop0?.optString("url").orEmpty()
+            val pos = sess.optInt("pos", st.optDouble("time", 0.0).toInt())
+            runCatching { call(fromMac, listOf("trm", "sync_now")) }
+            call(fromMac, listOf("stop"))
+            playPocketEpisode(
+                toMac,
+                PocketEpisode(
+                    uuid = sess.optString("ep_uuid", ""),
+                    podcastUuid = "",
+                    title = sess.optString("title", "Podkast"),
+                    podcastTitle = sess.optString("subtitle", "Pocket Casts"),
+                    url = curUrl,
+                    posSec = pos,
+                    durationSec = sess.optInt("duration", 0),
+                    imagePath = null
+                )
+            )
+            return
+        }
+        if (sessActive && src == "nrk_live") {
+            val ch = sess.optString("channel", "")
+            val lag = sess.optInt("lag", 0)
+            call(fromMac, listOf("stop"))
+            if (ch.isNotBlank()) {
+                playNrkLive(toMac, ch, offsetBackSec = lag.takeIf { it > 5 })
+            }
+            return
+        }
+
+        val wasPlaying = st.optString("mode", "") == "play"
+        val curIndex = st.optInt("playlist_cur_index", 0).coerceAtLeast(0)
+        val posSec = st.optDouble("time", 0.0).toInt()
+        val loop = st.optJSONArray("playlist_loop")
+        val tracksToMove = mutableListOf<Pair<String, String>>() // trackId or "", url
+        val titlesToMove = mutableListOf<String>()
+        var adjustedTargetIdx = 0
+        if (loop != null) {
+            for (i in 0 until loop.length()) {
+                val o = loop.optJSONObject(i) ?: continue
+                val origIdx = o.optInt("playlist index", i)
+                val tId = o.optString("id", "").trim()
+                val tUrl = o.optString("url", "").trim()
+                val tTitle = o.optString("title", "Spor")
+                val tArtist = o.optString("artist", "")
+                val tAlbum = o.optString("album", "")
+                if (LyrionFormatters.isProtectedAlarmMedia(tTitle, tAlbum, tArtist, tUrl)) {
+                    continue
+                }
+                if (origIdx == curIndex) {
+                    adjustedTargetIdx = tracksToMove.size
+                }
+                val numericId = tId.toLongOrNull()
+                if (numericId != null && numericId > 0L) {
+                    tracksToMove.add(tId to tUrl)
+                    titlesToMove.add(tTitle)
+                } else if (tUrl.isNotBlank()) {
+                    tracksToMove.add("" to tUrl)
+                    titlesToMove.add(tTitle)
+                }
+            }
+        }
+        runCatching { call(fromMac, listOf("trm", "sync_now")) }
+        call(fromMac, listOf("stop"))
+        if (tracksToMove.isEmpty()) return
+
+        call(toMac, listOf("playlist", "clear"))
+        tracksToMove.forEachIndexed { idx, (tid, turl) ->
+            if (tid.isNotEmpty()) {
+                call(toMac, listOf("playlistcontrol", "cmd:add", "track_id:$tid"))
+            } else {
+                call(toMac, listOf("playlist", "add", turl, titlesToMove[idx]))
+            }
+        }
+        call(toMac, listOf("playlist", "index", adjustedTargetIdx.toString()))
+        if (posSec > 2) {
+            runCatching { Thread.sleep(750) }
+            runCatching { call(toMac, listOf("time", posSec.toString())) }
+        }
+        if (!wasPlaying) {
+            runCatching { call(toMac, listOf("pause", "1")) }
+        }
+    }
+
+    fun resumeOrPlay(
+        mac: String,
+        fallbackSnapshot: NowPlayingState? = null,
+        persisted: PersistedPhonePlayback? = null
+    ) {
+        call(mac, listOf("power", 1))
+        val st = runCatching { call(mac, listOf("status", "-", 1, "tags:u")) }.getOrNull() ?: JSONObject()
+        val liveMode = st.optString("mode", "")
+        val playlistTracks = st.optInt("playlist_tracks", 0)
+        val curIndex = st.optInt("playlist_cur_index", 0).coerceAtLeast(0)
+        val statusTime = st.optDouble("time", 0.0).toInt()
+        val sess = if (liveMode == "play" || liveMode == "pause") {
+            JSONObject()
+        } else {
+            runCatching { call(mac, listOf("trm", "session")) }.getOrNull() ?: JSONObject()
+        }
+        val loop0 = st.optJSONArray("playlist_loop")?.optJSONObject(0)
+        val plan = LyrionResumePlanner.plan(
+            liveMode = liveMode,
+            playlistTracks = playlistTracks,
+            sessActive = sess.optInt("active", 0) == 1,
+            sessSource = sess.optString("source", ""),
+            sessChannel = sess.optString("channel", ""),
+            sessLagSec = sess.optInt("lag", 0),
+            sessBookId = sess.optString("book_id", ""),
+            sessEpUuid = sess.optString("ep_uuid", ""),
+            sessTitle = sess.optString("title", ""),
+            sessSubtitle = sess.optString("subtitle", ""),
+            sessStreamUrl = loop0?.optString("url").orEmpty(),
+            sessPosSec = sess.optInt("pos", 0),
+            sessDurationSec = sess.optInt("duration", 0),
+            statusTimeSec = statusTime,
+            fallbackSnapshot = fallbackSnapshot,
+            currentQueueIndexZeroBased = curIndex,
+            persistedQueueIndexZeroBased = persisted?.queueIndexZeroBased ?: -1,
+            persistedPosSec = persisted?.posSec ?: 0,
+            persistedSource = persisted?.source.orEmpty(),
+            persistedPocketUuid = persisted?.pocketUuid.orEmpty(),
+            persistedStorytelBookId = persisted?.storytelBookId.orEmpty(),
+            persistedTrackId = persisted?.trackId.orEmpty(),
+            persistedTrackUrl = persisted?.trackUrl.orEmpty(),
+            persistedTitle = persisted?.title.orEmpty(),
+            persistedSubtitle = persisted?.subtitle.orEmpty(),
+            persistedDurationSec = persisted?.durationSec ?: 0
+        )
+        when (plan) {
+            LyrionResumePlan.AlreadyPlaying -> Unit
+            LyrionResumePlan.Unpause -> call(mac, listOf("pause", "0"))
+            is LyrionResumePlan.ResumeNrkLive -> {
+                playNrkLive(mac, plan.channel, offsetBackSec = plan.lagSec.takeIf { it > 5 })
+            }
+            is LyrionResumePlan.ResumeStorytel -> {
+                if (plan.bookId.isNotBlank()) {
+                    playStorytelBook(mac, plan.bookId)
+                } else {
+                    call(mac, listOf("trm", "st_play", "resume:1", "mac:$mac"), readTimeoutMs = 15_000)
+                }
+            }
+            is LyrionResumePlan.ResumePocketEpisode -> playPocketEpisode(mac, plan.ep)
+            is LyrionResumePlan.PlayQueue -> {
+                if (plan.targetQueueIndexZeroBased >= 0) {
+                    call(mac, listOf("playlist", "index", plan.targetQueueIndexZeroBased.toString()))
+                } else {
+                    call(mac, listOf("play"))
+                }
+                val isRpInteractive = loop0?.optString("url").orEmpty().startsWith("radioparadise://", ignoreCase = true)
+                awaitPlayModeAndRestorePosition(mac, if (isRpInteractive) 0 else plan.restorePosSec)
+            }
+            is LyrionResumePlan.ReplayTrackId -> {
+                playLibraryTrackId(mac, plan.trackId)
+                awaitPlayModeAndRestorePosition(mac, plan.restorePosSec)
+            }
+            is LyrionResumePlan.ReplayDirectUrl -> {
+                call(mac, listOf("playlist", "play", plan.url, plan.title), readTimeoutMs = 15_000)
+                val isRpInteractive = plan.url.startsWith("radioparadise://", ignoreCase = true)
+                awaitPlayModeAndRestorePosition(mac, if (isRpInteractive) 0 else plan.restorePosSec)
+            }
+        }
+    }
+
+    private fun awaitPlayModeAndRestorePosition(mac: String, restorePosSec: Int) {
+        if (restorePosSec <= 3) return
+        val deadline = System.currentTimeMillis() + 2_500L
+        var nowPos = 0
+        while (System.currentTimeMillis() < deadline) {
+            runCatching { Thread.sleep(250L) }
+            val afterSt = runCatching { call(mac, listOf("status", "-", 1, "tags:u")) }.getOrNull()
+            val mode = afterSt?.optString("mode", "").orEmpty()
+            nowPos = afterSt?.optDouble("time", 0.0)?.toInt() ?: 0
+            if (mode == "play") break
+        }
+        if (nowPos < 5) {
+            runCatching { seekPosition(mac, posSec = restorePosSec) }
+            runCatching { Thread.sleep(400L) }
+            val verifySt = runCatching { call(mac, listOf("status", "-", 1, "tags:u")) }.getOrNull()
+            val verifiedPos = verifySt?.optDouble("time", 0.0)?.toInt() ?: 0
+            if (verifiedPos < 5 && restorePosSec > 10) {
+                runCatching { call(mac, listOf("time", restorePosSec.toString())) }
+            }
+        }
+    }
+
+    fun setExplicitPause(mac: String, pause: Boolean) {
+        if (pause) {
+            call(mac, listOf("pause", "1"))
+            runCatching { call(mac, listOf("trm", "sync_now")) }
+        } else {
+            resumeOrPlay(mac, fallbackSnapshot = null)
+        }
+    }
+
+    fun togglePlayPause(mac: String, currentlyPlaying: Boolean) {
+        setExplicitPause(mac, pause = currentlyPlaying)
+    }
+
+    fun stopPlayback(mac: String) {
+        runCatching { call(mac, listOf("trm", "sync_now")) }
+        call(mac, listOf("stop"))
+    }
+
+    fun skipTrack(mac: String, delta: Int) {
+        val sign = if (delta >= 0) "+$delta" else "$delta"
+        call(mac, listOf("playlist", "index", sign))
+    }
+
+    fun setPower(mac: String, on: Boolean) {
+        call(mac, listOf("power", if (on) 1 else 0))
+    }
+
+    fun setVolume(mac: String, target: Int, maxVol: Int) {
+        val clamped = target.coerceIn(0, maxVol)
+        call(mac, listOf("mixer", "volume", clamped.toString()))
+    }
+
+    fun seekPosition(mac: String, posSec: Int? = null, lagSec: Int? = null) {
+        val cmd = mutableListOf<Any>("trm", "seek")
+        if (posSec != null) cmd.add("pos:${posSec.coerceAtLeast(0)}")
+        if (lagSec != null) cmd.add("lag:${lagSec.coerceAtLeast(0)}")
+        runSeekWithFallback(
+            allowFallback = lagSec == null && posSec != null,
+            trmSeek = { call(mac, cmd, readTimeoutMs = 12_000) },
+            plainSeek = { call(mac, listOf("time", (posSec ?: 0).coerceAtLeast(0).toString())) }
+        )
+    }
+
+    private fun findCurrentTrackObject(loop: JSONArray?, curIndex: Int): JSONObject {
+        if (loop == null || loop.length() == 0) return JSONObject()
+        for (i in 0 until loop.length()) {
+            val o = loop.optJSONObject(i) ?: continue
+            if (o.optInt("playlist index", -1) == curIndex) return o
+        }
+        return loop.optJSONObject(curIndex) ?: loop.optJSONObject(0) ?: JSONObject()
+    }
+
+    private fun parseQueueTracks(loop: JSONArray?, curIndex: Int): List<QueueTrackItem> {
+        if (loop == null || loop.length() == 0) return emptyList()
+        val out = mutableListOf<QueueTrackItem>()
+        for (i in 0 until loop.length()) {
+            val o = loop.optJSONObject(i) ?: continue
+            val idx = o.optInt("playlist index", i)
+            val title = o.optString("title", "Spor ${idx + 1}")
+            val artist = o.optString("artist").ifBlank { o.optString("albumartist", "") }
+            val album = o.optString("album", "")
+            val url = o.optString("url", "")
+            if (LyrionFormatters.isProtectedAlarmMedia(title, album, artist, url)) continue
+            val rawArt = firstNonBlank(
+                o.optString("artwork_url"),
+                coverPathFromId(o.optString("coverid")),
+                coverPathFromId(o.optString("artwork_track_id"))
+            )
+            out.add(
+                QueueTrackItem(
+                    index = idx,
+                    title = title,
+                    artist = artist,
+                    durationSec = o.optDouble("duration", 0.0).toInt(),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawArt),
+                    isCurrent = idx == curIndex
+                )
+            )
+        }
+        return out
+    }
+
+    private fun fetchTrackTechMeta(mac: String, curIndex: Int): TrackTechMeta {
+        val ti = runCatching {
+            call(mac, listOf("trackinfo", "items", 0, 40, "playlist_index:$curIndex"), readTimeoutMs = 6_000)
+        }.getOrNull() ?: return TrackTechMeta()
+        val arr = ti.optJSONArray("loop_loop") ?: return TrackTechMeta()
+        var moreId: String? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name", "").trim().lowercase()
+            if (o.optInt("hasitems", 0) == 1 && (name == "mer informasjon" || name == "more information")) {
+                moreId = o.opt("id")?.toString()?.trim()
+                break
+            }
+        }
+        val subId = moreId?.takeIf { it.isNotEmpty() } ?: return TrackTechMeta()
+        val sub = runCatching {
+            call(mac, listOf("trackinfo", "items", 0, 30, "playlist_index:$curIndex", "item_id:$subId"), readTimeoutMs = 6_000)
+        }.getOrNull() ?: return TrackTechMeta()
+        val subArr = sub.optJSONArray("loop_loop") ?: return TrackTechMeta()
+
+        var bitrate = ""
+        var sampleRate = ""
+        var bitDepth = ""
+        var trackNum = ""
+        var disc = ""
+        for (i in 0 until subArr.length()) {
+            val line = subArr.optJSONObject(i)?.optString("name", "")?.trim().orEmpty()
+            val low = line.lowercase()
+            when {
+                low.startsWith("bithastighet:") || low.startsWith("bitrate:") -> {
+                    bitrate = LyrionFormatters.formatCleanBitrate(line.substringAfter(":"))
+                }
+                low.startsWith("samplingsfrekvens:") || low.startsWith("sample rate:") -> {
+                    sampleRate = line.substringAfter(":").trim()
+                }
+                low.startsWith("sample size:") || low.startsWith("bitdybde:") -> {
+                    bitDepth = line.substringAfter(":").trim()
+                }
+                low.startsWith("spornummer:") || low.startsWith("track number:") -> {
+                    trackNum = line.substringAfter(":").trim()
+                }
+                low.startsWith("disk:") || low.startsWith("disc:") -> {
+                    disc = line.substringAfter(":").trim()
+                }
+            }
+        }
+        return TrackTechMeta(
+            bitrateLabel = bitrate,
+            sampleRateLabel = sampleRate,
+            bitDepthLabel = bitDepth,
+            trackNum = trackNum,
+            disc = disc
+        )
+    }
+
+    private fun coverPathFromId(id: String?): String {
+        val clean = id?.trim().orEmpty()
+        return if (clean.isNotEmpty() && clean != "0" && clean != "-1") {
+            "/music/$clean/cover_800x800_o"
+        } else {
+            ""
+        }
+    }
+
+    private fun firstNonBlank(vararg values: String?): String {
+        for (v in values) {
+            val t = v?.trim().orEmpty()
+            if (t.isNotEmpty() && t != "null") return t
+        }
+        return ""
+    }
+
+    private fun parseChapters(arr: JSONArray?): List<ChapterItem> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<ChapterItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list.add(
+                ChapterItem(
+                    title = o.optString("title", "Del ${i + 1}"),
+                    startSec = o.optInt("start", 0)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun detectSourceBadge(cur: JSONObject, remoteMeta: JSONObject?): String {
+        val u = firstNonBlank(cur.optString("url"), remoteMeta?.optString("url")).lowercase()
+        return when {
+            u.contains("tidal") -> "TIDAL"
+            u.contains("spotify") || u.contains("spotty") -> "Spotify"
+            u.contains("radioparadise") -> "Radio Paradise"
+            else -> "Lyrion"
+        }
+    }
+
+    companion object {
+        /**
+         * En vanlig Lyrion-server kjenner ikke `trm seek` og lukker forbindelsen uten svar. Da brukes `time`.
+         * Ved tidsavbrudd kan serveren fortsatt holde på med spolingen, så da prøves ikke `time`.
+         */
+        internal fun runSeekWithFallback(
+            allowFallback: Boolean,
+            trmSeek: () -> Unit,
+            plainSeek: () -> Unit
+        ) {
+            try {
+                trmSeek()
+            } catch (e: java.net.SocketTimeoutException) {
+                throw e
+            } catch (e: IOException) {
+                if (!allowFallback) throw e
+                plainSeek()
+            }
+        }
+
+        private val EXCLUDED_TRM_APP_CMDS = setOf("trmnrkradio", "trmstorytel", "trmpocketcasts")
+        private val NRK_POD_URL_RE = Regex("""https?://[^/]*nrk\.no/.*/fil/([^/]+)/""", RegexOption.IGNORE_CASE)
+    }
+}

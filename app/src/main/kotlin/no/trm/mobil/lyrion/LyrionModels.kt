@@ -1,0 +1,726 @@
+package no.trm.mobil.lyrion
+
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+data class LyrionPlayer(
+    val id: String,
+    val name: String,
+    val model: String,
+    val modelName: String,
+    val connected: Boolean,
+    val power: Boolean,
+    val isPlaying: Boolean
+)
+
+data class ChapterItem(
+    val title: String,
+    val startSec: Int
+)
+
+data class QueueTrackItem(
+    val index: Int,
+    val title: String,
+    val artist: String,
+    val durationSec: Int,
+    val imagePath: String?,
+    val isCurrent: Boolean
+)
+
+/** Spill nå, spill neste (etter låten som spiller) eller legg sist i køen. */
+enum class QueueMode(val label: String, val playlistControlCmd: String, val xmlCmd: String) {
+    PLAY("Spill", "load", "play"),
+    NEXT("Spill neste", "insert", "insert"),
+    END("Legg i kø", "add", "add")
+}
+
+data class AlbumTrack(
+    val id: String,
+    val trackNum: Int,
+    val title: String,
+    val artist: String,
+    val durationSec: Int,
+    val disc: Int = 1,
+    val discCount: Int = 1,
+    val formatBadge: String = ""
+)
+
+data class NowPlayingState(
+    val mode: String = "stop", // play, pause, stop
+    val power: Boolean = true,
+    val volume: Int = 50,
+    val maxVol: Int = 100,
+    val title: String = "Ingenting spilles",
+    val subtitle: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val badge: String = "Lyrion",
+    val source: String = "music", // music, storytel, pocket, nrk_live, nrk_prog
+    val isLive: Boolean = false,
+    val channel: String = "",
+    val lagSec: Int = 0,
+    val posSec: Int = 0,
+    val durationSec: Int = 0,
+    val artworkPath: String? = null,
+    val fallbackArtworkPath: String? = null,
+    val audioFormatLabel: String = "",
+    val chapters: List<ChapterItem> = emptyList(),
+    val queueIndex: Int = 0,
+    val queueTotal: Int = 0,
+    val queueTracks: List<QueueTrackItem> = emptyList(),
+    val trackId: String = "",
+    val albumId: String = "",
+    val artistId: String = "",
+    val year: Int = 0,
+    val trackNum: String = "",
+    val disc: String = "",
+    val trackUrl: String = "",
+    val bitrateLabel: String = "",
+    val sampleRateLabel: String = ""
+)
+
+data class TrackTechMeta(
+    val bitrateLabel: String = "",
+    val sampleRateLabel: String = "",
+    val bitDepthLabel: String = "",
+    val trackNum: String = "",
+    val disc: String = ""
+)
+
+data class ArtistDetail(
+    val name: String,
+    val artistId: String = "",
+    val albums: List<AlbumSummary> = emptyList(),
+    val tracks: List<AlbumTrack> = emptyList(),
+    val imagePath: String? = null
+)
+
+data class BoardTile(
+    val kind: String,
+    val ref: String = "",
+    val acc: String = "",
+    val url: String = "",
+    val name: String,
+    val sub: String = "",
+    val colorHex: String = "",
+    val imagePath: String? = null
+) {
+    fun stableKey(): String {
+        if (kind == "resume_st" || kind == "resume_pc") return kind
+        val r = ref.trim().lowercase()
+        val u = url.trim()
+        if (r.isEmpty() && u.isEmpty()) {
+            return "$kind|${name.trim().lowercase()}"
+        }
+        return "$kind|$r|$u"
+    }
+}
+
+data class StorytelBook(
+    val id: String,
+    val title: String,
+    val author: String,
+    val posSec: Int,
+    val durationSec: Int,
+    val imagePath: String?
+)
+
+data class PocketEpisode(
+    val uuid: String,
+    val podcastUuid: String,
+    val title: String,
+    val podcastTitle: String,
+    val url: String,
+    val posSec: Int,
+    val durationSec: Int,
+    val imagePath: String?
+)
+
+data class PocketSubscription(
+    val uuid: String,
+    val title: String,
+    val author: String,
+    val imagePath: String?
+)
+
+data class NrkChannel(
+    val id: String,
+    val name: String,
+    val tag: String,
+    val imagePath: String? = null
+)
+
+data class NrkCategoryPage(
+    val id: String,
+    val title: String,
+    val imagePath: String? = null
+)
+
+data class NrkPageItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val section: String,
+    val imagePath: String? = null
+)
+
+data class NrkEpisode(
+    val id: String,
+    val podRef: String,
+    val title: String,
+    val subtitle: String,
+    val durationSec: Int,
+    val date: String,
+    val imagePath: String? = null
+)
+
+data class NrkSeriesDetail(
+    val id: String,
+    val title: String,
+    val imagePath: String? = null,
+    val episodes: List<NrkEpisode> = emptyList()
+)
+
+data class NrkSearchHit(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String,
+    val imagePath: String? = null
+)
+
+enum class LibrarySourceScope(val label: String, val searchHintLabel: String) {
+    TIDAL_ONLY("Kun TIDAL", "TIDAL"),
+    LOCAL_ONLY("Kun lokalt", "lokalt"),
+    ALL("Alle", "TIDAL + lokalt")
+}
+
+data class AlbumSummary(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val imagePath: String?,
+    val year: Int = 0,
+    val extId: String = "",
+    val sourceBadge: String = ""
+) {
+    val isOnlineStream: Boolean
+        get() = LyrionFormatters.isOnlineServiceExtId(extId)
+}
+
+data class LibraryArtistItem(
+    val id: String,
+    val name: String,
+    val textKey: String = "",
+    val extId: String = ""
+) {
+    val bucketLetter: String
+        get() = LyrionFormatters.normalizeIndexLetter(textKey.ifBlank { name })
+}
+
+data class LyrionAppEntry(
+    val cmd: String,
+    val name: String,
+    val iconPath: String?
+)
+
+data class BrowserItem(
+    val id: String,
+    val name: String,
+    val subtitle: String = "",
+    val hasItems: Boolean = false,
+    val isAudio: Boolean = false,
+    val type: String = "",
+    val imagePath: String? = null,
+    val url: String? = null
+)
+
+data class SignalPathNode(
+    val title: String,
+    val detail: String,
+    val isEncrypted: Boolean = false,
+    val isHighlight: Boolean = false
+)
+
+data class RoonListenLaterItem(
+    val kind: String = "album",
+    val key: String = "",
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val year: Int = 0,
+    val source: String = "TIDAL",
+    val format: String = "",
+    val added: String = "",
+    val imagePath: String? = null
+)
+
+data class RoonListenLaterState(
+    val paired: Boolean = false,
+    val awaitingEnable: Boolean = false,
+    val coreName: String = "",
+    val updatedAt: String = "",
+    val waitingCount: Int = 0,
+    val items: List<RoonListenLaterItem> = emptyList()
+)
+
+object RoonListenLaterMatcher {
+    private val EDITION_SUFFIX_RE = Regex(
+        """\s*[\(\[]\s*(?:remaster(?:ed)?|deluxe|expanded|anniversary|special|bonus|mono|stereo|live|feat\.?|ft\.?)[^\)\]]*[\)\]]\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val WHITESPACE_RE = Regex("""\s+""")
+
+    fun cleanSearchTitle(raw: String): String {
+        var cur = raw.trim()
+        while (true) {
+            val next = cur.replace(EDITION_SUFFIX_RE, "").trim()
+            if (next == cur || next.length < 2) break
+            cur = next
+        }
+        return cur.replace(WHITESPACE_RE, " ").trim()
+    }
+
+    private fun normalizeTokens(raw: String): List<String> {
+        return raw.lowercase()
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .split(WHITESPACE_RE)
+            .filter { it.length >= 2 }
+    }
+
+    fun pickBestTidalCandidate(item: RoonListenLaterItem, candidates: List<BrowserItem>): BrowserItem? {
+        if (candidates.isEmpty()) return null
+        val targetTitle = item.title.trim().lowercase()
+        val cleanTitle = cleanSearchTitle(item.title).lowercase()
+        val targetArtist = item.artist.trim().lowercase()
+        val titleTokens = normalizeTokens(cleanTitle.ifBlank { targetTitle })
+        val artistTokens = normalizeTokens(targetArtist)
+
+        var bestItem: BrowserItem? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (c in candidates) {
+            if (c.id.isBlank()) continue
+            val cName = c.name.trim()
+            if (cName.startsWith("Alle ", ignoreCase = true) && cName.endsWith("→")) continue
+            val cSub = c.subtitle.trim()
+            if (LyrionFormatters.isProtectedAlarmMedia(title = cName, album = cSub)) continue
+
+            val cLow = cName.lowercase()
+            val cClean = cleanSearchTitle(cName).lowercase()
+            val cSubLow = cSub.lowercase()
+            val hay = "$cLow $cSubLow"
+
+            var score = 0
+            val titleExact = cLow == targetTitle || (cleanTitle.isNotEmpty() && cClean == cleanTitle)
+            val titleContains = (cleanTitle.length >= 3 && cLow.contains(cleanTitle)) ||
+                (targetTitle.length >= 3 && cLow.contains(targetTitle))
+            when {
+                cLow == targetTitle -> score += 120
+                cleanTitle.isNotEmpty() && cClean == cleanTitle -> score += 105
+                titleContains -> score += 60
+                else -> {
+                    val matchedTitleTokens = titleTokens.count { hay.contains(it) }
+                    if (titleTokens.isNotEmpty() && matchedTitleTokens == titleTokens.size) {
+                        score += 45
+                    } else if (matchedTitleTokens > 0) {
+                        score += matchedTitleTokens * 12
+                    }
+                }
+            }
+            if (score <= 0) continue
+
+            if (targetArtist.isNotBlank()) {
+                val matchedArtist = artistTokens.count { hay.contains(it) }
+                when {
+                    cSubLow.contains(targetArtist) || cLow.contains(targetArtist) -> score += 70
+                    artistTokens.isNotEmpty() && matchedArtist == artistTokens.size -> score += 55
+                    matchedArtist > 0 -> score += matchedArtist * 20
+                    !titleExact -> score -= 35
+                }
+            }
+
+            when (item.kind.lowercase()) {
+                "track" -> if (c.isAudio && !c.hasItems) score += 20 else if (c.hasItems) score += 5
+                "artist" -> if (c.hasItems) score += 20
+                else -> {
+                    if (c.hasItems && c.isAudio) score += 20
+                    else if (c.hasItems) score += 12
+                    else if (c.isAudio) score += 8
+                }
+            }
+
+            if (score >= 45 && score > bestScore) {
+                bestScore = score
+                bestItem = c
+            }
+        }
+        return bestItem
+    }
+}
+
+object LyrionFormatters {
+    private const val LOCAL_BASE = "http://127.0.0.1:9000"
+    private const val LOGOS_BASE = "$LOCAL_BASE/plugins/TrmTouchBoard/html/logos"
+
+    fun <T> prioritizeTidalOverSpotify(items: List<T>, labelOf: (T) -> String): List<T> {
+        if (items.size <= 1) return items
+        val tidal = mutableListOf<T>()
+        val middle = mutableListOf<T>()
+        val spotify = mutableListOf<T>()
+        for (item in items) {
+            val low = labelOf(item).lowercase()
+            when {
+                low.contains("tidal") -> tidal.add(item)
+                low.contains("spotty") || low.contains("spotify") -> spotify.add(item)
+                else -> middle.add(item)
+            }
+        }
+        return tidal + middle + spotify
+    }
+
+    fun normalizeArtworkUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (isPlaceholderArtworkPath(trimmed)) return null
+
+        val proxyMatch = IMAGEPROXY_RE.matchEntire(trimmed)
+        if (proxyMatch != null) {
+            val decoded = runCatching {
+                URLDecoder.decode(proxyMatch.groupValues[1], StandardCharsets.UTF_8.name())
+            }.getOrNull()?.trim().orEmpty()
+            val decodedHost = runCatching { java.net.URI(decoded).host }.getOrNull()
+            if (isPrivateOrLoopbackHttpUrl(decoded) ||
+                no.trm.mobil.player.ArtworkTokenRegistry.isPrivateOrLoopbackHost(decodedHost)
+            ) {
+                return null
+            }
+            if (decoded.startsWith("https://", ignoreCase = true)) {
+                return decoded
+            }
+            if (decoded.startsWith("http://", ignoreCase = true)) {
+                return "https://" + decoded.substring("http://".length)
+            }
+        }
+
+        if (trimmed.startsWith("local://tile/", ignoreCase = true)) {
+            return trimmed.lowercase()
+        }
+
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        if (trimmed.startsWith("http://127.0.0.1:9000/", ignoreCase = true) ||
+            trimmed.startsWith("http://localhost:9000/", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        if (trimmed.startsWith("http://", ignoreCase = true)) {
+            val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name()).replace("+", "%20")
+            return "$LOCAL_BASE/imageproxy/$encoded/image.png"
+        }
+        return "$LOCAL_BASE/${trimmed.removePrefix("/")}"
+    }
+
+    fun imageProxyFallbackUrl(rawHttpsUrl: String?): String? {
+        val trimmed = rawHttpsUrl?.trim().orEmpty()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        return "$LOCAL_BASE/imageproxy/$encoded/image_800x800_o.png"
+    }
+
+    fun isTouchOnlyUnsupportedTile(kind: String, ref: String, name: String = ""): Boolean {
+        val k = kind.trim().lowercase()
+        val r = ref.trim().lowercase()
+        val n = name.trim().lowercase()
+        if ((k == "app" || k == "lms_app") && r in setOf("alarm", "roon", "sleep", "sovetimer")) {
+            return true
+        }
+        if (k == "app" && (n.startsWith("vekkerklokke") || n.startsWith("sovetimer") || n.startsWith("roon"))) {
+            return true
+        }
+        return false
+    }
+
+    fun isProtectedAlarmMedia(
+        title: String = "",
+        album: String = "",
+        artist: String = "",
+        url: String = ""
+    ): Boolean {
+        val t = title.trim().lowercase()
+        val al = album.trim().lowercase()
+        val ar = artist.trim().lowercase()
+        val u = url.trim().lowercase()
+        if (t.contains("vekkerklokke") || al.contains("vekkerklokke") || u.contains("vekkerklokke")) {
+            return true
+        }
+        if (u.contains("/vekkerklokkelyder/")) {
+            return true
+        }
+        if (ar == "mmcblk0p2") {
+            return true
+        }
+        return false
+    }
+
+    fun isEmptyOrPlaceholderAlbumTitle(title: String?): Boolean {
+        val clean = title?.trim()?.lowercase().orEmpty()
+        return clean.isEmpty() || clean in setOf("ukjent album", "no album", "ingen album", "-")
+    }
+
+    val NORWEGIAN_INDEX_LETTERS = listOf(
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N",
+        "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "Æ", "Ø", "Å", "#"
+    )
+
+    fun normalizeIndexLetter(raw: String?): String {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return "#"
+        val ch = s[0].uppercaseChar()
+        return if (ch in 'A'..'Z' || ch == 'Æ' || ch == 'Ø' || ch == 'Å') ch.toString() else "#"
+    }
+
+    fun isOnlineServiceExtId(extId: String?): Boolean {
+        val clean = extId?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty()) return false
+        return clean.startsWith("tidal:") ||
+            clean.startsWith("spotify:") ||
+            clean.startsWith("spotty:") ||
+            clean.startsWith("qobuz:") ||
+            clean.startsWith("deezer:") ||
+            clean.startsWith("http://") ||
+            clean.startsWith("https://")
+    }
+
+    fun isTidalExtId(extId: String?): Boolean {
+        val clean = extId?.trim()?.lowercase().orEmpty()
+        return clean.startsWith("tidal:")
+    }
+
+    fun matchesLibraryScope(extId: String?, scope: LibrarySourceScope): Boolean = when (scope) {
+        LibrarySourceScope.TIDAL_ONLY -> isTidalExtId(extId)
+        LibrarySourceScope.LOCAL_ONLY -> !isOnlineServiceExtId(extId)
+        LibrarySourceScope.ALL -> true
+    }
+
+    fun sourceBadgeFromExtId(extId: String?): String {
+        val clean = extId?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty()) return ""
+        return when {
+            clean.startsWith("tidal:") -> "TIDAL"
+            clean.startsWith("spotify:") || clean.startsWith("spotty:") -> "SPOTIFY"
+            clean.startsWith("qobuz:") -> "QOBUZ"
+            clean.startsWith("deezer:") -> "DEEZER"
+            clean.contains(':') -> clean.substringBefore(':').uppercase()
+            else -> ""
+        }
+    }
+
+    fun shortTrackFormatBadge(
+        rawType: String?,
+        sampleSizeBits: Int = 0,
+        sampleRateHz: Double = 0.0,
+        extId: String? = null
+    ): String {
+        val base = when (rawType?.trim()?.lowercase().orEmpty()) {
+            "flc", "flac" -> "FLAC"
+            "mp3" -> "MP3"
+            "aac", "m4a", "mp4", "mov" -> "AAC"
+            "alc", "alac" -> "ALAC"
+            "wav" -> "WAV"
+            "aif", "aiff" -> "AIFF"
+            "ogg", "vorbis" -> "OGG"
+            "ops", "opus" -> "OPUS"
+            "dsf", "dff" -> "DSD"
+            "wma" -> "WMA"
+            "" -> ""
+            else -> rawType!!.trim().uppercase()
+        }
+        if (base.isEmpty()) {
+            return if (isOnlineServiceExtId(extId)) sourceBadgeFromExtId(extId) else ""
+        }
+        if ((base == "FLAC" || base == "ALAC" || base == "WAV" || base == "AIFF") &&
+            sampleSizeBits > 16 && sampleRateHz > 0
+        ) {
+            val khz = sampleRateHz / 1000.0
+            val khzStr = if (khz % 1.0 == 0.0) khz.toInt().toString() else String.format("%.1f", khz)
+            return "$base $sampleSizeBits/$khzStr"
+        }
+        return base
+    }
+
+    fun formatCleanBitrate(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "0" || trimmed.equals("0kbps", true) || trimmed.equals("0 kbps", true)) {
+            return ""
+        }
+        val m = KBPS_RE.find(trimmed)
+        if (m != null) {
+            val num = m.groupValues[1].toIntOrNull() ?: 0
+            return if (num > 0) "$num kbps" else ""
+        }
+        val plainNum = trimmed.toIntOrNull()
+        if (plainNum != null) {
+            return if (plainNum > 0) "$plainNum kbps" else ""
+        }
+        return trimmed
+    }
+
+    fun formatAudioLabel(
+        typeRaw: String?,
+        rateHz: Double,
+        bits: Int,
+        rawBitrate: String?,
+        techMeta: TrackTechMeta? = null,
+        sessBadge: String = ""
+    ): String {
+        val type = when (typeRaw?.trim()?.lowercase().orEmpty()) {
+            "flc", "flac" -> "FLAC"
+            "mp3" -> "MP3"
+            "aac", "mp4", "m4a", "mov" -> "AAC"
+            "spt", "spotify" -> "Spotify"
+            "ogg", "ops" -> "Ogg"
+            "wav" -> "WAV"
+            "aif", "aiff" -> "AIFF"
+            "" -> ""
+            else -> typeRaw!!.trim().uppercase()
+        }
+        val parts = mutableListOf<String>()
+        if (type.isNotBlank()) parts.add(type)
+
+        val rateLabel = if (rateHz > 0) {
+            val khz = rateHz / 1000.0
+            val khzStr = if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+            if (bits > 0) "$khzStr / ${bits}-bit" else khzStr
+        } else {
+            val sr = techMeta?.sampleRateLabel.orEmpty()
+            val bd = techMeta?.bitDepthLabel.orEmpty()
+            when {
+                sr.isNotBlank() && bd.isNotBlank() -> "$sr / $bd"
+                sr.isNotBlank() -> sr
+                else -> ""
+            }
+        }
+        if (rateLabel.isNotBlank()) parts.add(rateLabel)
+
+        val kbps = formatCleanBitrate(rawBitrate).ifBlank { techMeta?.bitrateLabel.orEmpty() }
+        if (kbps.isNotBlank()) parts.add(kbps)
+
+        val badge = sessBadge.trim()
+        if (parts.isEmpty() && badge.isNotBlank()) return badge
+        return parts.joinToString(" · ")
+    }
+
+    private fun isPlaceholderArtworkPath(raw: String): Boolean {
+        val stripped = raw
+            .removePrefix("http://127.0.0.1:9000")
+            .removePrefix("http://localhost:9000")
+            .removePrefix("/")
+            .lowercase()
+        return stripped in setOf(
+            "html/images/radio.png",
+            "html/images/cover.png",
+            "html/images/favorites.png",
+            "html/images/musicfolder.png",
+            "html/images/playlist.png"
+        )
+    }
+
+    private fun isPrivateOrLoopbackHttpUrl(url: String): Boolean {
+        val after = url.substringAfter("://").substringBefore("/").substringBefore(":").lowercase()
+        return after == "127.0.0.1" ||
+            after == "localhost" ||
+            after.startsWith("192.168.") ||
+            after.startsWith("10.") ||
+            PRIVATE_172_RE.matches(after)
+    }
+
+    private val IMAGEPROXY_RE = Regex(
+        """^(?:https?://(?:127\.0\.0\.1|localhost):9000)?/?imageproxy/([^/]+)/.*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val KBPS_RE = Regex("""(\d+)\s*kbps""", RegexOption.IGNORE_CASE)
+    private val PRIVATE_172_RE = Regex("""^172\.(1[6-9]|2\d|3[0-1])\..*""")
+
+    fun isSpokenWordSource(source: String): Boolean {
+        return source in setOf("storytel", "pocket", "nrk_prog")
+    }
+
+    fun logoUrlForKnownRef(kind: String, ref: String, name: String = ""): String? {
+        val r = ref.trim().lowercase()
+        val key = when (kind) {
+            "resume_st" -> "fortsett_lydbok"
+            "resume_pc" -> "fortsett_podkast"
+            "nrk_live" -> when (r) {
+                "p1_oslo_akershus" -> "p1_oslo_akershus"
+                "p1_vestfold_telemark" -> "p1_vestfold_telemark"
+                in KNOWN_NRK_LOGO_KEYS -> r
+                else -> "nrk"
+            }
+            "nrk_pod" -> if (r in KNOWN_LOGO_KEYS) r else "nrk"
+            "roon_listen_later" -> "roon"
+            else -> when {
+                r in KNOWN_LOGO_KEYS -> r
+                r == "roon_listen_later" -> "roon"
+                r == "pocket" -> "pocket"
+                r == "spotify" || r == "spotty" -> "spotty"
+                name.contains("radio paradise", ignoreCase = true) -> "radio_paradise"
+                name.contains("dagsnytt", ignoreCase = true) -> "nrk"
+                else -> null
+            }
+        } ?: return null
+        return "$LOGOS_BASE/$key.png"
+    }
+
+    fun formatHms(totalSec: Int): String {
+        val safe = totalSec.coerceAtLeast(0)
+        val h = safe / 3600
+        val m = (safe % 3600) / 60
+        val s = safe % 60
+        return if (h > 0) {
+            String.format("%d:%02d:%02d", h, m, s)
+        } else {
+            String.format("%d:%02d", m, s)
+        }
+    }
+
+    fun formatRemaining(posSec: Int, durationSec: Int): String {
+        if (durationSec <= 0) return ""
+        val remMin = ((durationSec - posSec).coerceAtLeast(0)) / 60
+        val h = remMin / 60
+        val m = remMin % 60
+        return when {
+            h > 0 -> "${h}t ${m}m igjen"
+            m > 0 -> "${m}m igjen"
+            else -> "< 1m igjen"
+        }
+    }
+
+    fun findCurrentChapter(chapters: List<ChapterItem>, posSec: Int): ChapterItem? {
+        var cur: ChapterItem? = null
+        for (c in chapters) {
+            if (posSec >= c.startSec) {
+                cur = c
+            } else {
+                break
+            }
+        }
+        return cur
+    }
+
+    private val KNOWN_NRK_LOGO_KEYS = setOf(
+        "p1", "p1pluss", "p2", "p3", "alltid_nyheter", "radio_super", "klassisk",
+        "jazz", "mp3", "sport", "sapmi", "p1_buskerud", "p1_finnmark",
+        "p1_hordaland", "p1_innlandet", "p1_nordland", "p1_oslo_akershus",
+        "p1_ostfold", "p1_rogaland", "p1_sorlandet", "p1_troms",
+        "p1_trondelag", "p1_vestfold_telemark"
+    )
+
+    private val KNOWN_LOGO_KEYS = KNOWN_NRK_LOGO_KEYS + setOf(
+        "nrk", "storytel", "pocket", "pocket_casts", "tidal", "spotty", "spotify",
+        "roon", "sleep", "sovetimer", "alarm", "horespill", "radioparadise", "radio_paradise",
+        "fortsett_lydbok", "fortsett_podkast"
+    )
+}

@@ -1,0 +1,449 @@
+package no.trm.mobil.player
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+
+/**
+ * Tegner skarpe `384×384` frostet-glass-fliser lokalt på Android Canvas (`< 15 ms`),
+ * inspirert av Squeezebox Touch-flisene, slik at Android Autos 3×2-startskjerm og NRK-kanaler
+ * laster øyeblikkelig uten nettverksventing.
+ */
+object AutoTileArtworkGenerator {
+
+    private const val SIZE = 1024
+    private const val BASE_COORD = 384f
+
+    /** Økes når tegningene endres. */
+    private const val ART_VERSION = 31
+    private const val KEY_ART_VERSION = "art_version"
+
+    private val CORE_SLUGS = listOf(
+        "storytel",
+        "history",
+        "radioparadise",
+        "library",
+        "local_library",
+        "tidal",
+        "spotify",
+        "listen_later",
+        "pocket",
+        "pocket_next",
+        "storytel_next",
+        "nrkpod",
+        "nrk",
+        "nrk_p1",
+        "nrk_p2",
+        "nrk_p3",
+        "nrk_alltid_nyheter",
+        "nrk_klassisk",
+        "nrk_jazz"
+    )
+
+    private val seedExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "TrmTileArtSeed").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var preseedStarted = false
+
+    fun preseedCoreTilesAsync(context: Context) {
+        if (preseedStarted) return
+        preseedStarted = true
+        val appCtx = context.applicationContext
+        seedExecutor.execute {
+            // Fliser tegnet av en eldre versjon ligger på disk og må erstattes én gang.
+            val prefs = appCtx.getSharedPreferences("trm_tile_art", Context.MODE_PRIVATE)
+            val redraw = prefs.getInt(KEY_ART_VERSION, 0) != ART_VERSION
+            for (slug in CORE_SLUGS) {
+                runCatching {
+                    ArtworkContentProvider.seedCachedJpeg(
+                        appCtx,
+                        "local://tile/$slug",
+                        generateTileJpeg(slug),
+                        overwrite = redraw
+                    )
+                }
+            }
+            if (redraw) prefs.edit().putInt(KEY_ART_VERSION, ART_VERSION).apply()
+        }
+    }
+
+    fun slugForNrkChannel(channelId: String): String {
+        val clean = channelId.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
+        if (clean.isEmpty()) return "nrk"
+        return when {
+            clean == "nyheter" || clean == "alltid_nyheter" -> "nrk_alltid_nyheter"
+            clean == "klassisk" -> "nrk_klassisk"
+            clean == "jazz" -> "nrk_jazz"
+            clean == "mp3" -> "nrk_mp3"
+            clean == "sapmi" -> "nrk_sapmi"
+            clean == "folk" || clean == "folkemusikk" -> "nrk_folk"
+            clean == "super" || clean == "radio_super" -> "nrk_super"
+            clean == "sport" -> "nrk_sport"
+            clean.length <= 40 -> "nrk_$clean"
+            else -> "nrk"
+        }
+    }
+
+    fun generateTileJpeg(rawSlug: String): ByteArray {
+        val slug = rawSlug.trim().lowercase()
+        val spec = resolveVisualSpec(slug)
+        val bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.save()
+        val scale = SIZE.toFloat() / BASE_COORD
+        canvas.scale(scale, scale)
+        drawGlassTile(canvas, spec)
+        canvas.restore()
+        val baos = ByteArrayOutputStream(32 * 1024)
+        bmp.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+        bmp.recycle()
+        return baos.toByteArray()
+    }
+
+    private enum class IconKind {
+        SOUND_BARS,
+        NOTES,
+        HEADPHONES,
+        MICROPHONE,
+        BOOK,
+        HISTORY,
+        SOUND_WAVES,
+        LIBRARY,
+        LISTEN_LATER,
+        NRK_CHANNEL
+    }
+
+    private data class TileVisualSpec(
+        val iconKind: IconKind,
+        val accentHex: Int,
+        val accentSoftHex: Int,
+        val bgTopHex: Int,
+        val bgBottomHex: Int,
+        val label: String,
+        val channelCode: String = ""
+    )
+
+    private fun resolveVisualSpec(slug: String): TileVisualSpec {
+        return when (slug) {
+            "nrkpod" -> resolveVisualSpec("nrk").copy(label = "NRK Podkast")
+            "storytel_next" -> resolveVisualSpec("storytel").copy(label = "Storytel Neste")
+            "local_library" -> resolveVisualSpec("library").copy(label = "Lokal musikk")
+            "pocket_next" -> resolveVisualSpec("pocket").copy(label = "Pocket Casts Neste")
+            "tidal" -> TileVisualSpec(
+                iconKind = IconKind.SOUND_BARS,
+                accentHex = Color.parseColor("#38BDF8"),
+                accentSoftHex = Color.parseColor("#660EA5E9"),
+                bgTopHex = Color.parseColor("#0D1522"),
+                bgBottomHex = Color.parseColor("#111B2E"),
+                label = "TIDAL"
+            )
+            "spotify" -> TileVisualSpec(
+                iconKind = IconKind.NOTES,
+                accentHex = Color.parseColor("#1ED760"),
+                accentSoftHex = Color.parseColor("#661DB954"),
+                bgTopHex = Color.parseColor("#0B1A13"),
+                bgBottomHex = Color.parseColor("#0F241A"),
+                label = "Spotify"
+            )
+            "pocket" -> TileVisualSpec(
+                iconKind = IconKind.HEADPHONES,
+                accentHex = Color.parseColor("#F43E37"),
+                accentSoftHex = Color.parseColor("#66F43E37"),
+                bgTopHex = Color.parseColor("#1E1013"),
+                bgBottomHex = Color.parseColor("#2A1418"),
+                label = "Pocket Casts"
+            )
+            "nrk" -> TileVisualSpec(
+                iconKind = IconKind.MICROPHONE,
+                accentHex = Color.parseColor("#3B82F6"),
+                accentSoftHex = Color.parseColor("#662563EB"),
+                bgTopHex = Color.parseColor("#0D1529"),
+                bgBottomHex = Color.parseColor("#131E3A"),
+                label = "NRK Radio"
+            )
+            "storytel" -> TileVisualSpec(
+                iconKind = IconKind.BOOK,
+                accentHex = Color.parseColor("#FF6B2C"),
+                accentSoftHex = Color.parseColor("#66FF5500"),
+                bgTopHex = Color.parseColor("#1F130E"),
+                bgBottomHex = Color.parseColor("#2D1910"),
+                label = "Storytel"
+            )
+            "history" -> TileVisualSpec(
+                iconKind = IconKind.HISTORY,
+                accentHex = Color.parseColor("#F59E0B"),
+                accentSoftHex = Color.parseColor("#66D97706"),
+                bgTopHex = Color.parseColor("#1B150C"),
+                bgBottomHex = Color.parseColor("#261C0E"),
+                label = "Lyttehistorikk"
+            )
+            "radioparadise" -> TileVisualSpec(
+                iconKind = IconKind.SOUND_WAVES,
+                accentHex = Color.parseColor("#22D3EE"),
+                accentSoftHex = Color.parseColor("#6606B6D4"),
+                bgTopHex = Color.parseColor("#0A1A22"),
+                bgBottomHex = Color.parseColor("#102935"),
+                label = "Radio Paradise"
+            )
+            "library" -> TileVisualSpec(
+                iconKind = IconKind.LIBRARY,
+                accentHex = Color.parseColor("#A78BFA"),
+                accentSoftHex = Color.parseColor("#667C3AED"),
+                bgTopHex = Color.parseColor("#141024"),
+                bgBottomHex = Color.parseColor("#1D1734"),
+                label = "Bibliotek"
+            )
+            "listen_later" -> TileVisualSpec(
+                iconKind = IconKind.LISTEN_LATER,
+                accentHex = Color.parseColor("#2DD4BF"),
+                accentSoftHex = Color.parseColor("#668B5CF6"),
+                bgTopHex = Color.parseColor("#161127"),
+                bgBottomHex = Color.parseColor("#12232B"),
+                label = "Listen Later"
+            )
+            else -> {
+                val ch = slug.removePrefix("nrk_")
+                val (code, label, accent) = when {
+                    ch == "p1" || ch.startsWith("p1_") -> Triple("P1", "NRK P1", "#3B82F6")
+                    ch == "p1pluss" -> Triple("P1+", "NRK P1+", "#60A5FA")
+                    ch == "p2" -> Triple("P2", "NRK P2", "#38BDF8")
+                    ch == "p3" -> Triple("P3", "NRK P3", "#10B981")
+                    ch == "alltid_nyheter" || ch == "nyheter" -> Triple("NYH", "Alltid Nyheter", "#EF4444")
+                    ch == "klassisk" -> Triple("KLA", "NRK Klassisk", "#A78BFA")
+                    ch == "jazz" -> Triple("JAZZ", "NRK Jazz", "#F59E0B")
+                    ch == "mp3" -> Triple("mP3", "NRK mP3", "#EC4899")
+                    ch == "sapmi" -> Triple("SÁP", "NRK Sápmi", "#38BDF8")
+                    ch == "folk" -> Triple("FOLK", "NRK Folkemusikk", "#14B8A6")
+                    ch == "super" -> Triple("SUP", "NRK Super", "#FB923C")
+                    ch == "sport" -> Triple("SPT", "NRK Sport", "#22C55E")
+                    else -> Triple("NRK", "NRK Radio", "#3B82F6")
+                }
+                TileVisualSpec(
+                    iconKind = IconKind.NRK_CHANNEL,
+                    accentHex = Color.parseColor(accent),
+                    accentSoftHex = Color.argb(96, Color.red(Color.parseColor(accent)), Color.green(Color.parseColor(accent)), Color.blue(Color.parseColor(accent))),
+                    bgTopHex = Color.parseColor("#0D1526"),
+                    bgBottomHex = Color.parseColor("#131E34"),
+                    label = label,
+                    channelCode = code
+                )
+            }
+        }
+    }
+
+    private fun drawGlassTile(canvas: Canvas, spec: TileVisualSpec) {
+        val w = BASE_COORD
+        val h = BASE_COORD
+
+        // 1. Dyp mørk gradientbakgrunn
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w, h, spec.bgTopHex, spec.bgBottomHex, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        // 2. Subtil fargeglød øverst til venstre (Squeezebox Touch frostet glass)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.28f,
+                h * 0.24f,
+                w * 0.72f,
+                intArrayOf(spec.accentSoftHex, Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, glowPaint)
+
+        // 3. Indre glassflate med fin hvit glansramme
+        val inset = 28f
+        val cardRect = RectF(inset, inset, w - inset, h - inset)
+        val corner = 48f
+        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                inset,
+                0f,
+                h - inset,
+                Color.argb(38, 255, 255, 255),
+                Color.argb(12, 255, 255, 255),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(cardRect, corner, corner, glassFill)
+
+        val glassBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+            color = Color.argb(56, 255, 255, 255)
+        }
+        canvas.drawRoundRect(cardRect, corner, corner, glassBorder)
+
+        // 4. Sentralt tjenestesymbol
+        val cx = w * 0.5f
+        val cy = h * 0.40f
+        when (spec.iconKind) {
+            IconKind.SOUND_BARS -> drawSoundBarsIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.NOTES -> drawNotesIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.HEADPHONES -> drawHeadphonesIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.MICROPHONE -> drawMicrophoneIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.BOOK -> drawBookIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.HISTORY -> drawHistoryIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.SOUND_WAVES -> drawSoundWavesIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.LIBRARY -> drawLibraryIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.LISTEN_LATER -> drawHistoryIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.NRK_CHANNEL -> drawNrkChannelBadge(canvas, cx, cy, spec.accentHex, spec.channelCode)
+        }
+
+        // 5. Rent, kontrastrikt navn nederst på glasskortet
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = when {
+                spec.label.length > 12 -> 30f
+                spec.label.length > 9 -> 33f
+                else -> 36f
+            }
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+        }
+        canvas.drawText(spec.label, cx, h * 0.81f, labelPaint)
+    }
+
+    // Symbolene er nøytrale og tegnet her. De skal ikke ligne logoene til tjenestene.
+
+    private fun strokePaint(color: Int, width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        this.color = color
+    }
+
+    private fun fillPaint(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+
+    /** Lydbølge som stolper. */
+    private fun drawSoundBarsIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val halfHeights = floatArrayOf(16f, 34f, 54f, 28f, 46f, 22f, 12f)
+        for ((i, half) in halfHeights.withIndex()) {
+            val x = cx + (i - halfHeights.size / 2) * 20f
+            canvas.drawLine(x, cy - half, x, cy + half, strokePaint(if (i % 2 == 0) accent else Color.WHITE, 10f))
+        }
+    }
+
+    /** To noter med bjelke. */
+    private fun drawNotesIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val stem = strokePaint(Color.WHITE, 9f)
+        canvas.drawLine(cx - 24f, cy + 34f, cx - 24f, cy - 38f, stem)
+        canvas.drawLine(cx + 40f, cy + 22f, cx + 40f, cy - 50f, stem)
+        canvas.drawLine(cx - 24f, cy - 38f, cx + 40f, cy - 50f, strokePaint(Color.WHITE, 16f))
+        canvas.drawOval(RectF(cx - 56f, cy + 20f, cx - 20f, cy + 50f), fillPaint(accent))
+        canvas.drawOval(RectF(cx + 8f, cy + 8f, cx + 44f, cy + 38f), fillPaint(accent))
+    }
+
+    /** Hodetelefoner. */
+    private fun drawHeadphonesIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        canvas.drawArc(RectF(cx - 48f, cy - 50f, cx + 48f, cy + 46f), 180f, 180f, false, strokePaint(Color.WHITE, 10f))
+        val cup = fillPaint(accent)
+        canvas.drawRoundRect(RectF(cx - 60f, cy - 2f, cx - 32f, cy + 50f), 12f, 12f, cup)
+        canvas.drawRoundRect(RectF(cx + 32f, cy - 2f, cx + 60f, cy + 50f), 12f, 12f, cup)
+    }
+
+    /** Mikrofon på stativ. */
+    private fun drawMicrophoneIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        canvas.drawRoundRect(RectF(cx - 22f, cy - 60f, cx + 22f, cy + 14f), 22f, 22f, fillPaint(accent))
+        val stand = strokePaint(Color.WHITE, 9f)
+        canvas.drawArc(RectF(cx - 40f, cy - 46f, cx + 40f, cy + 34f), 0f, 180f, false, stand)
+        canvas.drawLine(cx, cy + 34f, cx, cy + 56f, stand)
+        canvas.drawLine(cx - 24f, cy + 56f, cx + 24f, cy + 56f, stand)
+    }
+
+    /** Åpen bok. */
+    private fun drawBookIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        fun page(dir: Float) = Path().apply {
+            moveTo(cx, cy - 34f)
+            quadTo(cx + dir * 30f, cy - 52f, cx + dir * 64f, cy - 42f)
+            lineTo(cx + dir * 64f, cy + 36f)
+            quadTo(cx + dir * 30f, cy + 26f, cx, cy + 44f)
+            close()
+        }
+        canvas.drawPath(page(-1f), fillPaint(accent))
+        canvas.drawPath(page(1f), fillPaint(Color.WHITE))
+        canvas.drawLine(cx, cy - 34f, cx, cy + 44f, strokePaint(Color.argb(150, 0, 0, 0), 4f))
+    }
+
+    private fun drawHistoryIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            strokeCap = Paint.Cap.ROUND
+            color = accent
+        }
+        canvas.drawArc(RectF(cx - 48f, cy - 48f, cx + 48f, cy + 48f), -50f, 290f, false, ring)
+        val arrow = Path().apply {
+            moveTo(cx - 60f, cy - 22f)
+            lineTo(cx - 38f, cy - 42f)
+            lineTo(cx - 34f, cy - 12f)
+            close()
+        }
+        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent })
+
+        // Play-trekant i midten
+        val play = Path().apply {
+            moveTo(cx - 14f, cy - 22f)
+            lineTo(cx + 26f, cy)
+            lineTo(cx - 14f, cy + 22f)
+            close()
+        }
+        canvas.drawPath(play, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+    }
+
+    /** Lydkilde med bølger ut til høyre. */
+    private fun drawSoundWavesIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val x = cx - 36f
+        canvas.drawCircle(x, cy, 13f, fillPaint(Color.WHITE))
+        for ((i, r) in floatArrayOf(34f, 58f, 82f).withIndex()) {
+            val color = if (i == 1) Color.WHITE else accent
+            canvas.drawArc(RectF(x - r, cy - r, x + r, cy + r), -42f, 84f, false, strokePaint(color, 10f))
+        }
+    }
+
+    private fun drawLibraryIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val discOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        canvas.drawCircle(cx, cy, 52f, discOuter)
+        val groove = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            color = Color.argb(140, 20, 16, 36)
+        }
+        canvas.drawCircle(cx, cy, 36f, groove)
+        val centerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawCircle(cx, cy, 17f, centerFill)
+        val spindle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#141024") }
+        canvas.drawCircle(cx, cy, 6f, spindle)
+    }
+
+    private fun drawNrkChannelBadge(canvas: Canvas, cx: Float, cy: Float, accent: Int, code: String) {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        val r = RectF(cx - 76f, cy - 48f, cx + 76f, cy + 48f)
+        canvas.drawRoundRect(r, 24f, 24f, fill)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = if (code.length >= 4) 38f else 48f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(code, cx, cy + (tp.textSize * 0.35f), tp)
+    }
+}
