@@ -12,7 +12,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 
 ## Will it work for me?
 
-**Check this list before you install.** It tells you what is tested, what should work but is not tested, and what does not work. "Tested" means tested during development. This exact beta build has passed the automatic tests, but has not been tried on a phone or in a car yet.
+**Check this list before you install.** It tells you what is tested, what should work but is not tested, and what does not work. "Tested" means tested during development. This exact beta build has been tried on one Android phone at home. Android Auto was tested with earlier builds, but not with this one yet.
 
 | Your server | At home | Away from home |
 | :--- | :--- | :--- |
@@ -41,7 +41,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 - **Andre Lyrion-servere:** appen bør virke hjemme, men det er ikke prøvd. Utenfor hjemmet må du bruke VPN.
 - **iPhone, CarPlay og biler med innebygd Android** støttes ikke.
 - **Android Auto** krever «Ukjente kilder» eller installasjon fra en PC.
-- Akkurat denne betaversjonen er ikke prøvd på telefon eller i bil ennå.
+- Akkurat denne betaversjonen er prøvd på én telefon hjemme, men ikke i bil ennå.
 
 ---
 
