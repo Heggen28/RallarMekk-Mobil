@@ -379,8 +379,8 @@ class PhonePlayerController(
     }
 
     fun setZoneCallbacks(
-        onZoneConnected: (mac: String, selectZone: Boolean) -> Unit,
-        onUiRefresh: () -> Unit
+        onZoneConnected: ((mac: String, selectZone: Boolean) -> Unit)?,
+        onUiRefresh: (() -> Unit)?
     ) {
         zoneConnectedCallback = onZoneConnected
         uiRefreshCallback = onUiRefresh

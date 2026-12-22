@@ -1,5 +1,6 @@
 package no.trm.mobil.lyrion
 
+import android.content.SharedPreferences
 import no.trm.mobil.core.LocalRouter
 import no.trm.mobil.player.PersistedPhonePlayback
 import org.json.JSONArray
@@ -140,6 +141,9 @@ class LyrionRpcClient(
     private val userChosenPocketAccByMac = ConcurrentHashMap<String, String>()
 
     @Volatile
+    private var lastKnownPocketAccountCount: Int = -1
+
+    @Volatile
     private var cachedTechKey: String = ""
 
     @Volatile
@@ -160,12 +164,14 @@ class LyrionRpcClient(
     @Volatile
     private var cachedFallbackTidalArtistsAtMs: Long = 0L
 
-    fun resolveLibraryIdForScope(scope: LibrarySourceScope): String? {
-        if (scope == LibrarySourceScope.ALL) return null
+    private fun resolveLibraryIdWithStatus(scope: LibrarySourceScope): Pair<String?, Boolean> {
+        if (scope == LibrarySourceScope.ALL) return null to true
         val now = System.currentTimeMillis()
+        var callSucceeded = cachedLibrariesAtMs != 0L
         if (now - cachedLibrariesAtMs >= 60_000L || cachedLibrariesAtMs == 0L) {
             val res = runCatching { call("", listOf("libraries"), readTimeoutMs = 4_000) }.getOrNull()
             if (res != null) {
+                callSucceeded = true
                 val arr = res.optJSONArray("folder_loop")
                 var foundLocal: String? = null
                 var foundTidal: String? = null
@@ -197,14 +203,20 @@ class LyrionRpcClient(
                 cachedLocalLibraryId = foundLocal
                 cachedTidalLibraryId = foundTidal
                 cachedLibrariesAtMs = now
+            } else {
+                callSucceeded = false
             }
         }
-        return when (scope) {
+        val id = when (scope) {
             LibrarySourceScope.TIDAL_ONLY -> cachedTidalLibraryId
             LibrarySourceScope.LOCAL_ONLY -> cachedLocalLibraryId
             LibrarySourceScope.ALL -> null
         }
+        return id to callSucceeded
     }
+
+    fun resolveLibraryIdForScope(scope: LibrarySourceScope): String? =
+        resolveLibraryIdWithStatus(scope).first
 
     fun resolveLocalLibraryId(): String? = resolveLibraryIdForScope(LibrarySourceScope.LOCAL_ONLY)
 
@@ -264,13 +276,29 @@ class LyrionRpcClient(
 
     /** Lettvekts O(1)-sjekk om Lyrion-biblioteket har minst ett importert TIDAL-album. */
     fun fetchTidalLibrarySupport(): Boolean? = runCatching {
-        val libId = resolveLibraryIdForScope(LibrarySourceScope.TIDAL_ONLY)
+        val (libId, libsOk) = resolveLibraryIdWithStatus(LibrarySourceScope.TIDAL_ONLY)
+        if (!libsOk) return@runCatching null
         if (libId != null) {
             val res = call("", listOf("albums", 0, 1, "library_id:$libId"), readTimeoutMs = 6_000)
             res.optInt("count", 0) > 0 || (res.optJSONArray("albums_loop")?.length() ?: 0) > 0
         } else {
             val res = call("", listOf("albums", 0, 60, "tags:aljyEK", "sort:new"), readTimeoutMs = 6_000)
-            parseAlbumSummaries(res.optJSONArray("albums_loop"), scopeFilter = LibrarySourceScope.TIDAL_ONLY).isNotEmpty()
+            if (parseAlbumSummaries(res.optJSONArray("albums_loop"), scopeFilter = LibrarySourceScope.TIDAL_ONLY).isNotEmpty()) {
+                return@runCatching true
+            }
+            if (res.optInt("count", 0) > 60) {
+                val tracksRes = call("", listOf("tracks", 0, 50, "tags:u", "sort:new"), readTimeoutMs = 6_000)
+                val tracksArr = tracksRes.optJSONArray("titles_loop")
+                if (tracksArr != null) {
+                    for (i in 0 until tracksArr.length()) {
+                        val url = tracksArr.optJSONObject(i)?.optString("url", "").orEmpty()
+                        if (url.startsWith("tidal:", ignoreCase = true)) {
+                            return@runCatching true
+                        }
+                    }
+                }
+            }
+            false
         }
     }.getOrNull()
 
@@ -747,9 +775,13 @@ class LyrionRpcClient(
         return out
     }
 
-    fun fetchPocketAccounts(): List<PocketAccountInfo> {
-        val accsArr = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull()?.optJSONArray("accounts_loop")
-            ?: return emptyList()
+    private fun fetchPocketAccountsOrNull(): List<PocketAccountInfo>? {
+        val res = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull() ?: return null
+        val accsArr = res.optJSONArray("accounts_loop")
+        if (accsArr == null) {
+            lastKnownPocketAccountCount = 0
+            return emptyList()
+        }
         val out = mutableListOf<PocketAccountInfo>()
         for (i in 0 until accsArr.length()) {
             val o = accsArr.optJSONObject(i) ?: continue
@@ -759,7 +791,17 @@ class LyrionRpcClient(
             val email = o.optString("email", "").trim()
             out.add(PocketAccountInfo(id = id, label = label, email = email))
         }
+        lastKnownPocketAccountCount = out.size
         return out
+    }
+
+    fun fetchPocketAccounts(): List<PocketAccountInfo> = fetchPocketAccountsOrNull() ?: emptyList()
+
+    private fun lookupPreferredPocketAccount(cleanMacKey: String): String {
+        if (cleanMacKey.isEmpty()) return ""
+        userChosenPocketAccByMac[cleanMacKey]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        sharedChosenPocketAccByMac[cleanMacKey]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return pocketPrefsReader?.invoke(cleanMacKey)?.trim().orEmpty()
     }
 
     fun setPreferredPocketAccountForMac(mac: String, accountId: String) {
@@ -768,14 +810,27 @@ class LyrionRpcClient(
         val clean = accountId.trim()
         if (clean.isEmpty()) {
             userChosenPocketAccByMac.remove(key)
+            if (pocketPrefsWriter != null) {
+                sharedChosenPocketAccByMac.remove(key)
+                pocketPrefsWriter?.invoke(key, "")
+            }
         } else {
             userChosenPocketAccByMac[key] = clean
+            if (pocketPrefsWriter != null) {
+                sharedChosenPocketAccByMac[key] = clean
+                pocketPrefsWriter?.invoke(key, clean)
+            }
         }
     }
 
     fun hasBoardLockedPocketAccount(mac: String): Boolean {
         val key = mac.trim().lowercase()
         return key.isNotEmpty() && !pocketAccByMac[key].isNullOrBlank()
+    }
+
+    fun needsPocketAccountSelection(mac: String): Boolean {
+        val resolved = resolvePocketAccount(mac)
+        return resolved.isEmpty() && lastKnownPocketAccountCount > 1
     }
 
     fun resolvePocketAccount(mac: String): String {
@@ -790,16 +845,17 @@ class LyrionRpcClient(
             }
         }
 
-        val accounts = fetchPocketAccounts()
+        val chosen = lookupPreferredPocketAccount(key)
+        val accounts = fetchPocketAccountsOrNull()
+        if (accounts == null) {
+            return chosen
+        }
         if (accounts.size == 1) {
             return accounts[0].id
         }
 
-        if (key.isNotEmpty()) {
-            val chosen = userChosenPocketAccByMac[key]?.trim().orEmpty()
-            if (chosen.isNotEmpty() && accounts.any { it.id == chosen }) {
-                return chosen
-            }
+        if (chosen.isNotEmpty() && accounts.any { it.id == chosen }) {
+            return chosen
         }
 
         // Pocket Casts er personlig: lån aldri en annen spillers konto når flere kontoer finnes.
@@ -808,6 +864,7 @@ class LyrionRpcClient(
 
     fun fetchPocketEpisodes(mac: String, tab: String): List<PocketEpisode> {
         val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
         val cmd = mutableListOf<Any>("trm", "pc_list", "tab:$tab")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 12_000)
@@ -837,6 +894,7 @@ class LyrionRpcClient(
 
     fun fetchPocketSubscriptions(mac: String): List<PocketSubscription> {
         val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
         val cmd = mutableListOf<Any>("trm", "pc_list", "tab:subs")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 12_000)
@@ -863,6 +921,7 @@ class LyrionRpcClient(
 
     fun fetchPocketPodcastEpisodes(mac: String, podcastUuid: String, fallbackPodcastTitle: String): List<PocketEpisode> {
         val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
         val cmd = mutableListOf<Any>("trm", "pc_pod", "uuid:$podcastUuid")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 15_000)
@@ -1703,6 +1762,9 @@ class LyrionRpcClient(
             }
             "resume_pc" -> {
                 val effAcc = tile.acc.ifBlank { resolvePocketAccount(mac) }
+                if (effAcc.isEmpty() && lastKnownPocketAccountCount > 1) {
+                    throw IOException("Velg Pocket Casts-konto for denne spilleren i RallarMekk-appen først")
+                }
                 val cmd = mutableListOf<Any>("trm", "pc_play", "resume:1")
                 if (effAcc.isNotEmpty()) cmd.add("acc:$effAcc")
                 call(mac, cmd, readTimeoutMs = 15_000)
@@ -1723,6 +1785,9 @@ class LyrionRpcClient(
 
     fun playPocketEpisode(mac: String, ep: PocketEpisode) {
         val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException("Velg Pocket Casts-konto for denne spilleren i RallarMekk-appen først")
+        }
         val cmd = mutableListOf<Any>(
             "trm", "pc_play",
             "uuid:${ep.uuid}",
@@ -2159,6 +2224,27 @@ class LyrionRpcClient(
     }
 
     companion object {
+        private val sharedChosenPocketAccByMac = ConcurrentHashMap<String, String>()
+
+        @Volatile
+        private var pocketPrefsReader: ((String) -> String)? = null
+
+        @Volatile
+        private var pocketPrefsWriter: ((String, String) -> Unit)? = null
+
+        fun bindPocketAccountPreferences(prefs: SharedPreferences) {
+            pocketPrefsReader = { key -> prefs.getString("pocket_acc_$key", "").orEmpty() }
+            pocketPrefsWriter = { key, acc ->
+                val ed = prefs.edit()
+                if (acc.isEmpty()) ed.remove("pocket_acc_$key") else ed.putString("pocket_acc_$key", acc)
+                ed.apply()
+            }
+        }
+
+        fun clearSharedPocketAccountState() {
+            sharedChosenPocketAccByMac.clear()
+        }
+
         /**
          * En vanlig Lyrion-server kjenner ikke `trm seek` og lukker forbindelsen uten svar. Da brukes `time`.
          * Ved tidsavbrudd kan serveren fortsatt holde på med spolingen, så da prøves ikke `time`.

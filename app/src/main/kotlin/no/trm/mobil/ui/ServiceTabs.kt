@@ -702,7 +702,7 @@ private fun LibraryAlbumGridView(
                         fontSize = 13.sp
                     )
                     if (ui.musicSearchQuery.isBlank() && ui.libraryScope != LibrarySourceScope.ALL) {
-                        val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY) {
+                        val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY && ui.hasTidal) {
                             LibrarySourceScope.TIDAL_ONLY
                         } else {
                             LibrarySourceScope.ALL
@@ -866,7 +866,7 @@ private fun LibraryArtistListView(
                 fontSize = 13.sp
             )
             if (ui.musicSearchQuery.isBlank() && ui.libraryScope != LibrarySourceScope.ALL) {
-                val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY) {
+                val nextScope = if (ui.libraryScope == LibrarySourceScope.LOCAL_ONLY && ui.hasTidal) {
                     LibrarySourceScope.TIDAL_ONLY
                 } else {
                     LibrarySourceScope.ALL

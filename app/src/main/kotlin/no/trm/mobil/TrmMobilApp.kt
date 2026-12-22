@@ -11,6 +11,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import no.trm.mobil.core.KeyManager
 import no.trm.mobil.core.LocalRouter
 import no.trm.mobil.core.SshTunnelManager
+import no.trm.mobil.lyrion.LyrionRpcClient
 import no.trm.mobil.player.PhonePlaybackPersistence
 import no.trm.mobil.player.PhonePlayerController
 import no.trm.mobil.player.RemoteZoneSessionController
@@ -43,6 +44,7 @@ class TrmMobilApp : Application() {
             return
         }
         KeyManager.ensureSecurityProvider()
+        LyrionRpcClient.bindPocketAccountPreferences(getSharedPreferences("trm_roon_ui", Context.MODE_PRIVATE))
 
         val storage = FileKeyStorage(noBackupFilesDir)
         val masterCipher = AndroidKeyStoreMasterCipher()

@@ -424,6 +424,12 @@ object LyrionFormatters {
             return trimmed
         }
         if (trimmed.startsWith("http://", ignoreCase = true)) {
+            val rawHost = runCatching { java.net.URI(trimmed).host }.getOrNull()
+            if (isPrivateOrLoopbackHttpUrl(trimmed) ||
+                no.trm.mobil.player.ArtworkTokenRegistry.isPrivateOrLoopbackHost(rawHost)
+            ) {
+                return null
+            }
             val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name()).replace("+", "%20")
             return "$LOCAL_BASE/imageproxy/$encoded/image.png"
         }
@@ -433,6 +439,10 @@ object LyrionFormatters {
     fun imageProxyFallbackUrl(rawHttpsUrl: String?): String? {
         val trimmed = rawHttpsUrl?.trim().orEmpty()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        val rawHost = runCatching { java.net.URI(trimmed).host }.getOrNull()
+        if (no.trm.mobil.player.ArtworkTokenRegistry.isPrivateOrLoopbackHost(rawHost)) {
+            return null
+        }
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name()).replace("+", "%20")
         return "$LOCAL_BASE/imageproxy/$encoded/image_800x800_o.png"
     }

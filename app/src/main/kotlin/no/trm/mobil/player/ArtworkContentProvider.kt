@@ -73,7 +73,18 @@ object ArtworkTokenRegistry {
         }
         val pathAllowed = when {
             lowP.startsWith("/music/") -> true
-            lowP.startsWith("/imageproxy/") -> true
+            lowP.startsWith("/imageproxy/") -> {
+                val encodedSeg = p.substring("/imageproxy/".length).substringBefore('/')
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(encodedSeg, StandardCharsets.UTF_8.name())
+                }.getOrNull()?.trim().orEmpty()
+                val targetUri = runCatching { URI(decoded) }.getOrNull()
+                val targetScheme = targetUri?.scheme?.lowercase().orEmpty()
+                val targetHost = targetUri?.host?.lowercase().orEmpty()
+                (targetScheme == "http" || targetScheme == "https") &&
+                    targetUri?.userInfo == null &&
+                    !isPrivateOrLoopbackHost(targetHost)
+            }
             lowP.startsWith("/plugins/") -> STATIC_IMAGE_EXT_RE.containsMatchIn(lowP)
             lowP.startsWith("/html/images/") -> STATIC_IMAGE_EXT_RE.containsMatchIn(lowP)
             else -> false

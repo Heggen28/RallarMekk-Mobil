@@ -191,12 +191,22 @@ object AutoMenuCodec {
     }
 
     /** Uten Storytel på serveren tar NRK Radio plassen i fanelista. */
-    fun buildRootFolderSpecs(hasStorytel: Boolean): List<AutoNodeSpec> = listOf(
+    fun buildRootFolderSpecs(
+        hasStorytel: Boolean,
+        hasListenLater: Boolean = true,
+        hasTidal: Boolean = true
+    ): List<AutoNodeSpec> {
+        val parts = mutableListOf("NRK")
+        if (hasStorytel) parts.add("Storytel")
+        parts.add("Pocket Casts")
+        if (!hasStorytel) parts.add("Bibliotek")
+        if (hasListenLater) parts.add("Listen Later")
+        if (hasTidal) parts.add("TIDAL")
+        return listOf(
         AutoNodeSpec(
             mediaId = FOLDER_HOME_TILES,
             title = "Fliser",
-            subtitle = if (hasStorytel) "NRK, Storytel, Pocket Casts, Listen Later, TIDAL"
-                else "NRK, Pocket Casts, Bibliotek, Listen Later, TIDAL",
+            subtitle = parts.joinToString(", "),
             imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_tiles",
             isBrowsable = true,
             isPlayable = false,
@@ -257,6 +267,7 @@ object AutoMenuCodec {
             childrenPlayableStyle = STYLE_LIST
         )
     )
+    }
 
     private fun homeTile(
         mediaId: String,
@@ -312,8 +323,7 @@ object AutoMenuCodec {
                 MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS),
             if (hasListenLater) {
                 homeTile(FOLDER_ROON_LISTEN_LATER, "Listen Later", "Roon · TIDAL",
-                    LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later", "Roon")
-                        ?: "local://tile/listen_later",
+                    "local://tile/listen_later",
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
             } else {
                 homeTile(FOLDER_FAVORITES, "Favoritter", "Tjenester og favoritter", "local://tile/library",
@@ -1528,9 +1538,7 @@ class AutoLibraryTree(
             key == ListenLaterSupport.KEY_AVAILABLE ||
             key == TidalLibrarySupport.KEY_AVAILABLE
         ) {
-            if (key == StorytelSupport.KEY_AVAILABLE) {
-                onChildrenChanged(AutoMenuCodec.ROOT_ID, AutoMenuCodec.ROOT_FOLDER_COUNT)
-            }
+            onChildrenChanged(AutoMenuCodec.ROOT_ID, AutoMenuCodec.ROOT_FOLDER_COUNT)
             onChildrenChanged(AutoMenuCodec.FOLDER_HOME_TILES, AutoMenuCodec.HOME_TILE_COUNT)
         }
     }
@@ -1563,6 +1571,8 @@ class AutoLibraryTree(
 
     fun shutdown() {
         storytelSupport.removeListener(storytelListener)
+        listenLaterSupport.removeListener(storytelListener)
+        tidalSupport.removeListener(storytelListener)
         browseExecutor.shutdownNow()
         backgroundRefreshExecutor.shutdownNow()
         parallelFetchExecutor.shutdownNow()
@@ -1665,7 +1675,11 @@ class AutoLibraryTree(
         }
 
         if (parentId == AutoMenuCodec.ROOT_ID) {
-            val roots = AutoMenuCodec.buildRootFolderSpecs(storytelSupport.isAvailable)
+            val roots = AutoMenuCodec.buildRootFolderSpecs(
+                hasStorytel = storytelSupport.isAvailable,
+                hasListenLater = listenLaterSupport.isAvailable,
+                hasTidal = tidalSupport.isAvailable
+            )
             rememberNodes(roots)
             val paged = slicePage(roots, page, pageSize).map { toMediaItem(it) }
             return ImmediateListenableFuture(LibraryResult.ofItemList(ImmutableList.copyOf(paged), params))
@@ -1753,7 +1767,11 @@ class AutoLibraryTree(
             return ImmediateListenableFuture(LibraryResult.ofItem(getRecentRootMediaItem(), null))
         }
         val spec = knownNodesById[mediaId]
-            ?: AutoMenuCodec.buildRootFolderSpecs(storytelSupport.isAvailable).firstOrNull { it.mediaId == mediaId }
+            ?: AutoMenuCodec.buildRootFolderSpecs(
+                hasStorytel = storytelSupport.isAvailable,
+                hasListenLater = listenLaterSupport.isAvailable,
+                hasTidal = tidalSupport.isAvailable
+            ).firstOrNull { it.mediaId == mediaId }
             ?: AutoMenuCodec.buildHomeTileSpecs(
                 playbackPersistence.getPersistedPlayback(),
                 storytelSupport.isAvailable,
@@ -2196,30 +2214,58 @@ class AutoLibraryTree(
             }
 
             parentId == AutoMenuCodec.FOLDER_POCKET -> {
-                val upNextFut = parallelFetchExecutor.submit(Callable {
-                    runCatching { rpc.fetchPocketEpisodes(vMac, "up_next") }.getOrElse { emptyList() }
-                })
-                val inProgFut = parallelFetchExecutor.submit(Callable {
-                    runCatching { rpc.fetchPocketEpisodes(vMac, "in_progress") }.getOrElse { emptyList() }
-                })
-                val upNext = runCatching { upNextFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
-                val inProg = runCatching { inProgFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
-                val newEps = if (upNext.isEmpty() && inProg.isEmpty()) {
-                    runCatching { rpc.fetchPocketEpisodes(vMac, "new_releases") }.getOrElse { emptyList() }
+                if (rpc.needsPocketAccountSelection(vMac)) {
+                    listOf(
+                        AutoMenuCodec.AutoNodeSpec(
+                            mediaId = "info:pc_select_acc",
+                            title = "Velg Pocket Casts-konto på telefonen",
+                            subtitle = "Åpne RallarMekk-appen og velg konto for denne sonen",
+                            imageUrl = "local://tile/pocket",
+                            isBrowsable = false,
+                            isPlayable = false,
+                            mediaType = MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
+                        )
+                    )
                 } else {
-                    emptyList()
+                    val upNextFut = parallelFetchExecutor.submit(Callable {
+                        runCatching { rpc.fetchPocketEpisodes(vMac, "up_next") }.getOrElse { emptyList() }
+                    })
+                    val inProgFut = parallelFetchExecutor.submit(Callable {
+                        runCatching { rpc.fetchPocketEpisodes(vMac, "in_progress") }.getOrElse { emptyList() }
+                    })
+                    val upNext = runCatching { upNextFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
+                    val inProg = runCatching { inProgFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
+                    val newEps = if (upNext.isEmpty() && inProg.isEmpty()) {
+                        runCatching { rpc.fetchPocketEpisodes(vMac, "new_releases") }.getOrElse { emptyList() }
+                    } else {
+                        emptyList()
+                    }
+                    AutoMenuCodec.buildPocketRootNodes(
+                        newEpisodes = newEps,
+                        subs = emptyList(),
+                        inProgressEpisodes = inProg,
+                        upNextEpisodes = upNext
+                    )
                 }
-                AutoMenuCodec.buildPocketRootNodes(
-                    newEpisodes = newEps,
-                    subs = emptyList(),
-                    inProgressEpisodes = inProg,
-                    upNextEpisodes = upNext
-                )
             }
 
             parentId == AutoMenuCodec.FOLDER_POCKET_SUBS -> {
-                val subs = rpc.fetchPocketSubscriptions(vMac)
-                AutoMenuCodec.buildPocketSubscriptionNodes(subs)
+                if (rpc.needsPocketAccountSelection(vMac)) {
+                    listOf(
+                        AutoMenuCodec.AutoNodeSpec(
+                            mediaId = "info:pc_select_acc",
+                            title = "Velg Pocket Casts-konto på telefonen",
+                            subtitle = "Åpne RallarMekk-appen og velg konto for denne sonen",
+                            imageUrl = "local://tile/pocket",
+                            isBrowsable = false,
+                            isPlayable = false,
+                            mediaType = MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
+                        )
+                    )
+                } else {
+                    val subs = rpc.fetchPocketSubscriptions(vMac)
+                    AutoMenuCodec.buildPocketSubscriptionNodes(subs)
+                }
             }
 
             parentId == AutoMenuCodec.FOLDER_FAVORITES -> {
@@ -2901,27 +2947,31 @@ class AutoLibraryTree(
         }
     }
 
+    private val diskWriteLock = Any()
+
     private fun saveCacheToDisk() {
-        val snapshot = LinkedHashMap<String, AutoMenuCodec.CachedAutoFolder>()
-        for (id in AutoMenuCodec.DISK_CACHED_FOLDER_IDS) {
-            folderCache[id]?.let { snapshot[id] = it }
-        }
-        val extraEntries = folderCache.entries
-            .filter { it.key !in snapshot && it.value.items.isNotEmpty() }
-            .sortedByDescending { it.value.savedAtEpochMs }
-        for (e in extraEntries) {
-            if (snapshot.size >= MAX_PERSISTED_FOLDERS) break
-            snapshot[e.key] = e.value
-        }
-        if (snapshot.isEmpty()) return
-        runCatching {
-            val text = AutoMenuCodec.serializeCache(snapshot)
-            if (text.length > MAX_CACHE_FILE_BYTES) return
-            val tmp = File(context.cacheDir, "$CACHE_FILE_NAME.tmp")
-            tmp.writeText(text, StandardCharsets.UTF_8)
-            if (!tmp.renameTo(cacheFile)) {
-                cacheFile.writeText(text, StandardCharsets.UTF_8)
-                tmp.delete()
+        synchronized(diskWriteLock) {
+            val snapshot = LinkedHashMap<String, AutoMenuCodec.CachedAutoFolder>()
+            for (id in AutoMenuCodec.DISK_CACHED_FOLDER_IDS) {
+                folderCache[id]?.let { snapshot[id] = it }
+            }
+            val extraEntries = folderCache.entries
+                .filter { it.key !in snapshot && it.value.items.isNotEmpty() }
+                .sortedByDescending { it.value.savedAtEpochMs }
+            for (e in extraEntries) {
+                if (snapshot.size >= MAX_PERSISTED_FOLDERS) break
+                snapshot[e.key] = e.value
+            }
+            if (snapshot.isEmpty()) return
+            runCatching {
+                val text = AutoMenuCodec.serializeCache(snapshot)
+                if (text.length > MAX_CACHE_FILE_BYTES) return
+                val tmp = File(context.cacheDir, "$CACHE_FILE_NAME.tmp")
+                tmp.writeText(text, StandardCharsets.UTF_8)
+                if (!tmp.renameTo(cacheFile)) {
+                    cacheFile.writeText(text, StandardCharsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }

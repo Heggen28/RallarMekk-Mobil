@@ -105,6 +105,12 @@ class TrmPlayerService : MediaLibraryService() {
         stopForegroundIfNoActiveSession()
     }
 
+    private val connectedAutomotiveKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun controllerKey(controller: MediaSession.ControllerInfo): String {
+        return "${controller.packageName}:${controller.uid}"
+    }
+
     private fun isAutomotiveController(
         session: MediaSession,
         controller: MediaSession.ControllerInfo
@@ -150,6 +156,7 @@ class TrmPlayerService : MediaLibraryService() {
             val base = super.onConnect(session, controller)
             val isAuto = isAutomotiveController(session, controller)
             if (isAuto) {
+                connectedAutomotiveKeys.add(controllerKey(controller))
                 app.remoteZoneSessionController.onAutomotiveConnected()
                 app.phonePlayerController.notifyAutomotiveControllerConnected()
                 app.tunnelManager.setKeepAliveForBoundBrowser(true)
@@ -163,6 +170,27 @@ class TrmPlayerService : MediaLibraryService() {
                 .setAvailablePlayerCommands(base.availablePlayerCommands)
                 .setCustomLayout(if (shouldShowSeekButtons()) customCommandButtons else emptyList())
                 .build()
+        }
+
+        override fun onDisconnected(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ) {
+            super.onDisconnected(session, controller)
+            val key = controllerKey(controller)
+            val hadAuto = connectedAutomotiveKeys.remove(key) || isAutomotiveController(session, controller)
+            if (hadAuto) {
+                val stillHasAuto = session.connectedControllers.any {
+                    it != controller && isAutomotiveController(session, it)
+                }
+                if (!stillHasAuto) {
+                    connectedAutomotiveKeys.clear()
+                    app.remoteZoneSessionController.onAutomotiveDisconnected()
+                    app.phonePlayerController.notifyAutomotiveControllerDisconnected()
+                    app.tunnelManager.setKeepAliveForBoundBrowser(false)
+                    stopForegroundIfNoActiveSession()
+                }
+            }
         }
 
         override fun onCustomCommand(
@@ -488,6 +516,7 @@ class TrmPlayerService : MediaLibraryService() {
 
     override fun onDestroy() {
         unregisterBecomingNoisy()
+        connectedAutomotiveKeys.clear()
         app.tunnelManager.setKeepAliveForBoundBrowser(false)
         app.remoteZoneSessionController.onAutomotiveDisconnected()
         app.phonePlayerController.notifyAutomotiveControllerDisconnected()

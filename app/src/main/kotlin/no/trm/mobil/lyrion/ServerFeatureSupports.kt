@@ -34,6 +34,10 @@ class ListenLaterSupport(context: Context) {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
+    fun clear() {
+        prefs.edit().remove(KEY_AVAILABLE).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "trm_server_features"
         const val KEY_AVAILABLE = "har_listen_later"
@@ -66,6 +70,10 @@ class TidalLibrarySupport(context: Context) {
 
     fun removeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY_AVAILABLE).apply()
     }
 
     companion object {

@@ -55,20 +55,49 @@ object ArtworkCache {
         return cache.get(url)
     }
 
+    fun clear() {
+        cache.evictAll()
+        jpegCache.evictAll()
+    }
+
+    private data class DownloadOutcome(val bitmap: Bitmap?, val securityBlocked: Boolean = false)
+
+    internal fun verifySocketAddress(
+        remote: InetAddress?,
+        expectedHost: String,
+        requestHost: String?,
+        pinnedAddresses: List<InetAddress>
+    ): Boolean {
+        if (remote == null) return false
+        val blockedPrivate = remote.isLoopbackAddress ||
+            remote.isSiteLocalAddress ||
+            remote.isLinkLocalAddress ||
+            remote.isAnyLocalAddress ||
+            ArtworkTokenRegistry.isPrivateOrLoopbackHost(remote.hostAddress.orEmpty())
+        if (blockedPrivate) return false
+        if (requestHost.equals(expectedHost, ignoreCase = true) && pinnedAddresses.isNotEmpty()) {
+            if (pinnedAddresses.none { it == remote }) return false
+        }
+        return true
+    }
+
     fun fetchBlocking(url: String, maxSizePx: Int = 720): Bitmap? {
         cache.get(url)?.let { return it }
         val direct = downloadBitmap(url, maxSizePx)
-        if (direct != null) {
-            cache.put(url, direct)
-            return direct
+        if (direct.bitmap != null) {
+            cache.put(url, direct.bitmap)
+            return direct.bitmap
+        }
+        if (direct.securityBlocked) {
+            return null
         }
         val proxyUrl = LyrionFormatters.imageProxyFallbackUrl(url)
         if (proxyUrl != null) {
             cache.get(proxyUrl)?.let { return it }
             val proxied = downloadBitmap(proxyUrl, maxSizePx)
-            if (proxied != null) {
-                cache.put(url, proxied)
-                return proxied
+            if (proxied.bitmap != null) {
+                cache.put(url, proxied.bitmap)
+                return proxied.bitmap
             }
         }
         return null
@@ -99,10 +128,14 @@ object ArtworkCache {
         return bytes.takeIf { it.isNotEmpty() }
     }
 
-    private fun downloadBitmap(startUrl: String, maxSizePx: Int): Bitmap? {
+    private class ArtworkSecurityBlockedException(msg: String) : java.io.IOException(msg)
+
+    private fun downloadBitmap(startUrl: String, maxSizePx: Int): DownloadOutcome {
         var currentUrl = upgradeExternalHttp(startUrl)
-        if (!ArtworkTokenRegistry.isAllowedArtworkSourceUrl(currentUrl)) return null
-        val startParsed = runCatching { URL(currentUrl) }.getOrNull() ?: return null
+        if (!ArtworkTokenRegistry.isAllowedArtworkSourceUrl(currentUrl)) {
+            return DownloadOutcome(null, securityBlocked = true)
+        }
+        val startParsed = runCatching { URL(currentUrl) }.getOrNull() ?: return DownloadOutcome(null)
         val initialWasLoopback = (
             startParsed.host.equals("127.0.0.1", ignoreCase = true) ||
                 startParsed.host.equals("localhost", ignoreCase = true)
@@ -110,14 +143,17 @@ object ArtworkCache {
 
         for (hop in 0 until 5) {
             if (hop > 0 && !ArtworkTokenRegistry.isAllowedArtworkRedirect(currentUrl)) {
-                return null
+                return DownloadOutcome(null, securityBlocked = true)
             }
-            val parsed = runCatching { URL(currentUrl) }.getOrNull() ?: return null
+            val parsed = runCatching { URL(currentUrl) }.getOrNull() ?: return DownloadOutcome(null)
             val isInitialLoopbackHop = (hop == 0 && initialWasLoopback)
             var pinnedExternalAddrs: List<InetAddress> = emptyList()
             if (!isInitialLoopbackHop) {
                 val addrs = runCatching { InetAddress.getAllByName(parsed.host) }.getOrNull()
-                if (addrs.isNullOrEmpty() || addrs.any {
+                if (addrs.isNullOrEmpty()) {
+                    return DownloadOutcome(null)
+                }
+                if (addrs.any {
                         it.isLoopbackAddress ||
                             it.isSiteLocalAddress ||
                             it.isLinkLocalAddress ||
@@ -125,7 +161,7 @@ object ArtworkCache {
                             ArtworkTokenRegistry.isPrivateOrLoopbackHost(it.hostAddress.orEmpty())
                     }
                 ) {
-                    return null
+                    return DownloadOutcome(null, securityBlocked = true)
                 }
                 pinnedExternalAddrs = addrs.toList()
             }
@@ -155,32 +191,34 @@ object ArtworkCache {
                 val code = conn.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {
                     val loc = conn.getHeaderField("Location")?.trim().orEmpty()
-                    if (loc.isEmpty()) return null
+                    if (loc.isEmpty()) return DownloadOutcome(null)
                     val resolved = URL(parsed, loc).toString()
                     val upgraded = upgradeExternalHttp(resolved)
                     if (!ArtworkTokenRegistry.isAllowedArtworkRedirect(upgraded)) {
-                        return null
+                        return DownloadOutcome(null, securityBlocked = true)
                     }
                     currentUrl = upgraded
                     continue
                 }
-                if (code !in 200..299) return null
+                if (code !in 200..299) return DownloadOutcome(null)
                 val contentLength = conn.contentLengthLong
-                if (contentLength > MAX_ARTWORK_BYTES) return null
-                val bytes = conn.inputStream.use { readBoundedBytes(it, MAX_ARTWORK_BYTES) } ?: return null
-                if (bytes.isEmpty()) return null
+                if (contentLength > MAX_ARTWORK_BYTES) return DownloadOutcome(null)
+                val bytes = conn.inputStream.use { readBoundedBytes(it, MAX_ARTWORK_BYTES) } ?: return DownloadOutcome(null)
+                if (bytes.isEmpty()) return DownloadOutcome(null)
 
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return DownloadOutcome(null)
                 var sample = 1
                 while (bounds.outWidth / sample > maxSizePx || bounds.outHeight / sample > maxSizePx) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                return DownloadOutcome(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts))
+            } catch (_: ArtworkSecurityBlockedException) {
+                return DownloadOutcome(null, securityBlocked = true)
             } catch (_: Throwable) {
-                return null
+                return DownloadOutcome(null)
             } finally {
                 conn?.disconnect()
                 if (acquired) {
@@ -188,7 +226,7 @@ object ArtworkCache {
                 }
             }
         }
-        return null
+        return DownloadOutcome(null)
     }
 
     private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray? {
@@ -212,8 +250,14 @@ object ArtworkCache {
     ) : javax.net.ssl.SSLSocketFactory() {
         override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
-        override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket =
-            delegate.createSocket(s, host, port, autoClose)
+        override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket {
+            val sock = s ?: throw ArtworkSecurityBlockedException("Mangler underliggende socket for TLS")
+            if (!verifySocketAddress(sock.inetAddress, expectedHost, host, pinnedAddresses)) {
+                if (autoClose) runCatching { sock.close() }
+                throw ArtworkSecurityBlockedException("Avviste ikke-pinnet eller privat IP under TLS-oppkobling")
+            }
+            return delegate.createSocket(sock, host, port, autoClose)
+        }
         override fun createSocket(host: String?, port: Int): java.net.Socket {
             val targets = if (host.equals(expectedHost, ignoreCase = true) && pinnedAddresses.isNotEmpty()) {
                 pinnedAddresses
@@ -222,6 +266,9 @@ object ArtworkCache {
             }
             var lastErr: java.io.IOException? = null
             for (addr in targets) {
+                if (!verifySocketAddress(addr, expectedHost, host, pinnedAddresses)) {
+                    throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP for $host")
+                }
                 val raw = java.net.Socket()
                 try {
                     raw.connect(java.net.InetSocketAddress(addr, port), 4_000)
@@ -235,10 +282,18 @@ object ArtworkCache {
         }
         override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket =
             createSocket(host, port)
-        override fun createSocket(host: InetAddress?, port: Int): java.net.Socket =
-            delegate.createSocket(host, port)
-        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket =
-            delegate.createSocket(address, port, localAddress, localPort)
+        override fun createSocket(host: InetAddress?, port: Int): java.net.Socket {
+            if (!verifySocketAddress(host, expectedHost, expectedHost, pinnedAddresses)) {
+                throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP")
+            }
+            return delegate.createSocket(host, port)
+        }
+        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket {
+            if (!verifySocketAddress(address, expectedHost, expectedHost, pinnedAddresses)) {
+                throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP")
+            }
+            return delegate.createSocket(address, port, localAddress, localPort)
+        }
     }
 
     private fun upgradeExternalHttp(rawUrl: String): String {

@@ -188,6 +188,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         app.phonePlayerController.setForceSelectPhoneZoneCallback(null)
+        app.phonePlayerController.setZoneCallbacks(null, null)
         app.remoteZoneSessionController.setVolumeChangedFromSessionListener(null)
         bgExecutor.shutdownNow()
         roonController.shutdown()
@@ -255,6 +256,7 @@ class MainActivity : AppCompatActivity() {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                 val profile = app.onboardingClient.registerWithQr(rawQrJson, deviceName)
                 runOnUiThread {
+                    roonController.resetForServerChange()
                     hasProfile = true
                     Toast.makeText(
                         this,
@@ -511,6 +513,7 @@ class MainActivity : AppCompatActivity() {
                             .setPositiveButton("Nullstill") { _, _ ->
                                 app.profileStore.clear()
                                 app.tunnelManager.setProfile(null)
+                                roonController.resetForServerChange()
                                 hasProfile = false
                             }
                             .setNegativeButton("Avbryt", null)
@@ -574,6 +577,7 @@ class MainActivity : AppCompatActivity() {
                     val httpPort = httpPortEdit.text.toString().trim().toIntOrNull() ?: 9000
                     val slimPort = slimPortEdit.text.toString().trim().toIntOrNull() ?: 3483
                     app.onboardingClient.configureManualServer(host, httpPort, slimPort)
+                    roonController.resetForServerChange()
                     hasProfile = true
                 } catch (e: Throwable) {
                     Toast.makeText(this, e.message ?: "Ugyldig serveradresse", Toast.LENGTH_LONG).show()

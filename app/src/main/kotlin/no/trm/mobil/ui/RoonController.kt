@@ -238,7 +238,11 @@ class RoonController(
     private var undoClearFuture: ScheduledFuture<*>? = null
     private var volumeHudFuture: ScheduledFuture<*>? = null
     private var volumeHudSeq = 0L
+
+    @Volatile
     private var pollTickCount = 0
+
+    @Volatile
     private var lastTunnelConnected = false
 
     @Volatile
@@ -301,6 +305,37 @@ class RoonController(
         volumeHudFuture = null
     }
 
+    private fun submitIo(task: () -> Unit) {
+        if (ioExecutor.isShutdown) return
+        runCatching { ioExecutor.execute(task) }
+    }
+
+    fun resetForServerChange() {
+        storytelSupport.clear()
+        listenLaterSupport.clear()
+        tidalSupport.clear()
+        LyrionRpcClient.clearSharedPocketAccountState()
+        ArtworkCache.clear()
+        val editor = prefs.edit().remove("selected_mac")
+        for (k in prefs.all.keys) {
+            if (k.startsWith("pocket_acc_")) {
+                editor.remove(k)
+            }
+        }
+        editor.apply()
+        pocketLoadedForMac = ""
+        storytelLoadedForMac = ""
+        hasCompletedInitialZoneResolve = false
+        updateOnMain {
+            RoonUiState(
+                hasStorytel = false,
+                hasListenLater = false,
+                hasTidal = false,
+                libraryScope = LibrarySourceScope.ALL
+            )
+        }
+    }
+
     fun shutdown() {
         stop()
         transportExecutor.shutdownNow()
@@ -324,7 +359,7 @@ class RoonController(
         }
         if (justConnected || transitionedToSsh) {
             pollTickCount = 0
-            ioExecutor.execute {
+            submitIo {
                 refreshStorytelSupport()
                 loadInitialAndActive(forceSwitchToPhone = transitionedToSsh)
             }
@@ -455,18 +490,18 @@ class RoonController(
     fun setZoneSheetOpen(open: Boolean) {
         updateOnMain { it.copy(showZoneSheet = open) }
         if (open && lastTunnelConnected) {
-            ioExecutor.execute { refreshPlayers() }
+            submitIo { refreshPlayers() }
         }
     }
 
     fun refreshPlayersNow() {
         if (!lastTunnelConnected) return
-        ioExecutor.execute { refreshPlayers() }
+        submitIo { refreshPlayers() }
     }
 
     fun onPhonePlayerConnected(mac: String, selectIfRequested: Boolean) {
         if (!lastTunnelConnected || mac.isBlank()) return
-        ioExecutor.execute {
+        submitIo {
             var players = runCatching { rpc.fetchPlayers() }.getOrElse { emptyList() }
             if (players.none { it.id == mac && it.connected }) {
                 runCatching { Thread.sleep(500L) }
@@ -2020,9 +2055,11 @@ class RoonController(
 
     private fun ensureMusicLoaded() {
         val mac = resolveBrowseMac()
+        var cmd = uiState.activeMusicAppCmd
         if (uiState.musicApps.isEmpty()) {
             val apps = runCatching { rpc.fetchMusicApps(mac) }.getOrElse { emptyList() }.let { buildMusicAppTabs(it) }
             val firstCmd = apps.firstOrNull()?.cmd.orEmpty()
+            cmd = cmd.ifBlank { firstCmd }
             updateOnMain {
                 it.copy(
                     musicApps = apps,
@@ -2030,7 +2067,6 @@ class RoonController(
                 )
             }
         }
-        val cmd = uiState.activeMusicAppCmd
         if (cmd == LIBRARY_APP_CMD) {
             val search = uiState.musicSearchQuery.ifBlank { null }
             if (uiState.libraryViewMode == LibraryViewMode.ARTISTS) {

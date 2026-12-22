@@ -430,6 +430,7 @@ class SshTunnelManager(
         }
     }
 
+    @Synchronized
     fun setProfile(profile: ServerProfile?) {
         profileRef.set(profile)
         backoffAttempt.set(0)
@@ -449,10 +450,14 @@ class SshTunnelManager(
         profileRef.set(cur.copy(grantedMode = newMode))
     }
 
+    @Synchronized
     fun setKeepAliveForPlayer(keepAlive: Boolean) {
-        keepAliveForPlayer.set(keepAlive)
+        val prev = keepAliveForPlayer.getAndSet(keepAlive)
         if (keepAlive) {
             cancelIdleStop()
+            ensureConnectedIfIdle()
+        } else if (prev && !hasActiveConsumer()) {
+            scheduleIdleDisconnect()
         }
     }
 
