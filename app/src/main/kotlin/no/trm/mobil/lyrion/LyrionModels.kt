@@ -256,7 +256,14 @@ data class RoonListenLaterItem(
     val imagePath: String? = null
 )
 
+data class PocketAccountInfo(
+    val id: String,
+    val label: String,
+    val email: String = ""
+)
+
 data class RoonListenLaterState(
+    val available: Boolean = false,
     val paired: Boolean = false,
     val awaitingEnable: Boolean = false,
     val coreName: String = "",

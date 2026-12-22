@@ -31,8 +31,11 @@ import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.lyrion.RoonListenLaterItem
 import no.trm.mobil.lyrion.RoonListenLaterState
 import no.trm.mobil.lyrion.SignalPathNode
+import no.trm.mobil.lyrion.ListenLaterSupport
+import no.trm.mobil.lyrion.PocketAccountInfo
 import no.trm.mobil.lyrion.StorytelBook
 import no.trm.mobil.lyrion.StorytelSupport
+import no.trm.mobil.lyrion.TidalLibrarySupport
 import no.trm.mobil.player.CarZoneSwitchPolicy
 import org.json.JSONArray
 import java.util.concurrent.Executors
@@ -94,6 +97,12 @@ data class MusicBreadcrumb(
 data class RoonUiState(
     val activeTab: RoonTab = RoonTab.OVERSIKT,
     val hasStorytel: Boolean = false,
+    val hasListenLater: Boolean = false,
+    val hasTidal: Boolean = false,
+    val pocketAccounts: List<PocketAccountInfo> = emptyList(),
+    val activePocketAccountId: String = "",
+    val isPocketAccountBoardLocked: Boolean = false,
+    val needsPocketAccountSelection: Boolean = false,
     val players: List<LyrionPlayer> = emptyList(),
     val selectedMac: String = "",
     val maxVol: Int = 100,
@@ -186,6 +195,8 @@ class RoonController(
 ) {
     private val prefs = context.getSharedPreferences("trm_roon_ui", Context.MODE_PRIVATE)
     private val storytelSupport = StorytelSupport(context)
+    private val listenLaterSupport = ListenLaterSupport(context)
+    private val tidalSupport = TidalLibrarySupport(context)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newFixedThreadPool(2)
     private val transportExecutor = Executors.newSingleThreadExecutor { r ->
@@ -193,10 +204,16 @@ class RoonController(
     }
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
 
+    @Volatile
+    private var userChangedLibraryScope = false
+
     var uiState by mutableStateOf(
         RoonUiState(
             selectedMac = prefs.getString("selected_mac", "").orEmpty(),
-            hasStorytel = storytelSupport.isAvailable
+            hasStorytel = storytelSupport.isAvailable,
+            hasListenLater = listenLaterSupport.isAvailable,
+            hasTidal = tidalSupport.isAvailable,
+            libraryScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
         )
     )
         private set
@@ -315,14 +332,36 @@ class RoonController(
     }
 
     private fun refreshStorytelSupport() {
-        val available = storytelSupport.refresh(rpc)
-        updateOnMain {
-            if (it.hasStorytel == available) {
-                it
+        val stAvail = storytelSupport.refresh(rpc)
+        val llAvail = listenLaterSupport.refresh(rpc)
+        val hadTidalInit = tidalSupport.hasInitializedValue
+        val tidalAvail = tidalSupport.refresh(rpc)
+        updateOnMain { cur ->
+            val nextScope = when {
+                !hadTidalInit && tidalAvail && !userChangedLibraryScope -> LibrarySourceScope.TIDAL_ONLY
+                !tidalAvail && !userChangedLibraryScope && cur.libraryScope == LibrarySourceScope.TIDAL_ONLY -> LibrarySourceScope.ALL
+                else -> cur.libraryScope
+            }
+            val nextCmd = if (!llAvail && cur.activeMusicAppCmd == LISTEN_LATER_APP_CMD) {
+                cur.musicApps.firstOrNull { it.cmd != LISTEN_LATER_APP_CMD }?.cmd ?: LIBRARY_APP_CMD
             } else {
-                it.copy(
-                    hasStorytel = available,
-                    activeTab = if (!available && it.activeTab == RoonTab.STORYTEL) RoonTab.OVERSIKT else it.activeTab
+                cur.activeMusicAppCmd
+            }
+            if (cur.hasStorytel == stAvail &&
+                cur.hasListenLater == llAvail &&
+                cur.hasTidal == tidalAvail &&
+                cur.libraryScope == nextScope &&
+                cur.activeMusicAppCmd == nextCmd
+            ) {
+                cur
+            } else {
+                cur.copy(
+                    hasStorytel = stAvail,
+                    hasListenLater = llAvail,
+                    hasTidal = tidalAvail,
+                    libraryScope = nextScope,
+                    activeMusicAppCmd = nextCmd,
+                    activeTab = if (!stAvail && cur.activeTab == RoonTab.STORYTEL) RoonTab.OVERSIKT else cur.activeTab
                 )
             }
         }
@@ -379,7 +418,10 @@ class RoonController(
                     selectedPocketSub = null,
                     pocketSubEpisodes = emptyList(),
                     pocketSubscriptions = emptyList(),
-                    pocketEpisodes = emptyList()
+                    pocketEpisodes = emptyList(),
+                    activePocketAccountId = "",
+                    isPocketAccountBoardLocked = false,
+                    needsPocketAccountSelection = false
                 )
             }
         }
@@ -1775,7 +1817,7 @@ class RoonController(
     }
 
     private fun refreshBoardAndStatus(mac: String) {
-        val boardPair = runCatching { rpc.fetchBoard(mac) }.getOrNull()
+        val boardPair = runCatching { rpc.fetchBoard(mac, includeListenLater = listenLaterSupport.isAvailable) }.getOrNull()
         val maxVol = boardPair?.first ?: uiState.maxVol
         if (boardPair != null) {
             rawBoardTiles = boardPair.second
@@ -1886,12 +1928,18 @@ class RoonController(
             }
         }
         val lib = LyrionAppEntry(cmd = LIBRARY_APP_CMD, name = "Bibliotek", iconPath = null)
-        val listenLater = LyrionAppEntry(
-            cmd = LISTEN_LATER_APP_CMD,
-            name = "Listen Later",
-            iconPath = LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later")
-        )
-        return tidal + listOf(lib) + middle + spotify + listOf(listenLater)
+        val tail = if (listenLaterSupport.isAvailable) {
+            listOf(
+                LyrionAppEntry(
+                    cmd = LISTEN_LATER_APP_CMD,
+                    name = "Listen Later",
+                    iconPath = LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later")
+                )
+            )
+        } else {
+            emptyList()
+        }
+        return tidal + listOf(lib) + middle + spotify + tail
     }
 
     private fun refreshOverviewLists() {
@@ -1920,11 +1968,12 @@ class RoonController(
     }
 
     fun openTidalLibraryRecent() {
+        val targetScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
         updateOnMain {
             it.copy(
                 activeTab = RoonTab.MUSIKK_TIDAL,
                 activeMusicAppCmd = LIBRARY_APP_CMD,
-                libraryScope = LibrarySourceScope.TIDAL_ONLY,
+                libraryScope = targetScope,
                 libraryViewMode = LibraryViewMode.ALBUMS,
                 librarySort = "new",
                 musicBreadcrumbs = emptyList(),
@@ -1939,7 +1988,7 @@ class RoonController(
         }
         if (!lastTunnelConnected) return
         ioExecutor.execute {
-            loadLibraryAlbums(search = null, sort = "new", scope = LibrarySourceScope.TIDAL_ONLY)
+            loadLibraryAlbums(search = null, sort = "new", scope = targetScope)
         }
     }
 
@@ -2015,6 +2064,7 @@ class RoonController(
     }
 
     fun setLibraryScope(scope: LibrarySourceScope) {
+        userChangedLibraryScope = true
         if (uiState.libraryScope == scope) return
         val search = uiState.musicSearchQuery.ifBlank { null }
         val mode = uiState.libraryViewMode
@@ -2307,8 +2357,61 @@ class RoonController(
         updateOnMain { it.copy(storytelExploreItems = items, isStorytelExploreLoading = false) }
     }
 
+    fun selectPocketAccountForCurrentZone(accountId: String) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val cleanMac = mac.trim().lowercase()
+        val cleanAcc = accountId.trim()
+        prefs.edit().putString("pocket_acc_$cleanMac", cleanAcc).apply()
+        rpc.setPreferredPocketAccountForMac(mac, cleanAcc)
+        pocketLoadedForMac = ""
+        updateOnMain {
+            it.copy(
+                selectedPocketSub = null,
+                pocketSubEpisodes = emptyList(),
+                pocketSubscriptions = emptyList(),
+                pocketEpisodes = emptyList(),
+                activePocketAccountId = cleanAcc,
+                needsPocketAccountSelection = cleanAcc.isEmpty()
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { ensurePocketLoaded(force = true, targetMac = mac) }
+    }
+
+    fun requestPocketAccountPicker() {
+        if (uiState.isPocketAccountBoardLocked || uiState.pocketAccounts.size <= 1) return
+        updateOnMain { it.copy(needsPocketAccountSelection = true, selectedPocketSub = null) }
+    }
+
     private fun ensurePocketLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
         val mac = targetMac.ifBlank { return }
+        val savedChoice = prefs.getString("pocket_acc_${mac.trim().lowercase()}", "").orEmpty()
+        rpc.setPreferredPocketAccountForMac(mac, savedChoice)
+        val accounts = runCatching { rpc.fetchPocketAccounts() }.getOrElse { emptyList() }
+        val resolvedAcc = runCatching { rpc.resolvePocketAccount(mac) }.getOrDefault("")
+        val boardLocked = rpc.hasBoardLockedPocketAccount(mac)
+        if (resolvedAcc.isEmpty() && accounts.size > 1) {
+            updateOnMain {
+                it.copy(
+                    pocketAccounts = accounts,
+                    activePocketAccountId = "",
+                    isPocketAccountBoardLocked = false,
+                    needsPocketAccountSelection = true,
+                    pocketSubscriptions = emptyList(),
+                    pocketEpisodes = emptyList(),
+                    isPocketLoading = false
+                )
+            }
+            return
+        }
+        updateOnMain {
+            it.copy(
+                pocketAccounts = if (accounts.isNotEmpty()) accounts else it.pocketAccounts,
+                activePocketAccountId = resolvedAcc,
+                isPocketAccountBoardLocked = boardLocked,
+                needsPocketAccountSelection = false
+            )
+        }
         if (uiState.pocketTab == "subs") {
             if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketSubscriptions.isNotEmpty()) return
             updateOnMain { it.copy(isPocketLoading = true) }

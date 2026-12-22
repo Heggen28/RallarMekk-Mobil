@@ -1,6 +1,6 @@
 # RallarMekk Mobil
 
-> **Beta (v0.9.0-beta.1).** This is the first public test version. Expect rough edges.
+> **Beta (v0.9.0-beta.2).** This is an early public test version. Expect rough edges.
 
 RallarMekk Mobil is an Android app for [Lyrion Music Server](https://lyrion.org/). It controls your players, plays music on the phone, and works in the car with Android Auto. Away from home it can reach your server through an SSH tunnel, without a VPN.
 
@@ -70,7 +70,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 **Android Auto** hides apps that do not come from Google Play. Either switch on **Unknown sources** in the developer settings of Android Auto, or install the app from a PC:
 
 ```bash
-adb install -r -i com.android.vending RallarMekk-Mobil-v0.9.0-beta.1.apk
+adb install -r -i com.android.vending RallarMekk-Mobil-v0.9.0-beta.2.apk
 ```
 
 **Update** by installing the new version on top of the old one. Do not uninstall the app or clear its data first. That deletes the key and the player address (virtual MAC) of the phone, and you must pair it again.

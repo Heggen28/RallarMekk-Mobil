@@ -114,6 +114,7 @@ object ArtworkCache {
             }
             val parsed = runCatching { URL(currentUrl) }.getOrNull() ?: return null
             val isInitialLoopbackHop = (hop == 0 && initialWasLoopback)
+            var pinnedExternalAddrs: List<InetAddress> = emptyList()
             if (!isInitialLoopbackHop) {
                 val addrs = runCatching { InetAddress.getAllByName(parsed.host) }.getOrNull()
                 if (addrs.isNullOrEmpty() || addrs.any {
@@ -126,6 +127,7 @@ object ArtworkCache {
                 ) {
                     return null
                 }
+                pinnedExternalAddrs = addrs.toList()
             }
             var conn: HttpURLConnection? = null
             var acquired = false
@@ -142,6 +144,12 @@ object ArtworkCache {
                     setRequestProperty("User-Agent", "RallarMekk/1.2")
                     if (isInitialLoopbackHop) {
                         setRequestProperty(LocalRouter.AUTH_HEADER, LocalRouter.SHARED_AUTH_TOKEN)
+                    } else if (pinnedExternalAddrs.isNotEmpty() && this is javax.net.ssl.HttpsURLConnection) {
+                        sslSocketFactory = PinnedAddressSslSocketFactory(
+                            javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory(),
+                            parsed.host,
+                            pinnedExternalAddrs
+                        )
                     }
                 }
                 val code = conn.responseCode
@@ -195,6 +203,42 @@ object ArtworkCache {
             out.write(buf, 0, n)
         }
         return out.toByteArray()
+    }
+
+    private class PinnedAddressSslSocketFactory(
+        private val delegate: javax.net.ssl.SSLSocketFactory,
+        private val expectedHost: String,
+        private val pinnedAddresses: List<InetAddress>
+    ) : javax.net.ssl.SSLSocketFactory() {
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+        override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket =
+            delegate.createSocket(s, host, port, autoClose)
+        override fun createSocket(host: String?, port: Int): java.net.Socket {
+            val targets = if (host.equals(expectedHost, ignoreCase = true) && pinnedAddresses.isNotEmpty()) {
+                pinnedAddresses
+            } else {
+                listOf(InetAddress.getByName(host))
+            }
+            var lastErr: java.io.IOException? = null
+            for (addr in targets) {
+                val raw = java.net.Socket()
+                try {
+                    raw.connect(java.net.InetSocketAddress(addr, port), 4_000)
+                    return delegate.createSocket(raw, host ?: expectedHost, port, true)
+                } catch (e: java.io.IOException) {
+                    runCatching { raw.close() }
+                    lastErr = e
+                }
+            }
+            throw lastErr ?: java.io.IOException("Kunne ikke koble til $expectedHost:$port")
+        }
+        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket =
+            createSocket(host, port)
+        override fun createSocket(host: InetAddress?, port: Int): java.net.Socket =
+            delegate.createSocket(host, port)
+        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket =
+            delegate.createSocket(address, port, localAddress, localPort)
     }
 
     private fun upgradeExternalHttp(rawUrl: String): String {

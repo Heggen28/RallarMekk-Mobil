@@ -32,8 +32,10 @@ import no.trm.mobil.lyrion.NrkPageItem
 import no.trm.mobil.lyrion.PocketEpisode
 import no.trm.mobil.lyrion.PocketSubscription
 import no.trm.mobil.lyrion.RoonListenLaterItem
+import no.trm.mobil.lyrion.ListenLaterSupport
 import no.trm.mobil.lyrion.StorytelBook
 import no.trm.mobil.lyrion.StorytelSupport
+import no.trm.mobil.lyrion.TidalLibrarySupport
 import org.json.JSONArray
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -277,10 +279,12 @@ object AutoMenuCodec {
         childrenPlayableStyle = childrenPlayableStyle
     )
 
-    /** 3×3 fliser i fast rekkefølge. Uten Storytel på serveren vises biblioteket på de to plassene. */
+    /** 3×3 fliser i fast rekkefølge. Tilpasses dynamisk når Storytel, Listen Later eller TIDAL mangler på serveren. */
     fun buildHomeTileSpecs(
         persisted: PersistedPhonePlayback? = null,
-        hasStorytel: Boolean
+        hasStorytel: Boolean,
+        hasListenLater: Boolean = true,
+        hasTidal: Boolean = true
     ): List<AutoNodeSpec> {
         val histSub = persisted?.let { "Sist: ${it.title}" } ?: "Gjenoppta og nylig spilt"
         return listOf(
@@ -306,12 +310,22 @@ object AutoMenuCodec {
             },
             homeTile(FOLDER_POCKET, "Pocket Casts Neste", "Køen i Pocket Casts", "local://tile/pocket_next",
                 MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS),
-            homeTile(FOLDER_ROON_LISTEN_LATER, "Listen Later", "Roon · TIDAL",
-                LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later", "Roon")
-                    ?: "local://tile/listen_later",
-                MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID),
-            homeTile(FOLDER_TIDAL_LATEST, "TIDAL-bibliotek", "$TIDAL_LATEST_COUNT nyeste album", "local://tile/tidal",
-                MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID),
+            if (hasListenLater) {
+                homeTile(FOLDER_ROON_LISTEN_LATER, "Listen Later", "Roon · TIDAL",
+                    LyrionFormatters.logoUrlForKnownRef("roon_listen_later", "roon_listen_later", "Roon")
+                        ?: "local://tile/listen_later",
+                    MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
+            } else {
+                homeTile(FOLDER_FAVORITES, "Favoritter", "Tjenester og favoritter", "local://tile/library",
+                    MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, STYLE_GRID, STYLE_LIST)
+            },
+            if (hasTidal) {
+                homeTile(FOLDER_TIDAL_LATEST, "TIDAL-bibliotek", "$TIDAL_LATEST_COUNT nyeste album", "local://tile/tidal",
+                    MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
+            } else {
+                homeTile(FOLDER_RECENT_ALBUMS, "Nyeste album", "Nylig lagt til i biblioteket", "local://tile/library",
+                    MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
+            },
             homeTile(FOLDER_HISTORY, "Nylig spilt", histSub, "local://tile/history",
                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
         )
@@ -1502,14 +1516,21 @@ class AutoLibraryTree(
     }
 
     private val storytelSupport = StorytelSupport(context)
+    private val listenLaterSupport = ListenLaterSupport(context)
+    private val tidalSupport = TidalLibrarySupport(context)
 
     @Volatile
     private var storytelCheckedAtMs: Long = 0L
 
     // Lagres i et felt fordi SharedPreferences bare holder en svak referanse til lytteren.
     private val storytelListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == StorytelSupport.KEY_AVAILABLE) {
-            onChildrenChanged(AutoMenuCodec.ROOT_ID, AutoMenuCodec.ROOT_FOLDER_COUNT)
+        if (key == StorytelSupport.KEY_AVAILABLE ||
+            key == ListenLaterSupport.KEY_AVAILABLE ||
+            key == TidalLibrarySupport.KEY_AVAILABLE
+        ) {
+            if (key == StorytelSupport.KEY_AVAILABLE) {
+                onChildrenChanged(AutoMenuCodec.ROOT_ID, AutoMenuCodec.ROOT_FOLDER_COUNT)
+            }
             onChildrenChanged(AutoMenuCodec.FOLDER_HOME_TILES, AutoMenuCodec.HOME_TILE_COUNT)
         }
     }
@@ -1518,9 +1539,11 @@ class AutoLibraryTree(
         AutoTileArtworkGenerator.preseedCoreTilesAsync(context)
         loadCacheFromDisk()
         storytelSupport.addListener(storytelListener)
+        listenLaterSupport.addListener(storytelListener)
+        tidalSupport.addListener(storytelListener)
     }
 
-    /** Svarer aldri selv: fanene bygges fra lagret verdi, og sjekken oppdaterer dem etterpå ved behov. */
+    /** Svarer aldri selv: faner og fliser bygges fra lagret verdi, og sjekken oppdaterer dem etterpå ved behov. */
     private fun scheduleStorytelCheck() {
         val now = SystemClock.elapsedRealtime()
         if (storytelCheckedAtMs != 0L && now - storytelCheckedAtMs < STORYTEL_CHECK_INTERVAL_MS) return
@@ -1529,6 +1552,8 @@ class AutoLibraryTree(
             try {
                 if (!awaitTunnelReady(timeoutMs = 8_000L)) return@execute
                 storytelSupport.refresh(rpc)
+                listenLaterSupport.refresh(rpc)
+                tidalSupport.refresh(rpc)
                 storytelCheckedAtMs = SystemClock.elapsedRealtime()
             } finally {
                 inFlightRefreshes.remove(STORYTEL_CHECK_KEY)
@@ -1610,6 +1635,8 @@ class AutoLibraryTree(
             getMusicAppsFast(bMac)
 
             val hasStorytel = storytelSupport.refresh(rpc)
+            listenLaterSupport.refresh(rpc)
+            tidalSupport.refresh(rpc)
             storytelCheckedAtMs = SystemClock.elapsedRealtime()
             val warmupIds = listOfNotNull(
                 if (hasStorytel) AutoMenuCodec.FOLDER_STORYTEL else AutoMenuCodec.FOLDER_NRK,
@@ -1647,7 +1674,9 @@ class AutoLibraryTree(
         if (parentId == AutoMenuCodec.FOLDER_HOME_TILES) {
             val tiles = AutoMenuCodec.buildHomeTileSpecs(
                 playbackPersistence.getPersistedPlayback(),
-                storytelSupport.isAvailable
+                storytelSupport.isAvailable,
+                hasListenLater = listenLaterSupport.isAvailable,
+                hasTidal = tidalSupport.isAvailable
             )
             rememberNodes(tiles)
             val paged = slicePage(tiles, page, pageSize).map { toMediaItem(it) }
@@ -1727,7 +1756,9 @@ class AutoLibraryTree(
             ?: AutoMenuCodec.buildRootFolderSpecs(storytelSupport.isAvailable).firstOrNull { it.mediaId == mediaId }
             ?: AutoMenuCodec.buildHomeTileSpecs(
                 playbackPersistence.getPersistedPlayback(),
-                storytelSupport.isAvailable
+                storytelSupport.isAvailable,
+                hasListenLater = listenLaterSupport.isAvailable,
+                hasTidal = tidalSupport.isAvailable
             )
                 .firstOrNull { it.mediaId == mediaId }
         return if (spec != null) {
@@ -2074,8 +2105,9 @@ class AutoLibraryTree(
             }
 
             parentId == AutoMenuCodec.FOLDER_LIBRARY -> {
+                val defaultScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
                 val albumsFut = parallelFetchExecutor.submit(Callable {
-                    runCatching { rpc.fetchRecentAlbums(24, scope = LibrarySourceScope.TIDAL_ONLY) }.getOrElse { emptyList() }
+                    runCatching { rpc.fetchRecentAlbums(24, scope = defaultScope) }.getOrElse { emptyList() }
                 })
                 val favsFut = parallelFetchExecutor.submit(Callable {
                     runCatching { rpc.browseXmlItems(browseMac, "favorites") }.getOrElse { emptyList() }
@@ -2086,7 +2118,7 @@ class AutoLibraryTree(
             }
 
             parentId == AutoMenuCodec.FOLDER_BOARD -> {
-                val (_, tiles) = rpc.fetchBoard(vMac)
+                val (_, tiles) = rpc.fetchBoard(vMac, includeListenLater = listenLaterSupport.isAvailable)
                 val prefs = context.getSharedPreferences(ROON_PREFS_NAME, Context.MODE_PRIVATE)
                 val order = readPrefList(prefs.getString(PREF_TILE_ORDER, null))
                 val archived = readPrefList(prefs.getString(PREF_TILE_ARCHIVED, null)).toSet()
@@ -2097,8 +2129,9 @@ class AutoLibraryTree(
             parentId == AutoMenuCodec.FOLDER_HISTORY -> {
                 val persisted = playbackPersistence.getPersistedPlayback()
                 val history = playbackPersistence.getHistory()
+                val defaultScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
                 val albums = if (persisted == null && history.isEmpty()) {
-                    runCatching { rpc.fetchRecentAlbums(12, scope = LibrarySourceScope.TIDAL_ONLY) }.getOrElse { emptyList() }
+                    runCatching { rpc.fetchRecentAlbums(12, scope = defaultScope) }.getOrElse { emptyList() }
                 } else {
                     emptyList()
                 }
@@ -2290,7 +2323,8 @@ class AutoLibraryTree(
             }
 
             parentId == AutoMenuCodec.FOLDER_RECENT_ALBUMS -> {
-                val albums = rpc.fetchRecentAlbums(30, scope = LibrarySourceScope.TIDAL_ONLY)
+                val defaultScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
+                val albums = rpc.fetchRecentAlbums(30, scope = defaultScope)
                 albums.map { a ->
                     AutoMenuCodec.AutoNodeSpec(
                         mediaId = "${AutoMenuCodec.PLAY_ALBUM}${a.id}",

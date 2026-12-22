@@ -537,9 +537,14 @@ private fun LibraryMainView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Kildebryter: Kun TIDAL (standard) | Kun lokalt | Alle
+            // Kildebryter: Kun TIDAL (kun når TIDAL-album finnes) | Kun lokalt | Alle
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (scopeOpt in LibrarySourceScope.entries) {
+                val visibleScopes = if (ui.hasTidal) {
+                    LibrarySourceScope.entries
+                } else {
+                    LibrarySourceScope.entries.filter { it != LibrarySourceScope.TIDAL_ONLY }
+                }
+                for (scopeOpt in visibleScopes) {
                     val active = ui.libraryScope == scopeOpt
                     val activeColor = when (scopeOpt) {
                         LibrarySourceScope.TIDAL_ONLY -> RoonColors.TidalCyan
@@ -2470,6 +2475,93 @@ fun RoonPocketTab(
                     )
                 }
             }
+            if (!ui.isPocketAccountBoardLocked && ui.pocketAccounts.size > 1 && ui.activePocketAccountId.isNotBlank()) {
+                item {
+                    val accLabel = ui.pocketAccounts.firstOrNull { it.id == ui.activePocketAccountId }?.label
+                        ?: ui.activePocketAccountId
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(RoonColors.SurfaceElevated)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                            .clickable { controller.requestPocketAccountPicker() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Konto: $accLabel",
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        if (ui.needsPocketAccountSelection && ui.pocketAccounts.size > 1) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(RoonColors.SurfaceElevated)
+                            .border(1.dp, RoonColors.PocketCoral, RoundedCornerShape(10.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Velg Pocket Casts-konto",
+                            color = RoonColors.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Flere kontoer finnes på serveren, og denne spilleren har ikke en fast konto på brettet. Velg hvilken konto som skal brukes her:",
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                items(ui.pocketAccounts) { acc ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RoonColors.Surface)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                            .clickable { controller.selectPocketAccountForCurrentZone(acc.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = acc.label,
+                                color = RoonColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (acc.email.isNotBlank()) {
+                                Text(
+                                    text = acc.email,
+                                    color = RoonColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = TrmIcons.ChevronRight,
+                            contentDescription = "Velg",
+                            tint = RoonColors.PocketCoral
+                        )
+                    }
+                }
+            }
+            return
         }
 
         val openSub = ui.selectedPocketSub

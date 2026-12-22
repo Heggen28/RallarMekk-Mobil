@@ -137,9 +137,7 @@ class LyrionRpcClient(
     private val nrkSeriesImageCache = ConcurrentHashMap<String, String>()
     private val searchNodeIdByCmd = ConcurrentHashMap<String, String>()
     private val pocketAccByMac = ConcurrentHashMap<String, String>()
-
-    @Volatile
-    private var fallbackPocketAcc: String = ""
+    private val userChosenPocketAccByMac = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var cachedTechKey: String = ""
@@ -260,6 +258,22 @@ class LyrionRpcClient(
     fun fetchStorytelSupport(): Boolean? =
         StorytelSupport.parseCan(call("", listOf("can", "trm", "st_books", "?"), readTimeoutMs = 4_000).opt("_can"))
 
+    /** Har serveren Roon Listen Later-broen? Null ved manglende kontakt. */
+    fun fetchListenLaterSupport(): Boolean? =
+        runCatching { fetchListenLater(refresh = false).available }.getOrNull()
+
+    /** Lettvekts O(1)-sjekk om Lyrion-biblioteket har minst ett importert TIDAL-album. */
+    fun fetchTidalLibrarySupport(): Boolean? = runCatching {
+        val libId = resolveLibraryIdForScope(LibrarySourceScope.TIDAL_ONLY)
+        if (libId != null) {
+            val res = call("", listOf("albums", 0, 1, "library_id:$libId"), readTimeoutMs = 6_000)
+            res.optInt("count", 0) > 0 || (res.optJSONArray("albums_loop")?.length() ?: 0) > 0
+        } else {
+            val res = call("", listOf("albums", 0, 60, "tags:aljyEK", "sort:new"), readTimeoutMs = 6_000)
+            parseAlbumSummaries(res.optJSONArray("albums_loop"), scopeFilter = LibrarySourceScope.TIDAL_ONLY).isNotEmpty()
+        }
+    }.getOrNull()
+
     fun fetchPlayers(): List<LyrionPlayer> {
         val res = call("", listOf("serverstatus", 0, 50))
         val arr = res.optJSONArray("players_loop") ?: return emptyList()
@@ -293,15 +307,19 @@ class LyrionRpcClient(
         return profile == "barn" || profile == "kids" || lockMenu
     }
 
-    fun fetchBoard(mac: String): Pair<Int, List<BoardTile>> {
+    fun fetchBoard(mac: String, includeListenLater: Boolean = false): Pair<Int, List<BoardTile>> {
         val res = call(mac, listOf("trm", "board", "mac:$mac"))
         val profile = res.optString("profile", "").trim().lowercase()
         val lockMenu = res.optInt("lock_menu", 0) == 1
         val maxVol = res.optInt("max_vol", 100).coerceIn(10, 100)
         val pcAcc = res.optString("pocket_acc", "").trim()
-        if (pcAcc.isNotEmpty()) {
-            if (mac.isNotBlank()) pocketAccByMac[mac.lowercase()] = pcAcc
-            if (fallbackPocketAcc.isEmpty()) fallbackPocketAcc = pcAcc
+        if (mac.isNotBlank()) {
+            val k = mac.trim().lowercase()
+            if (pcAcc.isNotEmpty()) {
+                pocketAccByMac[k] = pcAcc
+            } else {
+                pocketAccByMac.remove(k)
+            }
         }
         val arr = res.optJSONArray("tiles_loop") ?: return maxVol to emptyList()
         val tiles = mutableListOf<BoardTile>()
@@ -335,7 +353,7 @@ class LyrionRpcClient(
             if (it.kind == "lms_app") "${it.ref} ${it.name}" else ""
         }
         val restricted = profile == "barn" || profile == "kids" || profile == "bestefar" || profile == "enkel" || lockMenu
-        val withListenLater = if (!restricted && sortedTiles.none {
+        val withListenLater = if (includeListenLater && !restricted && sortedTiles.none {
                 it.kind.equals("roon_listen_later", ignoreCase = true) ||
                     it.ref.equals("roon_listen_later", ignoreCase = true)
             }
@@ -380,9 +398,17 @@ class LyrionRpcClient(
                 )
             }
         }
+        val paired = res.optInt("paired", 0) == 1
+        val awaitingEnable = res.optInt("awaiting_enable", 0) == 1
+        val available = if (res.has("available")) {
+            res.optInt("available", 0) == 1
+        } else {
+            paired || awaitingEnable || items.isNotEmpty()
+        }
         return RoonListenLaterState(
-            paired = res.optInt("paired", 0) == 1,
-            awaitingEnable = res.optInt("awaiting_enable", 0) == 1,
+            available = available,
+            paired = paired,
+            awaitingEnable = awaitingEnable,
             coreName = res.optString("core_name", "").trim(),
             updatedAt = res.optString("updated_at", "").trim(),
             waitingCount = res.optInt("waiting", items.size),
@@ -721,6 +747,37 @@ class LyrionRpcClient(
         return out
     }
 
+    fun fetchPocketAccounts(): List<PocketAccountInfo> {
+        val accsArr = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull()?.optJSONArray("accounts_loop")
+            ?: return emptyList()
+        val out = mutableListOf<PocketAccountInfo>()
+        for (i in 0 until accsArr.length()) {
+            val o = accsArr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val label = o.optString("label", "").trim().ifEmpty { id }
+            val email = o.optString("email", "").trim()
+            out.add(PocketAccountInfo(id = id, label = label, email = email))
+        }
+        return out
+    }
+
+    fun setPreferredPocketAccountForMac(mac: String, accountId: String) {
+        val key = mac.trim().lowercase()
+        if (key.isEmpty()) return
+        val clean = accountId.trim()
+        if (clean.isEmpty()) {
+            userChosenPocketAccByMac.remove(key)
+        } else {
+            userChosenPocketAccByMac[key] = clean
+        }
+    }
+
+    fun hasBoardLockedPocketAccount(mac: String): Boolean {
+        val key = mac.trim().lowercase()
+        return key.isNotEmpty() && !pocketAccByMac[key].isNullOrBlank()
+    }
+
     fun resolvePocketAccount(mac: String): String {
         val key = mac.trim().lowercase()
         if (key.isNotEmpty()) {
@@ -729,49 +786,24 @@ class LyrionRpcClient(
             val boardAcc = boardRes?.optString("pocket_acc", "")?.trim().orEmpty()
             if (boardAcc.isNotEmpty()) {
                 pocketAccByMac[key] = boardAcc
-                if (fallbackPocketAcc.isEmpty()) fallbackPocketAcc = boardAcc
                 return boardAcc
             }
         }
 
-        val accsArr = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull()?.optJSONArray("accounts_loop")
-        val accountIds = mutableListOf<String>()
-        if (accsArr != null) {
-            for (i in 0 until accsArr.length()) {
-                val id = accsArr.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
-                if (id.isNotEmpty()) accountIds.add(id)
-            }
-        }
-        if (accountIds.size == 1) {
-            val single = accountIds[0]
-            if (key.isNotEmpty()) pocketAccByMac[key] = single
-            fallbackPocketAcc = single
-            return single
+        val accounts = fetchPocketAccounts()
+        if (accounts.size == 1) {
+            return accounts[0].id
         }
 
-        if (fallbackPocketAcc.isNotEmpty()) {
-            if (key.isNotEmpty()) pocketAccByMac[key] = fallbackPocketAcc
-            return fallbackPocketAcc
-        }
-
-        val players = runCatching { fetchPlayers() }.getOrElse { emptyList() }
-            .filter { !it.id.startsWith("02:4c:", ignoreCase = true) }
-        for (p in players) {
-            val bRes = runCatching { call(p.id, listOf("trm", "board", "mac:${p.id}")) }.getOrNull()
-            val pAcc = bRes?.optString("pocket_acc", "")?.trim().orEmpty()
-            if (pAcc.isNotEmpty()) {
-                fallbackPocketAcc = pAcc
-                pocketAccByMac[p.id.lowercase()] = pAcc
-                if (key.isNotEmpty()) pocketAccByMac[key] = pAcc
-                return pAcc
+        if (key.isNotEmpty()) {
+            val chosen = userChosenPocketAccByMac[key]?.trim().orEmpty()
+            if (chosen.isNotEmpty() && accounts.any { it.id == chosen }) {
+                return chosen
             }
         }
 
-        val firstAcc = accountIds.firstOrNull().orEmpty()
-        if (firstAcc.isNotEmpty() && key.isNotEmpty()) {
-            pocketAccByMac[key] = firstAcc
-        }
-        return firstAcc
+        // Pocket Casts er personlig: lån aldri en annen spillers konto når flere kontoer finnes.
+        return ""
     }
 
     fun fetchPocketEpisodes(mac: String, tab: String): List<PocketEpisode> {
