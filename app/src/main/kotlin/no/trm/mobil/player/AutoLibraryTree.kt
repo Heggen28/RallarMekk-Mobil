@@ -1684,11 +1684,11 @@ object AutoMenuCodec {
                     currentParent = null
                 }
             } else if (line.startsWith("N\t") && currentParent != null) {
-                val fields = decodeTuple(line.substring(2), expectedMinParts = 6) ?: continue
+                val fields = decodeTuple(line.substring(2), expectedMinParts = 6) ?: return
                 val mediaId = fields[0]
                 val title = fields[1]
-                if (mediaId.isBlank() || title.isBlank()) continue
-                val flags = fields[4].toIntOrNull() ?: continue
+                if (mediaId.isBlank() || title.isBlank()) return
+                val flags = fields[4].toIntOrNull() ?: return
                 val mType = fields[5].toIntOrNull() ?: MediaMetadata.MEDIA_TYPE_MUSIC
                 val styleHint = fields.getOrNull(6)?.toIntOrNull() ?: STYLE_DEFAULT
                 val groupTitle = fields.getOrNull(7).orEmpty()
