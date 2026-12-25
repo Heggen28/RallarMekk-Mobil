@@ -388,7 +388,9 @@ fun RoonNowPlayingScreen(
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.sheets_queue_with_count, np.queueTotal), fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
                     }
-                } else if (np.source == "pocket") {
+                }
+
+                if (np.source == "pocket") {
                     OutlinedButton(
                         onClick = { controller.markPocketDone() },
                         modifier = Modifier.weight(1f),

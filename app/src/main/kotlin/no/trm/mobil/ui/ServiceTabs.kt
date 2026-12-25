@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,14 +43,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -80,14 +86,18 @@ import no.trm.mobil.lyrion.LibraryArtistItem
 import no.trm.mobil.lyrion.LibrarySourceScope
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.NrkPageItem
+import no.trm.mobil.lyrion.PocketDiscoverLocalizer
 import no.trm.mobil.lyrion.PocketDiscoverRegion
 import no.trm.mobil.lyrion.PocketEpisode
+import no.trm.mobil.lyrion.PocketEpisodeDetails
 import no.trm.mobil.lyrion.PocketPodcastDetail
 import no.trm.mobil.lyrion.PocketSortOrder
+import no.trm.mobil.lyrion.PocketUpNextOp
 import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.lyrion.RoonListenLaterItem
 import no.trm.mobil.lyrion.StorytelBook
 import java.text.NumberFormat
+import java.util.Locale
 
 // ==================== MUSIKK (TIDAL / BIBLIOTEK / SPOTIFY) ====================
 
@@ -2464,6 +2474,7 @@ fun RoonPocketTab(
     controller: RoonController
 ) {
     val canExplore = ui.canExplorePocketCasts
+    val canManage = ui.canManagePocketEpisodes
     val subTabs = remember(canExplore) {
         buildList {
             add("subs" to R.string.tabs_pocket_podcasts)
@@ -2476,6 +2487,51 @@ fun RoonPocketTab(
         }
     }
     var searchDraft by remember(ui.pocketSearchQuery) { mutableStateOf(ui.pocketSearchQuery) }
+    var showClearQueueDialog by remember { mutableStateOf(false) }
+
+    if (showClearQueueDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearQueueDialog = false },
+            containerColor = RoonColors.SurfaceElevated,
+            titleContentColor = RoonColors.TextPrimary,
+            textContentColor = RoonColors.TextSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.tabs_pocket_clear_queue_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearQueueDialog = false }) {
+                    Text(stringResource(R.string.tabs_pocket_cancel), color = RoonColors.TextSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearQueueDialog = false
+                        controller.mutatePocketUpNext(PocketUpNextOp.CLEAR, confirm = true)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.tabs_pocket_clear_queue_confirm),
+                        color = RoonColors.PocketCoral,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        )
+    }
+
+    val openEpisode = ui.selectedPocketEpisode
+    if (openEpisode != null && canManage) {
+        PocketEpisodeDetailSheet(
+            ep = openEpisode,
+            ui = ui,
+            controller = controller
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyRow(
@@ -2648,6 +2704,11 @@ fun RoonPocketTab(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
                 }
+            } else if (ui.pocketError != null) {
+                PocketErrorState(
+                    message = ui.pocketError,
+                    onRetry = { controller.reloadPocketNow() }
+                )
             } else if (ui.pocketSubscriptions.isEmpty()) {
                 PocketEmptyState(onReload = { controller.reloadPocketNow() })
             } else {
@@ -2698,16 +2759,101 @@ fun RoonPocketTab(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
             }
+        } else if (ui.pocketError != null) {
+            PocketErrorState(
+                message = ui.pocketError,
+                onRetry = { controller.reloadPocketNow() }
+            )
         } else if (ui.pocketEpisodes.isEmpty()) {
             PocketEmptyState(onReload = { controller.reloadPocketNow() })
         } else {
+            val isUpNext = ui.pocketTab == "up_next"
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(ui.pocketEpisodes) { ep ->
-                    PocketEpisodeRow(ep = ep, onPlay = { controller.playPocketEpisode(ep) })
+                if (isUpNext && canManage && ui.pocketEpisodes.isNotEmpty()) {
+                    item(key = "up_next_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.tabs_episodes_count,
+                                    ui.pocketEpisodes.size,
+                                    ui.pocketEpisodes.size
+                                ),
+                                color = RoonColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.Surface)
+                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !ui.isPocketActionBusy) { showClearQueueDialog = true }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = RoonColors.PocketCoral,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.tabs_pocket_clear_queue),
+                                    color = RoonColors.PocketCoral,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(
+                    ui.pocketEpisodes,
+                    key = { idx, ep -> ep.uuid.ifBlank { "${ep.title}_$idx" } }
+                ) { idx, ep ->
+                    PocketEpisodeRow(
+                        ep = ep,
+                        canManage = canManage,
+                        onPlay = { controller.playPocketEpisode(ep) },
+                        onOpenDetail = if (canManage) {
+                            { controller.openPocketEpisodeDetail(ep) }
+                        } else {
+                            null
+                        },
+                        upNextIndex = if (isUpNext && canManage) idx else -1,
+                        upNextTotal = if (isUpNext && canManage) ui.pocketEpisodes.size else 0,
+                        onUpNextMoveUp = if (isUpNext && canManage) {
+                            { controller.mutatePocketUpNext(PocketUpNextOp.MOVE, ep = ep, dir = "up") }
+                        } else {
+                            null
+                        },
+                        onUpNextMoveDown = if (isUpNext && canManage) {
+                            { controller.mutatePocketUpNext(PocketUpNextOp.MOVE, ep = ep, dir = "down") }
+                        } else {
+                            null
+                        },
+                        onUpNextMoveTop = if (isUpNext && canManage) {
+                            { controller.mutatePocketUpNext(PocketUpNextOp.MOVE, ep = ep, dir = "top") }
+                        } else {
+                            null
+                        },
+                        onUpNextRemove = if (isUpNext && canManage) {
+                            { controller.mutatePocketUpNext(PocketUpNextOp.REMOVE, ep = ep) }
+                        } else {
+                            null
+                        }
+                    )
                 }
             }
         }
@@ -2762,6 +2908,13 @@ private fun PocketGlobalSearchView(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
             }
+            return
+        }
+        if (ui.pocketSearchError != null) {
+            PocketErrorState(
+                message = ui.pocketSearchError,
+                onRetry = { controller.searchPocketCasts(ui.pocketSearchQuery, ui.pocketSearchFilter) }
+            )
             return
         }
         val showPodcasts = results != null && (ui.pocketSearchFilter == "all" || ui.pocketSearchFilter == "podcasts") && results.podcasts.isNotEmpty()
@@ -2821,12 +2974,24 @@ private fun PocketGlobalSearchView(
                     )
                 }
                 items(results.episodes, key = { "ep_${it.uuid}_${it.title}" }) { ep ->
-                    PocketEpisodeRow(ep = ep, onPlay = { controller.playPocketEpisode(ep) })
+                    PocketEpisodeRow(
+                        ep = ep,
+                        canManage = ui.canManagePocketEpisodes,
+                        onPlay = { controller.playPocketEpisode(ep) },
+                        onOpenDetail = if (ui.canManagePocketEpisodes) {
+                            { controller.openPocketEpisodeDetail(ep) }
+                        } else {
+                            null
+                        }
+                    )
                 }
             }
         }
     }
 }
+
+private fun isNorwegianLocale(): Boolean =
+    Locale.getDefault().language.lowercase() in setOf("nb", "nn", "no")
 
 @Composable
 private fun PocketDiscoverIndexView(
@@ -2834,12 +2999,20 @@ private fun PocketDiscoverIndexView(
     controller: RoonController
 ) {
     val index = ui.pocketDiscoverIndex
+    val isNo = isNorwegianLocale()
     var showRegionDialog by remember { mutableStateOf(false) }
 
     if (ui.isPocketDiscoverLoading && index == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
         }
+        return
+    }
+    if (ui.pocketDiscoverError != null) {
+        PocketErrorState(
+            message = ui.pocketDiscoverError,
+            onRetry = { controller.reloadPocketNow() }
+        )
         return
     }
     if (index == null || (index.sections.isEmpty() && index.categories.isEmpty())) {
@@ -2871,7 +3044,11 @@ private fun PocketDiscoverIndexView(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val regionLabel = index.regionName.ifBlank { index.region.uppercase() }
+                    val regionLabel = PocketDiscoverLocalizer.localizeRegion(
+                        index.region,
+                        index.regionName.ifBlank { index.region.uppercase() },
+                        isNo
+                    )
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -2912,18 +3089,19 @@ private fun PocketDiscoverIndexView(
         }
 
         items(index.sections, key = { "sec_${it.id}_${it.sourceId}" }) { section ->
+            val localizedTitle = PocketDiscoverLocalizer.localizeHeading(section.title, isNo)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(RoonColors.Surface)
                     .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-                    .clickable { controller.openPocketDiscoverList(section.sourceId, section.title) }
+                    .clickable { controller.openPocketDiscoverList(section.sourceId, localizedTitle) }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = section.title,
+                    text = localizedTitle,
                     color = RoonColors.TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -2956,17 +3134,18 @@ private fun PocketDiscoverIndexView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     for (cat in pair) {
+                        val localizedCat = PocketDiscoverLocalizer.localizeCategory(cat.name, isNo)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(RoonColors.Surface)
                                 .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-                                .clickable { controller.openPocketDiscoverList(cat.sourceId, cat.name) }
+                                .clickable { controller.openPocketDiscoverList(cat.sourceId, localizedCat) }
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
                         ) {
                             Text(
-                                text = cat.name,
+                                text = localizedCat,
                                 color = RoonColors.TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -2989,6 +3168,7 @@ private fun PocketRegionPickerDialog(
     onDismiss: () -> Unit,
     onSelect: (PocketDiscoverRegion) -> Unit
 ) {
+    val isNo = isNorwegianLocale()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = RoonColors.SurfaceElevated,
@@ -3020,7 +3200,7 @@ private fun PocketRegionPickerDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = reg.name,
+                            text = PocketDiscoverLocalizer.localizeRegion(reg.code, reg.name, isNo),
                             color = if (selected) RoonColors.PocketCoral else RoonColors.TextPrimary,
                             fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -3052,7 +3232,12 @@ private fun PocketDiscoverListView(
     controller: RoonController
 ) {
     val page = ui.pocketDiscoverListPage
-    val heading = page?.title?.ifBlank { ui.pocketDiscoverListTitle } ?: ui.pocketDiscoverListTitle
+    val isNo = isNorwegianLocale()
+    val rawHeading = page?.title?.ifBlank { ui.pocketDiscoverListTitle } ?: ui.pocketDiscoverListTitle
+    val heading = PocketDiscoverLocalizer.localizeHeading(
+        PocketDiscoverLocalizer.localizeCategory(rawHeading, isNo),
+        isNo
+    )
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -3095,6 +3280,18 @@ private fun PocketDiscoverListView(
             }
             return
         }
+        if (ui.pocketDiscoverListError != null && (page == null || page.items.isEmpty())) {
+            PocketErrorState(
+                message = ui.pocketDiscoverListError,
+                onRetry = {
+                    val srcId = ui.pocketDiscoverListSourceId.orEmpty()
+                    if (srcId.isNotBlank()) {
+                        controller.openPocketDiscoverList(srcId, ui.pocketDiscoverListTitle)
+                    }
+                }
+            )
+            return
+        }
         if (page == null || page.items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -3113,19 +3310,26 @@ private fun PocketDiscoverListView(
         ) {
             items(page.items, key = { "${it.itemType}_${it.uuid}_${it.title}" }) { item ->
                 if (item.itemType.equals("episode", ignoreCase = true)) {
+                    val ep = PocketEpisode(
+                        uuid = item.uuid,
+                        podcastUuid = item.podcastUuid,
+                        title = item.title,
+                        podcastTitle = item.podcastTitle.ifBlank { item.author },
+                        url = item.url,
+                        posSec = 0,
+                        durationSec = item.durationSec,
+                        imagePath = item.imagePath.ifBlank { null },
+                        published = item.published
+                    )
                     PocketEpisodeRow(
-                        ep = PocketEpisode(
-                            uuid = item.uuid,
-                            podcastUuid = item.podcastUuid,
-                            title = item.title,
-                            podcastTitle = item.podcastTitle.ifBlank { item.author },
-                            url = item.url,
-                            posSec = 0,
-                            durationSec = item.durationSec,
-                            imagePath = item.imagePath.ifBlank { null },
-                            published = item.published
-                        ),
-                        onPlay = { controller.playPocketDiscoverEpisode(item) }
+                        ep = ep,
+                        canManage = ui.canManagePocketEpisodes,
+                        onPlay = { controller.playPocketDiscoverEpisode(item) },
+                        onOpenDetail = if (ui.canManagePocketEpisodes) {
+                            { controller.openPocketEpisodeDetail(ep) }
+                        } else {
+                            null
+                        }
                     )
                 } else {
                     PocketPodcastRow(
@@ -3145,7 +3349,15 @@ private fun PocketDiscoverListView(
                     )
                 }
             }
-            if (page.hasMore) {
+            if (ui.pocketDiscoverListError != null) {
+                item {
+                    PocketErrorState(
+                        message = ui.pocketDiscoverListError,
+                        onRetry = { controller.loadMorePocketDiscoverList() },
+                        fillMaxSize = false
+                    )
+                }
+            } else if (page.hasMore) {
                 item {
                     PocketLoadMoreButton(
                         loading = ui.isPocketDiscoverListLoadingMore,
@@ -3450,49 +3662,84 @@ private fun PocketPodcastDetailView(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(RoonColors.Surface)
-                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                                .clickable { sortMenuExpanded = true }
-                                .padding(horizontal = 11.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = TrmIcons.Sort,
-                                contentDescription = stringResource(R.string.tabs_pocket_cd_sort),
-                                tint = RoonColors.PocketCoral,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = stringResource(pocketSortLabelRes(ui.pocketPodcastSort)),
-                                color = RoonColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false }
-                        ) {
-                            for (order in PocketSortOrder.entries) {
-                                val selected = order == ui.pocketPodcastSort
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(pocketSortLabelRes(order)),
-                                            color = if (selected) RoonColors.PocketCoral else RoonColors.TextPrimary,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        sortMenuExpanded = false
-                                        controller.setPocketPodcastSort(order)
-                                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (ui.canManagePocketEpisodes) {
+                            val showArch = ui.pocketPodcastIncludeArchived
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (showArch) RoonColors.PocketCoral.copy(alpha = 0.16f) else RoonColors.Surface)
+                                    .border(
+                                        1.dp,
+                                        if (showArch) RoonColors.PocketCoral else RoonColors.Hairline,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { controller.togglePocketPodcastIncludeArchived() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.Archive,
+                                    contentDescription = null,
+                                    tint = if (showArch) RoonColors.PocketCoral else RoonColors.TextSecondary,
+                                    modifier = Modifier.size(14.dp)
                                 )
+                                Text(
+                                    text = stringResource(R.string.tabs_pocket_show_archived),
+                                    color = if (showArch) RoonColors.PocketCoral else RoonColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.Surface)
+                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                                    .clickable { sortMenuExpanded = true }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.Sort,
+                                    contentDescription = stringResource(R.string.tabs_pocket_cd_sort),
+                                    tint = RoonColors.PocketCoral,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(pocketSortLabelRes(ui.pocketPodcastSort)),
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false }
+                            ) {
+                                for (order in PocketSortOrder.entries) {
+                                    val selected = order == ui.pocketPodcastSort
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(pocketSortLabelRes(order)),
+                                                color = if (selected) RoonColors.PocketCoral else RoonColors.TextPrimary,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            sortMenuExpanded = false
+                                            controller.setPocketPodcastSort(order)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -3509,6 +3756,14 @@ private fun PocketPodcastDetailView(
                     ) {
                         CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
                     }
+                }
+            } else if (ui.pocketPodcastError != null && detail.episodes.isEmpty()) {
+                item {
+                    PocketErrorState(
+                        message = ui.pocketPodcastError,
+                        onRetry = { controller.retryPocketPodcastDetail() },
+                        fillMaxSize = false
+                    )
                 }
             } else if (detail.episodes.isEmpty()) {
                 item {
@@ -3530,10 +3785,24 @@ private fun PocketPodcastDetailView(
                     PocketEpisodeRow(
                         ep = ep,
                         showPodcastTitle = false,
-                        onPlay = { controller.playPocketEpisode(ep) }
+                        canManage = ui.canManagePocketEpisodes,
+                        onPlay = { controller.playPocketEpisode(ep) },
+                        onOpenDetail = if (ui.canManagePocketEpisodes) {
+                            { controller.openPocketEpisodeDetail(ep) }
+                        } else {
+                            null
+                        }
                     )
                 }
-                if (detail.hasMore) {
+                if (ui.pocketPodcastError != null) {
+                    item {
+                        PocketErrorState(
+                            message = ui.pocketPodcastError,
+                            onRetry = { controller.loadMorePocketPodcastEpisodes() },
+                            fillMaxSize = false
+                        )
+                    }
+                } else if (detail.hasMore) {
                     item {
                         PocketLoadMoreButton(
                             loading = ui.isPocketPodcastLoadingMore,
@@ -3660,6 +3929,58 @@ private fun PocketLoadMoreButton(
 }
 
 @Composable
+private fun PocketErrorState(
+    message: String,
+    onRetry: () -> Unit,
+    fillMaxSize: Boolean = true
+) {
+    Box(
+        modifier = if (fillMaxSize) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(
+                imageVector = TrmIcons.ErrorOutline,
+                contentDescription = null,
+                tint = RoonColors.ErrorRed,
+                modifier = Modifier.size(30.dp)
+            )
+            Text(
+                text = stringResource(R.string.tabs_pocket_error_title),
+                color = RoonColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            if (message.isNotBlank()) {
+                Text(
+                    text = message,
+                    color = RoonColors.TextSecondary,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+            OutlinedButton(
+                onClick = onRetry,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, RoonColors.PocketCoral)
+            ) {
+                Text(
+                    text = stringResource(R.string.tabs_pocket_retry),
+                    color = RoonColors.PocketCoral,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PocketEmptyState(onReload: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
@@ -3691,12 +4012,39 @@ private fun formatShortPublishedDate(raw: String): String {
     return clean.take(16)
 }
 
+private fun formatShowNotesPlain(raw: String): String {
+    if (raw.isBlank()) return ""
+    return raw
+        .replace(Regex("(?i)<br\\s*/?>"), "\n")
+        .replace(Regex("(?i)</p>"), "\n\n")
+        .replace(Regex("(?i)</li>"), "\n")
+        .replace(Regex("(?i)<li[^>]*>"), "• ")
+        .replace(Regex("<[^>]*>"), "")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
+}
+
 @Composable
 private fun PocketEpisodeRow(
     ep: PocketEpisode,
     showPodcastTitle: Boolean = true,
-    onPlay: () -> Unit
+    canManage: Boolean = false,
+    onPlay: () -> Unit,
+    onOpenDetail: (() -> Unit)? = null,
+    upNextIndex: Int = -1,
+    upNextTotal: Int = 0,
+    onUpNextMoveUp: (() -> Unit)? = null,
+    onUpNextMoveDown: (() -> Unit)? = null,
+    onUpNextMoveTop: (() -> Unit)? = null,
+    onUpNextRemove: (() -> Unit)? = null
 ) {
+    var upNextMenuOpen by remember(ep.uuid, upNextIndex) { mutableStateOf(false) }
     val rem = LyrionFormatters.formatRemaining(ep.posSec, ep.durationSec)
     val durationFallback = if (rem.isBlank() && ep.durationSec >= 60) {
         stringResource(R.string.tabs_duration_min, ep.durationSec / 60)
@@ -3711,13 +4059,16 @@ private fun PocketEpisodeRow(
         timeMeta.takeIf { it.isNotBlank() }
     ).joinToString(" · ")
     val progress = if (ep.durationSec > 0 && ep.posSec > 0) (ep.posSec.toFloat() / ep.durationSec).coerceIn(0f, 1f) else 0f
+    val rowClick = if (canManage && onOpenDetail != null) onOpenDetail else onPlay
+    val showUpNextMenu = canManage && upNextIndex >= 0 && upNextTotal > 0
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(RoonColors.Surface)
             .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
-            .clickable(onClick = onPlay)
+            .clickable(onClick = rowClick)
             .padding(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3729,31 +4080,139 @@ private fun PocketEpisodeRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                if (metaLine.isNotBlank()) {
-                    Text(
-                        text = metaLine,
-                        color = RoonColors.PocketCoral,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (metaLine.isNotBlank() || ep.starred || ep.status == 3 || ep.archived) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (ep.starred) {
+                            Icon(
+                                imageVector = TrmIcons.Star,
+                                contentDescription = stringResource(R.string.tabs_pocket_cd_starred),
+                                tint = RoonColors.WarningAmber,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                color = RoonColors.PocketCoral,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (ep.status == 3) {
+                            Text(
+                                text = stringResource(R.string.tabs_pocket_badge_played),
+                                color = RoonColors.TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(RoonColors.SurfaceElevated)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                        if (ep.archived) {
+                            Text(
+                                text = stringResource(R.string.tabs_pocket_badge_archived),
+                                color = RoonColors.TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(RoonColors.SurfaceElevated)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = ep.title,
-                    color = RoonColors.TextPrimary,
+                    color = if (ep.status == 3 || ep.archived) RoonColors.TextSecondary else RoonColors.TextPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            if (showUpNextMenu) {
+                Box {
+                    IconButton(
+                        onClick = { upNextMenuOpen = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.tabs_pocket_cd_queue_actions),
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = upNextMenuOpen,
+                        onDismissRequest = { upNextMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.tabs_pocket_move_top)) },
+                            leadingIcon = { Icon(TrmIcons.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            enabled = upNextIndex > 0,
+                            onClick = {
+                                upNextMenuOpen = false
+                                onUpNextMoveTop?.invoke()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.tabs_pocket_move_up)) },
+                            leadingIcon = { Icon(TrmIcons.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            enabled = upNextIndex > 0,
+                            onClick = {
+                                upNextMenuOpen = false
+                                onUpNextMoveUp?.invoke()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.tabs_pocket_move_down)) },
+                            leadingIcon = { Icon(TrmIcons.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            enabled = upNextIndex < upNextTotal - 1,
+                            onClick = {
+                                upNextMenuOpen = false
+                                onUpNextMoveDown?.invoke()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.tabs_pocket_remove_queue),
+                                    color = RoonColors.PocketCoral
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    TrmIcons.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = RoonColors.PocketCoral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                upNextMenuOpen = false
+                                onUpNextRemove?.invoke()
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(RoonColors.PocketCoral),
+                    .background(RoonColors.PocketCoral)
+                    .clickable(onClick = onPlay),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = Color(0xFF140B0B), modifier = Modifier.size(18.dp))
@@ -3771,6 +4230,347 @@ private fun PocketEpisodeRow(
                 trackColor = RoonColors.Hairline
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PocketEpisodeDetailSheet(
+    ep: PocketEpisode,
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val details = ui.pocketEpisodeDetails?.takeIf { it.uuid == ep.uuid }
+    val isPlayed = ep.status == 3
+    val pubShort = remember(ep.published) { formatShortPublishedDate(ep.published) }
+    val rem = LyrionFormatters.formatRemaining(ep.posSec, ep.durationSec)
+    val durationFallback = if (rem.isBlank() && ep.durationSec >= 60) {
+        stringResource(R.string.tabs_duration_min, ep.durationSec / 60)
+    } else {
+        ""
+    }
+    val metaLine = listOfNotNull(
+        pubShort.takeIf { it.isNotBlank() },
+        rem.ifBlank { durationFallback }.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+    val showNotesPlain = remember(details?.showNotes) {
+        formatShowNotesPlain(details?.showNotes.orEmpty())
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { controller.closePocketEpisodeDetail() },
+        sheetState = sheetState,
+        containerColor = RoonColors.Surface,
+        contentColor = RoonColors.TextPrimary
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "ep_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        LyrionArtwork(
+                            imagePath = ep.imagePath,
+                            fallbackText = "POD",
+                            modifier = Modifier.size(72.dp),
+                            cornerRadiusDp = 10
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = ep.title,
+                                color = RoonColors.TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (ep.podcastTitle.isNotBlank()) {
+                                val canOpenPod = ep.podcastUuid.isNotBlank()
+                                Text(
+                                    text = ep.podcastTitle,
+                                    color = RoonColors.PocketCoral,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (canOpenPod) {
+                                        Modifier.clickable {
+                                            controller.closePocketEpisodeDetail()
+                                            controller.openPocketPodcast(
+                                                uuid = ep.podcastUuid,
+                                                title = ep.podcastTitle,
+                                                imagePath = ep.imagePath.orEmpty()
+                                            )
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine,
+                                    color = RoonColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            controller.closePocketEpisodeDetail()
+                            controller.playPocketEpisode(ep)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoonColors.PocketCoral,
+                            contentColor = Color(0xFF140B0B)
+                        ),
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.tabs_pocket_play),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            item(key = "ep_actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RoonColors.SurfaceElevated)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    PocketEpisodeActionTile(
+                        icon = TrmIcons.QueuePlayNext,
+                        label = stringResource(R.string.tabs_pocket_play_next),
+                        active = false,
+                        enabled = !ui.isPocketActionBusy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.mutatePocketUpNext(PocketUpNextOp.PLAY_NEXT, ep = ep) }
+                    )
+                    PocketEpisodeActionTile(
+                        icon = TrmIcons.PlaylistAdd,
+                        label = stringResource(R.string.tabs_pocket_play_last),
+                        active = false,
+                        enabled = !ui.isPocketActionBusy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.mutatePocketUpNext(PocketUpNextOp.PLAY_LAST, ep = ep) }
+                    )
+                    PocketEpisodeActionTile(
+                        icon = if (isPlayed) TrmIcons.CheckCircle else TrmIcons.CheckCircleOutline,
+                        label = stringResource(
+                            if (isPlayed) R.string.tabs_pocket_mark_unplayed else R.string.tabs_pocket_mark_played
+                        ),
+                        active = isPlayed,
+                        enabled = !ui.isPocketActionBusy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.setPocketEpisodeState(ep, played = !isPlayed) }
+                    )
+                    PocketEpisodeActionTile(
+                        icon = if (ep.starred) TrmIcons.Star else TrmIcons.StarOutline,
+                        label = stringResource(
+                            if (ep.starred) R.string.tabs_pocket_unstar else R.string.tabs_pocket_star
+                        ),
+                        active = ep.starred,
+                        activeTint = RoonColors.WarningAmber,
+                        enabled = !ui.isPocketActionBusy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.setPocketEpisodeState(ep, starred = !ep.starred) }
+                    )
+                    PocketEpisodeActionTile(
+                        icon = if (ep.archived) TrmIcons.Unarchive else TrmIcons.Archive,
+                        label = stringResource(
+                            if (ep.archived) R.string.tabs_pocket_unarchive else R.string.tabs_pocket_archive
+                        ),
+                        active = ep.archived,
+                        enabled = !ui.isPocketActionBusy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.setPocketEpisodeState(ep, archived = !ep.archived) }
+                    )
+                }
+            }
+
+            if (ui.isPocketEpisodeDetailLoading) {
+                item(key = "ep_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(26.dp))
+                    }
+                }
+            } else if (ui.pocketEpisodeDetailError != null) {
+                item(key = "ep_error") {
+                    PocketErrorState(
+                        message = ui.pocketEpisodeDetailError,
+                        onRetry = { controller.retryPocketEpisodeDetail() },
+                        fillMaxSize = false
+                    )
+                }
+            } else {
+                val chapters = details?.chapters.orEmpty()
+                if (chapters.isNotEmpty()) {
+                    item(key = "ep_chapters_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HorizontalDivider(color = RoonColors.Hairline)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.MenuBook,
+                                    contentDescription = null,
+                                    tint = RoonColors.PocketCoral,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${stringResource(R.string.tabs_pocket_chapters)} (${chapters.size})",
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(chapters, key = { idx, ch -> "ch_${idx}_${ch.startSec}" }) { _, ch ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RoonColors.Background)
+                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    controller.closePocketEpisodeDetail()
+                                    controller.playPocketEpisodeAt(ep, ch.startSec)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ch.title,
+                                color = RoonColors.TextPrimary,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = LyrionFormatters.formatHms(ch.startSec),
+                                color = RoonColors.PocketCoral,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+
+                item(key = "ep_show_notes") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(color = RoonColors.Hairline)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.Notes,
+                                contentDescription = null,
+                                tint = RoonColors.PocketCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.tabs_pocket_show_notes),
+                                color = RoonColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (showNotesPlain.isNotBlank()) {
+                            Text(
+                                text = showNotesPlain,
+                                color = RoonColors.TextSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.tabs_pocket_no_show_notes),
+                                color = RoonColors.TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PocketEpisodeActionTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    activeTint: Color = RoonColors.PocketCoral,
+    onClick: () -> Unit
+) {
+    val tint = when {
+        !enabled -> RoonColors.TextMuted
+        active -> activeTint
+        else -> RoonColors.TextPrimary
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            color = if (active) activeTint else RoonColors.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

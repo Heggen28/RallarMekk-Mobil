@@ -181,6 +181,97 @@ object TrmIcons {
         )
     }
 
+    val Star: ImageVector by lazy {
+        vectorIcon(
+            name = "Star",
+            pathData = "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z"
+        )
+    }
+
+    val StarOutline: ImageVector by lazy {
+        vectorIcon(
+            name = "StarOutline",
+            pathData = "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24zM12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z"
+        )
+    }
+
+    val Archive: ImageVector by lazy {
+        vectorIcon(
+            name = "Archive",
+            pathData = "M20.54,5.23l-1.39,-1.68C18.88,3.21 18.47,3 18,3H6c-0.47,0 -0.88,0.21 -1.16,0.55L3.46,5.23C3.17,5.57 3,6.02 3,6.5V19c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V6.5c0,-0.48 -0.17,-0.93 -0.46,-1.27zM12,17.5L6.5,12H10v-2h4v2h3.5L12,17.5zM5.12,5l0.81,-1h12l0.94,1H5.12z"
+        )
+    }
+
+    val Unarchive: ImageVector by lazy {
+        vectorIcon(
+            name = "Unarchive",
+            pathData = "M20.55,5.22l-1.39,-1.68C18.88,3.21 18.47,3 18,3H6c-0.47,0 -0.88,0.21 -1.15,0.55L3.46,5.22C3.17,5.57 3,6.01 3,6.5V19c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6.5c0,-0.49 -0.17,-0.93 -0.45,-1.28zM12,9.5l5.5,5.5H14v2h-4v-2H6.5L12,9.5zM5.12,5l0.82,-1h12l0.93,1H5.12z"
+        )
+    }
+
+    val PlaylistAdd: ImageVector by lazy {
+        vectorIcon(
+            name = "PlaylistAdd",
+            pathData = "M14,10H3v2h11V10zM14,6H3v2h11V6zM18,14v-4h-2v4h-4v2h4v4h2v-4h4v-2H18zM3,16h7v-2H3V16z"
+        )
+    }
+
+    val QueuePlayNext: ImageVector by lazy {
+        vectorIcon(
+            name = "QueuePlayNext",
+            pathData = "M21,3H3c-1.11,0 -2,0.89 -2,2v12c0,1.1 0.89,2 2,2h5v2h8v-2h2v-2H3V5h18v8h2V5c0,-1.11 -0.9,-2 -2,-2zM13,10V7h-2v3H8v2h3v3h2v-3h3v-2H13zM24,18l-4.5,4.5L18,21l3,-3 -3,-3 1.5,-1.5L24,18z"
+        )
+    }
+
+    val DeleteOutline: ImageVector by lazy {
+        vectorIcon(
+            name = "DeleteOutline",
+            pathData = "M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM8,9h8v10H8V9zM15.5,4l-1,-1h-5l-1,1H5v2h14V4z"
+        )
+    }
+
+    val ArrowUpward: ImageVector by lazy {
+        vectorIcon(
+            name = "ArrowUpward",
+            pathData = "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"
+        )
+    }
+
+    val ArrowDownward: ImageVector by lazy {
+        vectorIcon(
+            name = "ArrowDownward",
+            pathData = "M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z"
+        )
+    }
+
+    val VerticalAlignTop: ImageVector by lazy {
+        vectorIcon(
+            name = "VerticalAlignTop",
+            pathData = "M8,11h3v10h2V11h3l-4,-4 -4,4zM4,3v2h16V3H4z"
+        )
+    }
+
+    val Notes: ImageVector by lazy {
+        vectorIcon(
+            name = "Notes",
+            pathData = "M3,18h12v-2H3v2zM3,6v2h18V6H3zM3,13h18v-2H3v2z"
+        )
+    }
+
+    val CheckCircleOutline: ImageVector by lazy {
+        vectorIcon(
+            name = "CheckCircleOutline",
+            pathData = "M16.59,7.58L10,14.17l-3.59,-3.58L5,12l5,5 8,-8zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z"
+        )
+    }
+
+    val ErrorOutline: ImageVector by lazy {
+        vectorIcon(
+            name = "ErrorOutline",
+            pathData = "M11,15h2v2h-2v-2zM11,7h2v6h-2V7zM11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z"
+        )
+    }
+
     private fun vectorIcon(name: String, pathData: String): ImageVector {
         return ImageVector.Builder(
             name = name,
