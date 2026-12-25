@@ -170,6 +170,8 @@ data class RoonUiState(
     val showChaptersSheet: Boolean = false,
     val showQueueSheet: Boolean = false,
     val volumeHud: VolumeHudState? = null,
+    /** Sonen [nowPlaying] er hentet fra. Avviker fra [selectedMac] rett etter oppstart og sonebytte. */
+    val nowPlayingMac: String = "",
     val toastMessage: String? = null
 ) {
     val selectedPlayer: LyrionPlayer?
@@ -1557,6 +1559,10 @@ class RoonController(
 
     fun adjustVolumeDelta(delta: Int, showHud: Boolean = false) {
         val mac = uiState.selectedMac.ifBlank { return }
+        if (!isVolumeKnownFor(mac)) {
+            adjustVolumeFromServerValue(mac, delta, showHud)
+            return
+        }
         val np = uiState.nowPlaying
         val next = (np.volume + delta).coerceIn(0, uiState.maxVol)
         val atCap = delta > 0 && np.volume >= uiState.maxVol && uiState.maxVol < 100
@@ -1571,6 +1577,36 @@ class RoonController(
         notifyZoneSnapshot(mac, nextSnap, uiState.maxVol)
         transportExecutor.execute {
             runCatching { rpc.setVolume(mac, next, uiState.maxVol) }
+        }
+    }
+
+    private fun isVolumeKnownFor(mac: String): Boolean =
+        uiState.nowPlayingMac.equals(mac, ignoreCase = true)
+
+    /**
+     * Før sonens status er hentet, viser [RoonUiState.nowPlaying] forrige sone (eller 50 % ved oppstart).
+     * Et trinn ned derfra kan gi høyere volum enn sonen har, så volumet hentes fra Lyrion først.
+     */
+    private fun adjustVolumeFromServerValue(mac: String, delta: Int, showHud: Boolean) {
+        transportExecutor.execute {
+            runCatching {
+                val maxVol = if (delta > 0) {
+                    runCatching { rpc.fetchBoard(mac).first }.getOrDefault(uiState.maxVol)
+                } else {
+                    100
+                }
+                val current = rpc.fetchPlayerSnapshot(mac, maxVol).volume
+                val next = RemoteVolumeLogic.computeSteppedVolume(current, delta, maxVol)
+                rpc.setVolume(mac, next, 100)
+                if (showHud) {
+                    mainHandler.post {
+                        if (uiState.selectedMac.equals(mac, ignoreCase = true)) {
+                            showVolumeHud(volume = next, isAtCap = false, isLocalPhone = false)
+                        }
+                    }
+                }
+                refreshStatusOnly(mac)
+            }
         }
     }
 
@@ -1629,6 +1665,8 @@ class RoonController(
             ?.name
             ?.takeIf { it.isNotBlank() }
             ?: "Lyrion-sone"
+        // Ikke gi låseskjermens volumknapper forrige sones volum
+        if (!isVolumeKnownFor(mac)) return
         onRemoteSnapshotUpdated(mac, zoneName, snap, maxVol)
     }
 
@@ -1885,7 +1923,8 @@ class RoonController(
                 maxVol = maxVol,
                 tiles = if (boardPair != null) visibleTiles else cur.tiles,
                 archivedTiles = if (boardPair != null) archivedTiles else cur.archivedTiles,
-                nowPlaying = snap ?: cur.nowPlaying
+                nowPlaying = snap ?: cur.nowPlaying,
+                nowPlayingMac = if (snap != null) mac else cur.nowPlayingMac
             )
         }
         if (boardPair != null) {
@@ -1913,7 +1952,7 @@ class RoonController(
         } else {
             onRemoteSnapshotUpdated(mac, zoneName, snap, uiState.maxVol)
         }
-        updateOnMain { it.copy(nowPlaying = snap) }
+        updateOnMain { it.copy(nowPlaying = snap, nowPlayingMac = mac) }
     }
 
     private fun enrichNrkPodBoardTileImagesAsync() {

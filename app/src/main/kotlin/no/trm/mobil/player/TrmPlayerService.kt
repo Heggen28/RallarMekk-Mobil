@@ -14,9 +14,11 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.IntentCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -191,6 +193,28 @@ class TrmPlayerService : MediaLibraryService() {
                     stopForegroundIfNoActiveSession()
                 }
             }
+        }
+
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent
+        ): Boolean {
+            // Trykk i varsel, låseskjerm, egen app, Android Auto og assistent er alltid ekte
+            val fromUi = controllerInfo.packageName == packageName ||
+                session.isMediaNotificationController(controllerInfo) ||
+                isAutomotiveController(session, controllerInfo) ||
+                controllerInfo.packageName in UI_MEDIA_BUTTON_PACKAGES
+            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            if (!fromUi && key != null) {
+                val fromBluetooth = controllerInfo.uid == Process.BLUETOOTH_UID ||
+                    controllerInfo.packageName.endsWith(".bluetooth")
+                if (app.phonePlayerController.isLikelyAutomaticBluetoothPlay(key.keyCode, fromBluetooth)) {
+                    Log.i("TrmAuto", "Ignorerer automatisk «spill» ved Bluetooth-tilkobling pkg=${controllerInfo.packageName}")
+                    return true
+                }
+            }
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 
         override fun onCustomCommand(
@@ -561,6 +585,10 @@ class TrmPlayerService : MediaLibraryService() {
         private val KNOWN_AUTOMOTIVE_PACKAGES = setOf(
             "com.google.android.projection.gearhead",
             "com.google.android.carassistant"
+        )
+        private val UI_MEDIA_BUTTON_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.googlequicksearchbox"
         )
         private val KNOWN_ASSISTANT_OR_SYSTEM_PACKAGES = setOf(
             "com.android.systemui",

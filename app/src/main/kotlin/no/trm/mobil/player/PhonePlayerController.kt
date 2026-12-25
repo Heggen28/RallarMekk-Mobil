@@ -46,7 +46,6 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.ceil
 
 enum class PhonePlayerPhase {
     OFF,
@@ -197,7 +196,17 @@ class PhonePlayerController(
     private var volumeBroadcastRegistered = false
     private var lastAndroidStreamVol = -1
     private var lastSentLmsVolPct = -1
+
+    @Volatile
     private var lastSentLmsVolMs = 0L
+
+    // Usann til Lyrion har fått telefonens volum etter tilkobling. Lyrion sender sitt lagrede volum
+    // når avspilling starter, og det skal ikke kunne skru opp telefonen.
+    @Volatile
+    private var volumeAlignedWithLyrion = false
+
+    // Pause som er trykket, men som Lyrion ikke har bekreftet (f.eks. under nettbytte)
+    private val unconfirmedPause = UnconfirmedPause()
 
     private val audioFocusHelper = PlayerAudioFocusHelper(
         context = context,
@@ -233,6 +242,7 @@ class PhonePlayerController(
             val added = addedDevices ?: return
             if (added.any { CarZoneSwitchPolicy.isBluetoothAudioSinkType(it.type, it.isSink) }) {
                 Log.i(TAG_AUTO, "Bluetooth-lydutgang tilkoblet -> velger telefonspiller automatisk")
+                lastBluetoothConnectElapsedMs = SystemClock.elapsedRealtime()
                 activatePhoneZoneForCarOrBluetooth(prewarmEngine = true)
             }
         }
@@ -409,6 +419,24 @@ class PhonePlayerController(
             .any { CarZoneSwitchPolicy.isBluetoothAudioSinkType(it.type, it.isSink) }
     }.getOrDefault(false)
 
+    /**
+     * Sant når en «spill»-tast mest sannsynlig er sendt av Bluetooth-enheten selv ved tilkobling,
+     * og ikke er et trykk. Se [BluetoothAutoPlayPolicy].
+     */
+    fun isLikelyAutomaticBluetoothPlay(keyCode: Int, fromBluetoothStack: Boolean): Boolean {
+        return BluetoothAutoPlayPolicy.isLikelyAutomaticPlay(
+            keyCode = keyCode,
+            fromBluetoothStack = fromBluetoothStack,
+            hasBluetoothOutput = hasConnectedBluetoothAudioSink() || hasConnectedHearingAid(),
+            msSinceBluetoothConnected = msSinceBluetoothConnected()
+        )
+    }
+
+    private fun hasConnectedHearingAid(): Boolean = runCatching {
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type == AudioDeviceInfo.TYPE_HEARING_AID }
+    }.getOrDefault(false)
+
     private fun persistPhoneAsSelectedZoneInPrefs(mac: String) {
         val sp = context.getSharedPreferences("trm_roon_ui", Context.MODE_PRIVATE)
         val raw = sp.getString("mobile_recent_zone_macs", null).orEmpty()
@@ -524,6 +552,7 @@ class PhonePlayerController(
         }
 
         cancelIdleHibernate()
+        unconfirmedPause.clear()
         desiredEnabled = true
         localPlayerActivatedCallback?.invoke()
         pendingTransferFromMac = transferFromMac?.takeIf { it.isNotBlank() && it != virtualMac }
@@ -609,6 +638,7 @@ class PhonePlayerController(
         }
         nativePlaying = false
         latestSnapshot = latestSnapshot.copy(mode = "pause")
+        val pauseToken = unconfirmedPause.request()
         playbackPersistence.recordSnapshot(latestSnapshot, forceFlushToDisk = true)
         if (!keepFocusForTransientResume) {
             audioFocusHelper.abandonFocus()
@@ -622,7 +652,7 @@ class PhonePlayerController(
         val mac = virtualMac
         transportExecutor.execute {
             runCatching {
-                rpc.call(mac, listOf("pause", "1"))
+                pauseAndConfirm(mac, pauseToken)
                 rpc.call(mac, listOf("trm", "sync_now"))
                 fetchAndPushSnapshotNow(mac)
                 mainHandler.post { uiRefreshCallback?.invoke() }
@@ -637,6 +667,7 @@ class PhonePlayerController(
         }
         nativePlaying = false
         latestSnapshot = latestSnapshot.copy(mode = "stop")
+        val pauseToken = unconfirmedPause.request()
         playbackPersistence.recordSnapshot(latestSnapshot, forceFlushToDisk = true)
         audioFocusHelper.abandonFocus()
         scheduleLockRelease()
@@ -649,6 +680,7 @@ class PhonePlayerController(
         transportExecutor.execute {
             runCatching {
                 rpc.call(mac, listOf("stop"))
+                unconfirmedPause.confirm(pauseToken)
                 rpc.call(mac, listOf("trm", "sync_now"))
                 fetchAndPushSnapshotNow(mac)
                 mainHandler.post { uiRefreshCallback?.invoke() }
@@ -661,6 +693,7 @@ class PhonePlayerController(
         cancelIdleHibernate()
         val granted = audioFocusHelper.requestFocus()
         if (!granted) return
+        unconfirmedPause.clear()
         acquireLocksForPlayback()
         val snapBefore = latestSnapshot
         val persisted = playbackPersistence.getPersistedPlayback()
@@ -754,6 +787,7 @@ class PhonePlayerController(
             Log.w(TAG_AUTO, "playAutoAction aborted: audio focus denied")
             return
         }
+        unconfirmedPause.clear()
         acquireLocksForPlayback()
         val mySeq = playActionSeq.incrementAndGet()
         if (switchingSpecificItem && engineStartSent) {
@@ -884,15 +918,49 @@ class PhonePlayerController(
         val maxStep = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         val nextStep = (curStep + if (isVolumeUp) 1 else -1).coerceIn(0, maxStep)
-        val nextPct = ceil((nextStep * 100.0) / maxStep).toInt().coerceIn(0, 100)
+        val nextPct = PhoneVolumeMapper.stepToPercent(nextStep, maxStep)
         if (isVolumeUp && nextPct > latestMaxVol) {
             return true // Fang tasten så volumet ikke bryter maxVol-sperren i TrmRettigheter
         }
         return false // La Android vise vanlig volum-HUD og trigge ContentObserver
     }
 
+    /**
+     * Lyrion svarer OK på «pause» uten å gjøre noe mens sporet bufres, og spiller så videre.
+     * Pausen regnes derfor som bekreftet først når Lyrion ikke lenger melder «play».
+     */
+    private fun pauseAndConfirm(mac: String, token: Int): Boolean {
+        for (attempt in 0 until PAUSE_CONFIRM_ATTEMPTS) {
+            if (attempt > 0) {
+                runCatching { Thread.sleep(PAUSE_CONFIRM_INTERVAL_MS) }
+                // Noen har trykket «spill» eller en ny pause i mellomtiden
+                if (unconfirmedPause.pendingToken() != token) return !unconfirmedPause.isPending
+            }
+            rpc.call(mac, listOf("pause", "1"))
+            if (rpc.call(mac, listOf("status", "-", 1)).optString("mode", "") != "play") {
+                unconfirmedPause.confirm(token)
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Sender en ubekreftet pause på nytt. Kjøres på [transportExecutor], i rekkefølge med spill og pause. */
+    private fun resendUnconfirmedPause(mac: String): Boolean {
+        val token = unconfirmedPause.pendingToken() ?: return true
+        return runCatching { pauseAndConfirm(mac, token) }.getOrDefault(false).also { ok ->
+            Log.i(TAG_AUTO, "Pause sendt på nytt etter brudd, bekreftet=$ok")
+        }
+    }
+
     private fun onTunnelStateChanged(state: TunnelState) {
         if (!desiredEnabled) return
+        val reconnected = state is TunnelState.ConnectedLan ||
+            (state is TunnelState.ConnectedSsh && !state.slimPortBlocked)
+        if (reconnected && unconfirmedPause.isPending) {
+            val mac = virtualMac
+            transportExecutor.execute { resendUnconfirmedPause(mac) }
+        }
         when (state) {
             is TunnelState.ConnectedLan -> {
                 if (!isBoundToSqueezelite && !engineStartSent) {
@@ -983,6 +1051,7 @@ class PhonePlayerController(
     private fun sendStartEngineToSqueezelite() {
         if (!desiredEnabled || engineStartSent) return
         engineStartSent = true
+        volumeAlignedWithLyrion = false
         val mobile = isCellularOrMetered()
         sendToSqueezelite(SqueezeliteIpc.MSG_START_ENGINE) {
             putString(SqueezeliteIpc.KEY_MAC, virtualMac)
@@ -1038,7 +1107,12 @@ class PhonePlayerController(
 
         transportExecutor.execute {
             ensureTunnelAndRpcReady()
+            resendUnconfirmedPause(mac)
             runCatching { rpc.call(mac, listOf("playerpref", "mp3StreamingMethod", "1")) }
+            // Lyrions standard (PauseOff-PlayOn) starter musikken av seg selv når en spiller som falt ut
+            // under avspilling, kobler til igjen. Telefonen skal bare spille når noen ber om det.
+            runCatching { rpc.call(mac, listOf("playerpref", "powerOnResume", "PauseOff-NoneOn")) }
+            alignLyrionVolumeToPhone(mac)
             runCatching { rpc.call(mac, listOf("power", 1)) }
             if (!transferFrom.isNullOrBlank() && transferFrom != mac) {
                 runCatching { rpc.transferPlayback(transferFrom, mac) }
@@ -1081,6 +1155,14 @@ class PhonePlayerController(
     private fun onSqueezelitePlaybackState(playing: Boolean) {
         nativePlaying = playing
         if (!desiredEnabled) return
+        if (playing && unconfirmedPause.isPending) {
+            // Lyrion fortsatte etter et brudd fordi pausen ikke kom fram
+            nativePlaying = false
+            sendToSqueezelite(SqueezeliteIpc.MSG_STOP_OUTPUT_NOW)
+            val mac = virtualMac
+            transportExecutor.execute { resendUnconfirmedPause(mac) }
+            return
+        }
         if (playing) {
             cancelIdleHibernate()
             val granted = audioFocusHelper.requestFocus()
@@ -1117,13 +1199,29 @@ class PhonePlayerController(
             }
             if (!desiredEnabled) return@execute
             runCatching { Thread.sleep(250L) }
-            runCatching { rpc.call(mac, listOf("time", "+0")) }
-            fetchAndPushSnapshotNow(mac)
+            // «time +0» starter strømmen på nytt hvis Lyrion tror at det spilles. En pause som ikke kom fram
+            // under bruddet, må derfor sendes først. På en pauset spiller tar «time +0» bare vare på posisjonen.
+            transportExecutor.execute {
+                if (!desiredEnabled || !resendUnconfirmedPause(mac)) return@execute
+                runCatching { rpc.call(mac, listOf("time", "+0")) }
+                fetchAndPushSnapshotNow(mac)
+            }
+        }
+    }
+
+    /** Telefonens eget volum gjelder ved tilkobling, slik at Lyrions lagrede volum ikke skrur den opp. */
+    private fun alignLyrionVolumeToPhone(mac: String) {
+        runCatching {
+            val maxStep = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val curStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            rpc.setVolume(mac, PhoneVolumeMapper.stepToPercent(curStep, maxStep), latestMaxVol)
+            lastSentLmsVolMs = SystemClock.elapsedRealtime()
+            volumeAlignedWithLyrion = true
         }
     }
 
     private fun onSqueezeliteVolumeFromLms(percent: Int) {
-        if (!desiredEnabled) return
+        if (!desiredEnabled || !volumeAlignedWithLyrion) return
         val now = SystemClock.elapsedRealtime()
         if (lastSentLmsVolMs > 0L && now - lastSentLmsVolMs < 750L) {
             return
@@ -1133,7 +1231,7 @@ class PhonePlayerController(
         }
         val capped = percent.coerceIn(0, latestMaxVol)
         val maxStep = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val targetStep = ceil((capped / 100.0) * maxStep).toInt().coerceIn(0, maxStep)
+        val targetStep = PhoneVolumeMapper.percentToStep(capped, maxStep)
         val curStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (targetStep != curStep) {
             lastAndroidStreamVol = targetStep
@@ -1149,7 +1247,7 @@ class PhonePlayerController(
         val curStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (curStep == lastAndroidStreamVol) return
 
-        var vol100 = ceil((curStep * 100.0) / maxStep).toInt().coerceIn(0, 100)
+        var vol100 = PhoneVolumeMapper.stepToPercent(curStep, maxStep)
         if (vol100 > latestMaxVol) {
             vol100 = latestMaxVol
             val cappedStep = (vol100 * maxStep) / 100
@@ -1166,7 +1264,10 @@ class PhonePlayerController(
             lastSentLmsVolMs = SystemClock.elapsedRealtime()
             val mac = virtualMac
             ioExecutor.execute {
-                runCatching { rpc.setVolume(mac, vol100, latestMaxVol) }
+                runCatching {
+                    rpc.setVolume(mac, vol100, latestMaxVol)
+                    volumeAlignedWithLyrion = true
+                }
             }
         }
     }
@@ -1416,6 +1517,17 @@ class PhonePlayerController(
     }
 
     companion object {
+        // Delt med TrmMediaButtonReceiver, som ikke har tilgang til kontrolleren
+        @Volatile
+        private var lastBluetoothConnectElapsedMs: Long = -1L
+
+        fun msSinceBluetoothConnected(): Long? {
+            val connectedAt = lastBluetoothConnectElapsedMs
+            return if (connectedAt >= 0L) SystemClock.elapsedRealtime() - connectedAt else null
+        }
+
+        private const val PAUSE_CONFIRM_ATTEMPTS = 8
+        private const val PAUSE_CONFIRM_INTERVAL_MS = 500L
         private const val TAG_AUTO = "TrmAuto"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
