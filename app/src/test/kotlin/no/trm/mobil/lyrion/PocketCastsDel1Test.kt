@@ -550,9 +550,10 @@ class PocketCastsDel1Test {
             assertEquals(1, index.categories.size)
             assertEquals(PocketDiscoverCategory(1310, "Music", "cat_1310"), index.categories[0])
 
+            val expectedLang = "lang:${client.defaultPocketDiscoverLang()}"
             val discoverRpc = recorded.first { it.cmd.getOrNull(1) == "pc_discover" }
             assertEquals(
-                listOf("trm", "pc_discover", "region:no", "save_region:1", "acc:alice"),
+                listOf("trm", "pc_discover", "region:no", "save_region:1", expectedLang, "acc:alice"),
                 discoverRpc.cmd
             )
 
@@ -592,7 +593,7 @@ class PocketCastsDel1Test {
 
             val listRpc = recorded.first { it.cmd.getOrNull(1) == "pc_discover_list" }
             assertEquals(
-                listOf("trm", "pc_discover_list", "source_id:trending_no", "offset:20", "limit:20", "region:no", "acc:alice"),
+                listOf("trm", "pc_discover_list", "source_id:trending_no", "offset:20", "limit:20", "region:no", expectedLang, "acc:alice"),
                 listRpc.cmd
             )
         }
