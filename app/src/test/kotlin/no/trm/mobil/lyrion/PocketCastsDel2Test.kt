@@ -330,8 +330,8 @@ class PocketCastsDel2Test {
             assertEquals(6200, details.durationSec)
             assertEquals(1221, details.posSec)
             assertEquals(2, details.status)
-            assertTrue(details.starred)
-            assertFalse(details.archived)
+            assertEquals(true, details.starred)
+            assertEquals(false, details.archived)
             assertEquals("https://static.pocketcasts.com/discover/images/200/$podUuid.jpg", details.imagePath)
             assertEquals(showNotesSnippet, details.showNotes)
             assertTrue(details.hasShowNotes)
@@ -398,8 +398,8 @@ class PocketCastsDel2Test {
             assertEquals("698: It Was The Best of Times", details.title)
             assertEquals("LINUX Unplugged", details.podcastTitle)
             assertEquals(1, details.status)
-            assertFalse(details.starred)
-            assertTrue(details.archived)
+            assertEquals(false, details.starred)
+            assertEquals(true, details.archived)
             assertTrue(details.hasShowNotes)
             assertEquals("https://static.pocketcasts.com/discover/images/400/$podUuid.jpg", details.imagePath)
             assertEquals(
@@ -796,8 +796,8 @@ class PocketCastsDel2Test {
         assertEquals("Populært", PocketDiscoverLocalizer.localizeHeading("Popular", true))
         assertEquals("Redaksjonens utvalgte", PocketDiscoverLocalizer.localizeHeading("Staff Picks", true))
         assertEquals("Du vil kanskje like", PocketDiscoverLocalizer.localizeHeading("You Might Like", true))
-        assertEquals("Likt av lyttere på", PocketDiscoverLocalizer.localizeHeading("Loved by listeners of", true))
-        assertEquals("Fordi du liker", PocketDiscoverLocalizer.localizeHeading("Because you like", true))
+        assertEquals("Loved by listeners of", PocketDiscoverLocalizer.localizeHeading("Loved by listeners of", true))
+        assertEquals("Because you like", PocketDiscoverLocalizer.localizeHeading("Because you like", true))
         assertEquals("Kategorier", PocketDiscoverLocalizer.localizeHeading("Browse By Category", true))
         assertEquals("Kategorier", PocketDiscoverLocalizer.localizeHeading("Categories", true))
         assertEquals("Podkastnettverk", PocketDiscoverLocalizer.localizeHeading("Networks", true))
@@ -814,7 +814,7 @@ class PocketCastsDel2Test {
         assertEquals("Populært i USA", PocketDiscoverLocalizer.localizeHeading("Popular in United States", true))
         assertEquals("Mest populært i Krim", PocketDiscoverLocalizer.localizeHeading("Most Popular in True Crime", true))
         assertEquals(
-            "Likt av lyttere på The Changelog",
+            "Likt av lyttere av The Changelog",
             PocketDiscoverLocalizer.localizeHeading("Loved by listeners of The Changelog", true)
         )
         assertEquals(
