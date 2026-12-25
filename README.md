@@ -1,6 +1,6 @@
 # RallarMekk Mobil
 
-> **Beta (v0.9.0-beta.2).** This is an early public test version. Expect rough edges.
+> **Beta (v0.9.0-beta.6).** This is an early public test version. Expect rough edges.
 
 RallarMekk Mobil is an Android app for [Lyrion Music Server](https://lyrion.org/). It controls your players, plays music on the phone, and works in the car with Android Auto. Away from home it can reach your server through an SSH tunnel, without a VPN.
 
@@ -12,7 +12,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 
 ## Will it work for me?
 
-**Check this list before you install.** It tells you what is tested, what should work but is not tested, and what does not work. "Tested" means tested during development. This exact beta build has been tried on one Android phone at home. Android Auto was tested with earlier builds, but not with this one yet.
+**Check this list before you install.** It tells you what is tested, what should work but is not tested, and what does not work. "Tested" means tested during development. Earlier builds have been used on one Android phone at home and with Android Auto. The Bluetooth and volume fixes in this build have only passed automated tests so far.
 
 | Your server | At home | Away from home |
 | :--- | :--- | :--- |
@@ -41,7 +41,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 - **Andre Lyrion-servere:** appen bør virke hjemme, men det er ikke prøvd. Utenfor hjemmet må du bruke VPN.
 - **iPhone, CarPlay og biler med innebygd Android** støttes ikke.
 - **Android Auto** krever «Ukjente kilder» eller installasjon fra en PC.
-- Akkurat denne betaversjonen er prøvd på én telefon hjemme, men ikke i bil ennå.
+- Tidligere utgaver er brukt på én telefon hjemme og med Android Auto. Rettingene for Bluetooth og volum i denne utgaven er foreløpig bare prøvd med automatiske tester.
 
 ---
 
@@ -70,7 +70,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 **Android Auto** hides apps that do not come from Google Play. Either switch on **Unknown sources** in the developer settings of Android Auto, or install the app from a PC:
 
 ```bash
-adb install -r -i com.android.vending RallarMekk-Mobil-v0.9.0-beta.2.apk
+adb install -r -i com.android.vending RallarMekk-Mobil-v0.9.0-beta.6.apk
 ```
 
 **Update** by installing the new version on top of the old one. Do not uninstall the app or clear its data first. That deletes the key and the player address (virtual MAC) of the phone, and you must pair it again.
