@@ -2014,7 +2014,7 @@ class RoonController(
                         pocketEpisodes = if (cur.pocketTab == "up_next" && refreshedUpNext != null) {
                             refreshedUpNext
                         } else if (cur.pocketTab == "up_next" && op == PocketUpNextOp.CLEAR) {
-                            emptyList()
+                            cur.pocketEpisodes.take(1)
                         } else {
                             cur.pocketEpisodes
                         },

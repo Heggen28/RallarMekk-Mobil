@@ -485,7 +485,7 @@
     <string name="tabs_pocket_no_show_notes">No show notes available</string>
     <string name="tabs_pocket_chapters">Chapters</string>
     <string name="tabs_pocket_clear_queue">Clear queue</string>
-    <string name="tabs_pocket_clear_queue_title">Clear Up Next queue?</string>
+    <string name="tabs_pocket_clear_queue_title">Clear Up Next queue? The first episode stays.</string>
     <string name="tabs_pocket_clear_queue_confirm">Clear queue</string>
     <string name="tabs_pocket_move_up">Move up</string>
     <string name="tabs_pocket_move_down">Move down</string>

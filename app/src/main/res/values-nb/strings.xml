@@ -485,7 +485,7 @@
     <string name="tabs_pocket_no_show_notes">Ingen episodetekst tilgjengelig</string>
     <string name="tabs_pocket_chapters">Kapitler</string>
     <string name="tabs_pocket_clear_queue">Tøm kø</string>
-    <string name="tabs_pocket_clear_queue_title">Tømme Up Next-køen?</string>
+    <string name="tabs_pocket_clear_queue_title">Tømme Up Next-køen? Den første episoden blir stående.</string>
     <string name="tabs_pocket_clear_queue_confirm">Tøm kø</string>
     <string name="tabs_pocket_move_up">Flytt opp</string>
     <string name="tabs_pocket_move_down">Flytt ned</string>
