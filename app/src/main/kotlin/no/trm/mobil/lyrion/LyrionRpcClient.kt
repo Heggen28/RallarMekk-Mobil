@@ -228,6 +228,9 @@ object LyrionResumePlanner {
     }
 }
 
+/** The server answered, but reported that it could not carry out the command. */
+class LyrionServerErrorException(message: String) : IOException(message)
+
 class LyrionRpcClient(
     private val endpointUrl: String = "http://${LocalRouter.LOOPBACK_HOST}:${LocalRouter.HTTP_PORT}/jsonrpc.js"
 ) {
@@ -360,7 +363,7 @@ class LyrionRpcClient(
             if (result.has("error") && !result.isNull("error")) {
                 val errText = result.opt("error")?.toString()?.trim().orEmpty()
                 if (errText.isNotEmpty()) {
-                    throw IOException(errText)
+                    throw LyrionServerErrorException(errText)
                 }
             }
             return result
@@ -1054,7 +1057,7 @@ class LyrionRpcClient(
         val total = res.optInt("total", out.size)
         val resOffset = res.optInt("offset", safeOffset)
         val hasMore = res.optInt("has_more", 0) == 1
-        return PocketListPage(items = out, total = total, offset = resOffset, hasMore = hasMore)
+        return PocketListPage(items = out.distinctEpisodes(), total = total, offset = resOffset, hasMore = hasMore)
     }
 
     fun fetchPocketEpisodes(mac: String, tab: String): List<PocketEpisode> {
@@ -1136,7 +1139,7 @@ class LyrionRpcClient(
         val total = res.optInt("total", out.size)
         val resOffset = res.optInt("offset", safeOffset)
         val hasMore = res.optInt("has_more", 0) == 1
-        return PocketListPage(items = out, total = total, offset = resOffset, hasMore = hasMore)
+        return PocketListPage(items = out.distinctBy { it.uuid }, total = total, offset = resOffset, hasMore = hasMore)
     }
 
     fun fetchPocketSubscriptions(mac: String): List<PocketSubscription> {
@@ -1163,7 +1166,7 @@ class LyrionRpcClient(
                 )
             )
         }
-        return out
+        return out.distinctBy { it.uuid }
     }
 
     fun fetchPocketPodcastDetail(
@@ -1269,7 +1272,7 @@ class LyrionRpcClient(
             limit = res.optInt("limit", safeLimit),
             sort = PocketSortOrder.fromRpcValue(res.optString("sort", sort.rpcValue)),
             hasMore = res.optInt("has_more", 0) == 1,
-            episodes = episodes
+            episodes = episodes.distinctEpisodes()
         )
     }
 
@@ -1357,8 +1360,8 @@ class LyrionRpcClient(
 
         return PocketSearchResults(
             query = res.optString("query").ifBlank { cleanQuery },
-            podcasts = podcasts,
-            episodes = episodes
+            podcasts = podcasts.distinctBy { it.uuid },
+            episodes = episodes.distinctEpisodes()
         )
     }
 
@@ -1451,8 +1454,8 @@ class LyrionRpcClient(
         return PocketDiscoverIndex(
             region = res.optString("region", ""),
             regionName = res.optString("region_name", ""),
-            regions = regions,
-            sections = sections,
+            regions = regions.distinctBy { it.code },
+            sections = sections.distinctBy { it.id to it.sourceId },
             categories = categories
         )
     }
@@ -1526,7 +1529,7 @@ class LyrionRpcClient(
             title = res.optString("title", ""),
             subtitle = res.optString("subtitle", ""),
             description = res.optString("description", ""),
-            items = items,
+            items = items.distinctBy { Triple(it.itemType, it.uuid, it.title) },
             total = res.optInt("total", items.size),
             offset = res.optInt("offset", safeOffset),
             hasMore = res.optInt("has_more", 0) == 1
@@ -1688,6 +1691,10 @@ class LyrionRpcClient(
         call(mac, listOf("trm", "pc_done"))
     }
 
+    /** The app shows these lists keyed by episode, and Compose crashes if the same key occurs twice. */
+    private fun List<PocketEpisode>.distinctEpisodes(): List<PocketEpisode> =
+        distinctBy { it.uuid.ifBlank { "${it.title}_${it.published}" } }
+
     private fun parsePocketSubscriptionArray(arr: JSONArray?): List<PocketSubscription> {
         if (arr == null) return emptyList()
         val out = mutableListOf<PocketSubscription>()
@@ -1707,7 +1714,7 @@ class LyrionRpcClient(
                 )
             )
         }
-        return out
+        return out.distinctBy { it.uuid }
     }
 
     private fun parsePocketEpisodeArray(arr: JSONArray?): List<PocketEpisode> {
@@ -1739,7 +1746,7 @@ class LyrionRpcClient(
                 )
             )
         }
-        return out
+        return out.distinctEpisodes()
     }
 
     /** Fetches Pocket Casts folders and root podcasts via `trm pc_folders`. */
@@ -1781,7 +1788,7 @@ class LyrionRpcClient(
         return PocketFoldersOverview(
             hasPlus = res.optInt("has_plus", 0) == 1,
             tier = res.optString("tier", "free").ifBlank { "free" },
-            folders = folders,
+            folders = folders.distinctBy { it.uuid },
             rootPodcasts = parsePocketSubscriptionArray(rootArr)
         )
     }
@@ -1952,7 +1959,7 @@ class LyrionRpcClient(
                 )
             )
         }
-        return out
+        return out.distinctBy { it.uuid }
     }
 
     /** Fetches paginated episodes for a Pocket Casts filter / playlist via `trm pc_playlists uuid:...`. */
@@ -3295,6 +3302,7 @@ class LyrionRpcClient(
         /**
          * En vanlig Lyrion-server kjenner ikke `trm seek` og lukker forbindelsen uten svar. Da brukes `time`.
          * Ved tidsavbrudd kan serveren fortsatt holde på med spolingen, så da prøves ikke `time`.
+         * An error reported by the server itself means that it refused the seek, so `time` is not tried then either.
          */
         internal fun runSeekWithFallback(
             allowFallback: Boolean,
@@ -3304,6 +3312,8 @@ class LyrionRpcClient(
             try {
                 trmSeek()
             } catch (e: java.net.SocketTimeoutException) {
+                throw e
+            } catch (e: LyrionServerErrorException) {
                 throw e
             } catch (e: IOException) {
                 if (!allowFallback) throw e

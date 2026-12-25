@@ -60,6 +60,9 @@ class StorytelSupportTest {
         assertThrows(SocketTimeoutException::class.java) {
             LyrionRpcClient.runSeekWithFallback(true, { throw SocketTimeoutException() }, { calls += "time" })
         }
+        assertThrows(LyrionServerErrorException::class.java) {
+            LyrionRpcClient.runSeekWithFallback(true, { throw LyrionServerErrorException("refused") }, { calls += "time" })
+        }
         assertEquals(listOf("trm"), calls)
     }
 }

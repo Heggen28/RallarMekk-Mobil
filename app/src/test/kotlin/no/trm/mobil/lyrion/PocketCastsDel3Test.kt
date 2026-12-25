@@ -1317,4 +1317,37 @@ class PocketCastsDel3Test {
         val afterRemove = RoonController.patchQueuedPocketEpisode(PocketUpNextOp.REMOVE, archivedInProgress, archivedInProgress)
         assertEquals(archivedInProgress, afterRemove)
     }
+
+    @Test
+    fun repeatedRowsFromTheServerAreShownOnce() {
+        val ep = """{"uuid":"e1","podcast_uuid":"p1","title":"One"}"""
+        val other = """{"uuid":"e2","podcast_uuid":"p1","title":"Two"}"""
+        val pod = """{"uuid":"p1","title":"Pod"}"""
+        val item = """{"item_type":"podcast","uuid":"p1","title":"Pod"}"""
+        MiniJsonRpcServer { body ->
+            val result = when {
+                body.contains("pc_accounts") -> """{"accounts_loop":[{"id":"a1","label":"A"}]}"""
+                body.contains("pc_discover_list") -> """{"items_loop":[$item,$item]}"""
+                body.contains("pc_playlists") -> """{"uuid":"pl1","episodes_loop":[$ep,$ep,$other]}"""
+                body.contains("pc_pod") -> """{"uuid":"p1","title":"Pod","episodes_loop":[$ep,$other,$ep]}"""
+                body.contains("pc_search") -> """{"podcasts_loop":[$pod,$pod],"episodes_loop":[$ep,$ep]}"""
+                body.contains("tab:subs") -> """{"items_loop":[$pod,$pod]}"""
+                body.contains("pc_list") -> """{"items_loop":[$ep,$other,$ep]}"""
+                else -> "{}"
+            }
+            """{"id":1,"result":$result}"""
+        }.use { server ->
+            val rpc = LyrionRpcClient("http://127.0.0.1:${server.port}/jsonrpc.js")
+            val mac = "00:11:22:33:44:55"
+            val both = listOf("e1", "e2")
+            assertEquals(both, rpc.fetchPocketListPage(mac, "history").items.map { it.uuid })
+            assertEquals(both, rpc.fetchPocketPlaylistEpisodes(mac, "pl1").episodes.map { it.uuid })
+            assertEquals(both, rpc.fetchPocketPodcastDetail(mac, "p1").episodes.map { it.uuid })
+            assertEquals(1, rpc.fetchPocketSubscriptions(mac).size)
+            assertEquals(1, rpc.fetchPocketDiscoverList(mac, "s1").items.size)
+            val search = rpc.searchPocketCasts(mac, "one")
+            assertEquals(1, search.podcasts.size)
+            assertEquals(1, search.episodes.size)
+        }
+    }
 }
