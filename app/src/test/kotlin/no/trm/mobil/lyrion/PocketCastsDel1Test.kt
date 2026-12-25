@@ -782,4 +782,140 @@ class PocketCastsDel1Test {
             )
         }
     }
+
+    // 9. Explicit chapter start_pos vs normal/transfer/resume playback
+
+    @Test
+    fun playPocketEpisodeNormalPlayOmitsStartPos() {
+        val recorded = CopyOnWriteArrayList<RecordedRpc>()
+        val mac = "aa:bb:cc:dd:ee:10"
+
+        MiniJsonRpcServer { body ->
+            val rpc = parseRpc(body)
+            recorded.add(rpc)
+            when (rpc.cmd.getOrNull(1)) {
+                "board" -> """{"result":{"pocket_acc":"alice","tiles_loop":[]}}"""
+                else -> """{"result":{"ok":1}}"""
+            }
+        }.use { srv ->
+            val client = LyrionRpcClient("http://127.0.0.1:${srv.port}/jsonrpc.js")
+            val ep = PocketEpisode(
+                uuid = "ep-norm-1",
+                podcastUuid = "pod-1",
+                title = "Normal Episode",
+                podcastTitle = "Show",
+                url = "https://cdn.example.com/norm.mp3",
+                posSec = 320,
+                durationSec = 1800,
+                imagePath = null
+            )
+
+            client.playPocketEpisode(mac, ep)
+
+            val playRpc = recorded.first { it.cmd.getOrNull(1) == "pc_play" }
+            assertTrue(playRpc.cmd.contains("pos:320"))
+            assertFalse(playRpc.cmd.any { it.startsWith("start_pos:") })
+        }
+    }
+
+    @Test
+    fun playPocketEpisodeExplicitChapterSendsBothPosAndStartPosAndCoercesNegative() {
+        val recorded = CopyOnWriteArrayList<RecordedRpc>()
+        val mac = "aa:bb:cc:dd:ee:11"
+
+        MiniJsonRpcServer { body ->
+            val rpc = parseRpc(body)
+            recorded.add(rpc)
+            when (rpc.cmd.getOrNull(1)) {
+                "board" -> """{"result":{"pocket_acc":"alice","tiles_loop":[]}}"""
+                else -> """{"result":{"ok":1}}"""
+            }
+        }.use { srv ->
+            val client = LyrionRpcClient("http://127.0.0.1:${srv.port}/jsonrpc.js")
+            val savedEp = PocketEpisode(
+                uuid = "ep-ch-1",
+                podcastUuid = "pod-1",
+                title = "Chapter Episode",
+                podcastTitle = "Show",
+                url = "https://cdn.example.com/ch.mp3",
+                posSec = 500,
+                durationSec = 3600,
+                imagePath = null
+            )
+
+            // Selected chapter at 240s
+            client.playPocketEpisode(mac, savedEp, startPosSec = 240)
+            val rpc240 = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertTrue(rpc240.cmd.contains("pos:240"))
+            assertTrue(rpc240.cmd.contains("start_pos:240"))
+
+            // First chapter at 0s on episode saved at 500s
+            client.playPocketEpisode(mac, savedEp, startPosSec = 0)
+            val rpcZero = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertTrue(rpcZero.cmd.contains("pos:0"))
+            assertTrue(rpcZero.cmd.contains("start_pos:0"))
+
+            // Negative startPosSec is coerced to 0
+            client.playPocketEpisode(mac, savedEp, startPosSec = -45)
+            val rpcNeg = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertTrue(rpcNeg.cmd.contains("pos:0"))
+            assertTrue(rpcNeg.cmd.contains("start_pos:0"))
+            assertFalse(rpcNeg.cmd.any { it.startsWith("pos:-") || it.startsWith("start_pos:-") })
+        }
+    }
+
+    @Test
+    fun transferPlaybackAndResumeNeverSendStartPos() {
+        val recorded = CopyOnWriteArrayList<RecordedRpc>()
+        val fromMac = "aa:bb:cc:dd:ee:12"
+        val toMac = "aa:bb:cc:dd:ee:13"
+
+        MiniJsonRpcServer { body ->
+            val rpc = parseRpc(body)
+            recorded.add(rpc)
+            val c0 = rpc.cmd.getOrNull(0)
+            val c1 = rpc.cmd.getOrNull(1)
+            when {
+                c0 == "trm" && c1 == "board" ->
+                    """{"result":{"pocket_acc":"alice","tiles_loop":[]}}"""
+                c0 == "trm" && c1 == "session" ->
+                    """{"result":{"active":1,"source":"pocket","ep_uuid":"ep-xfer-1","title":"Xfer Ep","subtitle":"Show","pos":410,"duration":1800}}"""
+                c0 == "status" ->
+                    """{"result":{"mode":"stop","time":410,"playlist_tracks":0,"playlist_cur_index":0,"playlist_loop":[{"url":"https://cdn.example.com/xfer.mp3"}]}}"""
+                else -> """{"result":{"ok":1}}"""
+            }
+        }.use { srv ->
+            val client = LyrionRpcClient("http://127.0.0.1:${srv.port}/jsonrpc.js")
+
+            // Transfer zone playback
+            client.transferPlayback(fromMac, toMac)
+            assertEquals(1, recorded.count { it.cmd.getOrNull(1) == "pc_play" })
+            val xferPlay = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertEquals(toMac, xferPlay.playerMac)
+            assertTrue(xferPlay.cmd.contains("pos:410"))
+            assertFalse(xferPlay.cmd.any { it.startsWith("start_pos:") })
+
+            // Resume via resumeOrPlay (LyrionResumePlan.ResumePocketEpisode)
+            client.resumeOrPlay(fromMac)
+            assertEquals(2, recorded.count { it.cmd.getOrNull(1) == "pc_play" })
+            val resumePlay = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertEquals(fromMac, resumePlay.playerMac)
+            assertTrue(resumePlay.cmd.contains("pos:410"))
+            assertFalse(resumePlay.cmd.any { it.startsWith("start_pos:") })
+
+            // Resume tile (resume_pc)
+            client.playTile(
+                fromMac,
+                BoardTile(
+                    kind = "resume_pc",
+                    acc = "alice",
+                    name = "Resume Pocket Casts"
+                )
+            )
+            assertEquals(3, recorded.count { it.cmd.getOrNull(1) == "pc_play" })
+            val tileResumePlay = recorded.last { it.cmd.getOrNull(1) == "pc_play" }
+            assertTrue(tileResumePlay.cmd.contains("resume:1"))
+            assertFalse(tileResumePlay.cmd.any { it.startsWith("start_pos:") })
+        }
+    }
 }

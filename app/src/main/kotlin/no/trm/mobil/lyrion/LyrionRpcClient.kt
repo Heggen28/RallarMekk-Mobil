@@ -2837,11 +2837,12 @@ class LyrionRpcClient(
         call(mac, listOf("trm", "st_play", "id:$bookId"), readTimeoutMs = 15_000)
     }
 
-    fun playPocketEpisode(mac: String, ep: PocketEpisode) {
+    fun playPocketEpisode(mac: String, ep: PocketEpisode, startPosSec: Int? = null) {
         val acc = resolvePocketAccount(mac)
         if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
             throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
         }
+        val safeStart = startPosSec?.coerceAtLeast(0)
         val cmd = mutableListOf<Any>(
             "trm", "pc_play",
             "uuid:${ep.uuid}",
@@ -2849,8 +2850,9 @@ class LyrionRpcClient(
             "title:${ep.title}",
             "pod_title:${ep.podcastTitle}",
             "duration:${ep.durationSec}",
-            "pos:${ep.posSec}"
+            "pos:${safeStart ?: ep.posSec}"
         )
+        if (safeStart != null) cmd.add("start_pos:$safeStart")
         if (ep.url.isNotBlank()) cmd.add("url:${ep.url}")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         call(mac, cmd, readTimeoutMs = 15_000)

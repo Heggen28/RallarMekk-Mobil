@@ -2101,7 +2101,8 @@ class RoonController(
             seekTo(posSec)
             updateOnMain { it.copy(showNowPlaying = true) }
         } else {
-            playPocketEpisode(ep.copy(posSec = posSec))
+            val safePos = posSec.coerceAtLeast(0)
+            playPocketEpisode(ep.copy(posSec = safePos), startPosSec = safePos)
         }
     }
 
@@ -2884,12 +2885,12 @@ class RoonController(
         }
     }
 
-    fun playPocketEpisode(ep: PocketEpisode) {
+    fun playPocketEpisode(ep: PocketEpisode, startPosSec: Int? = null) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
             runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, ep.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
-                rpc.playPocketEpisode(mac, ep)
+                rpc.playPocketEpisode(mac, ep, startPosSec = startPosSec)
                 updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
                 refreshBoardAndStatus(mac)
             }
