@@ -366,6 +366,22 @@ class LyrionRpcClient(
     fun fetchStorytelSupport(): Boolean? =
         StorytelSupport.parseCan(call("", listOf("can", "trm", "st_books", "?"), readTimeoutMs = 4_000).opt("_can"))
 
+    /** Whether the server supports Pocket Casts Del 1 explore/search RPCs (`trm pc_search`). Null on network error. */
+    fun fetchPocketCastsExploreSupport(): Boolean? = runCatching {
+        call("", listOf("can", "trm", "pc_search", "?"), readTimeoutMs = 4_000).optInt("_can", 0) == 1
+    }.getOrNull()
+
+    /** Checks `trm rights` for `app_pocketcasts`. Returns true when allowed or when `trm rights` is unavailable. */
+    fun fetchPocketRightsAllowed(mac: String): Boolean {
+        if (mac.isBlank()) return true
+        val res = runCatching { call(mac, listOf("trm", "rights"), readTimeoutMs = 4_000) }.getOrNull()
+            ?: return true
+        if (res.has("app_pocketcasts") && !res.isNull("app_pocketcasts")) {
+            return res.optInt("app_pocketcasts", 1) != 0
+        }
+        return true
+    }
+
     /** Har serveren Roon Listen Later-broen? Null ved manglende kontakt. */
     fun fetchListenLaterSupport(): Boolean? =
         runCatching { fetchListenLater(refresh = false).available }.getOrNull()
@@ -958,6 +974,59 @@ class LyrionRpcClient(
         return ""
     }
 
+    fun fetchPocketEpisodesPage(
+        mac: String,
+        tab: String,
+        offset: Int = 0,
+        limit: Int = 500,
+        query: String = ""
+    ): PocketListPage<PocketEpisode> {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 1000)
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketListPage(emptyList(), total = 0, offset = safeOffset, hasMore = false)
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_list",
+            "tab:$tab",
+            "offset:$safeOffset",
+            "limit:$safeLimit"
+        )
+        val trimmedQ = query.trim()
+        if (trimmedQ.isNotEmpty()) cmd.add("q:$trimmedQ")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 12_000)
+        val arr = res.optJSONArray("items_loop")
+        val out = mutableListOf<PocketEpisode>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val podUuid = o.optString("podcast_uuid", "")
+                val rawCover = o.optString("image").ifBlank {
+                    if (podUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$podUuid.jpg" else ""
+                }
+                out.add(
+                    PocketEpisode(
+                        uuid = o.optString("uuid", ""),
+                        podcastUuid = podUuid,
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
+                        podcastTitle = o.optString("podcast_title", "Pocket Casts"),
+                        url = o.optString("url", ""),
+                        posSec = o.optInt("pos", 0),
+                        durationSec = o.optInt("duration", 0),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                        published = o.optString("published", "")
+                    )
+                )
+            }
+        }
+        val total = res.optInt("total", out.size)
+        val resOffset = res.optInt("offset", safeOffset)
+        val hasMore = res.optInt("has_more", 0) == 1
+        return PocketListPage(items = out, total = total, offset = resOffset, hasMore = hasMore)
+    }
+
     fun fetchPocketEpisodes(mac: String, tab: String): List<PocketEpisode> {
         val acc = resolvePocketAccount(mac)
         if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
@@ -981,11 +1050,60 @@ class LyrionRpcClient(
                     url = o.optString("url", ""),
                     posSec = o.optInt("pos", 0),
                     durationSec = o.optInt("duration", 0),
-                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                    published = o.optString("published", "")
                 )
             )
         }
         return out
+    }
+
+    fun fetchPocketSubscriptionsPage(
+        mac: String,
+        offset: Int = 0,
+        limit: Int = 500,
+        query: String = ""
+    ): PocketListPage<PocketSubscription> {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 1000)
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketListPage(emptyList(), total = 0, offset = safeOffset, hasMore = false)
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_list",
+            "tab:subs",
+            "offset:$safeOffset",
+            "limit:$safeLimit"
+        )
+        val trimmedQ = query.trim()
+        if (trimmedQ.isNotEmpty()) cmd.add("q:$trimmedQ")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 12_000)
+        val arr = res.optJSONArray("items_loop")
+        val out = mutableListOf<PocketSubscription>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uuid = o.optString("uuid", "").trim()
+                if (uuid.isEmpty()) continue
+                val rawCover = o.optString("image").ifBlank {
+                    "https://static.pocketcasts.com/discover/images/200/$uuid.jpg"
+                }
+                out.add(
+                    PocketSubscription(
+                        uuid = uuid,
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
+                        author = o.optString("author", ""),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                    )
+                )
+            }
+        }
+        val total = res.optInt("total", out.size)
+        val resOffset = res.optInt("offset", safeOffset)
+        val hasMore = res.optInt("has_more", 0) == 1
+        return PocketListPage(items = out, total = total, offset = resOffset, hasMore = hasMore)
     }
 
     fun fetchPocketSubscriptions(mac: String): List<PocketSubscription> {
@@ -1015,35 +1133,366 @@ class LyrionRpcClient(
         return out
     }
 
-    fun fetchPocketPodcastEpisodes(mac: String, podcastUuid: String, fallbackPodcastTitle: String): List<PocketEpisode> {
+    fun fetchPocketPodcastDetail(
+        mac: String,
+        podcastUuid: String,
+        fallbackPodcastTitle: String = "",
+        offset: Int = 0,
+        limit: Int = 50,
+        sort: PocketSortOrder = PocketSortOrder.NEWEST,
+        query: String = "",
+        force: Boolean = false
+    ): PocketPodcastDetail {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 500)
         val acc = resolvePocketAccount(mac)
-        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
-        val cmd = mutableListOf<Any>("trm", "pc_pod", "uuid:$podcastUuid")
-        if (acc.isNotEmpty()) cmd.add("acc:$acc")
-        val res = call(mac, cmd, readTimeoutMs = 15_000)
-        val podTitle = res.optString("title").ifBlank { fallbackPodcastTitle }
-        val arr = res.optJSONArray("episodes_loop") ?: return emptyList()
-        val out = mutableListOf<PocketEpisode>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val puuid = o.optString("podcast_uuid").ifBlank { podcastUuid }
-            val rawCover = o.optString("image").ifBlank {
-                if (puuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$puuid.jpg" else ""
-            }
-            out.add(
-                PocketEpisode(
-                    uuid = o.optString("uuid", ""),
-                    podcastUuid = puuid,
-                    title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
-                    podcastTitle = o.optString("podcast_title").ifBlank { podTitle },
-                    url = o.optString("url", ""),
-                    posSec = o.optInt("pos", 0),
-                    durationSec = o.optInt("duration", 0),
-                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
-                )
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketPodcastDetail(
+                uuid = podcastUuid,
+                title = fallbackPodcastTitle,
+                author = "",
+                description = "",
+                category = "",
+                episodeFrequency = "",
+                imagePath = "",
+                subscribed = false,
+                defaultSort = sort,
+                totalEpisodes = 0,
+                unfilteredTotal = 0,
+                offset = safeOffset,
+                limit = safeLimit,
+                sort = sort,
+                hasMore = false,
+                episodes = emptyList()
             )
         }
-        return out
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_pod",
+            "uuid:$podcastUuid",
+            "offset:$safeOffset",
+            "limit:$safeLimit",
+            "sort:${sort.rpcValue}"
+        )
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isNotEmpty()) cmd.add("q:$trimmedQuery")
+        if (force) cmd.add("force:1")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val resolvedUuid = res.optString("uuid").ifBlank { podcastUuid }
+        val podTitle = res.optString("title").ifBlank { fallbackPodcastTitle }
+        val rawPodCover = res.optString("image").ifBlank {
+            if (resolvedUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$resolvedUuid.jpg" else ""
+        }
+        val podImagePath = LyrionFormatters.normalizeArtworkUrl(rawPodCover).orEmpty()
+
+        val arr = res.optJSONArray("episodes_loop")
+        val episodes = mutableListOf<PocketEpisode>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val puuid = o.optString("podcast_uuid").ifBlank { resolvedUuid }
+                val rawCover = o.optString("image").ifBlank {
+                    if (puuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$puuid.jpg" else ""
+                }
+                episodes.add(
+                    PocketEpisode(
+                        uuid = o.optString("uuid", ""),
+                        podcastUuid = puuid,
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
+                        podcastTitle = o.optString("podcast_title").ifBlank { podTitle },
+                        url = o.optString("url", ""),
+                        posSec = o.optInt("pos", 0),
+                        durationSec = o.optInt("duration", 0),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                        published = o.optString("published", ""),
+                        season = o.optInt("season", 0),
+                        episodeNumber = o.optInt("number", 0),
+                        episodeType = o.optString("episode_type", ""),
+                        starred = o.optInt("starred", 0) == 1,
+                        archived = o.optInt("archived", 0) == 1
+                    )
+                )
+            }
+        }
+        val totalEpisodes = res.optInt("total_episodes", episodes.size)
+        val unfilteredTotal = res.optInt("unfiltered_total", totalEpisodes)
+        return PocketPodcastDetail(
+            uuid = resolvedUuid,
+            title = podTitle,
+            author = res.optString("author", ""),
+            description = res.optString("description", ""),
+            category = res.optString("category", ""),
+            episodeFrequency = res.optString("episode_frequency", ""),
+            imagePath = podImagePath,
+            subscribed = res.optInt("subscribed", 0) == 1,
+            defaultSort = PocketSortOrder.fromRpcValue(res.optString("default_sort", "")),
+            totalEpisodes = totalEpisodes,
+            unfilteredTotal = unfilteredTotal,
+            offset = res.optInt("offset", safeOffset),
+            limit = res.optInt("limit", safeLimit),
+            sort = PocketSortOrder.fromRpcValue(res.optString("sort", sort.rpcValue)),
+            hasMore = res.optInt("has_more", 0) == 1,
+            episodes = episodes
+        )
+    }
+
+    fun fetchPocketPodcastEpisodes(mac: String, podcastUuid: String, fallbackPodcastTitle: String): List<PocketEpisode> =
+        fetchPocketPodcastDetail(
+            mac = mac,
+            podcastUuid = podcastUuid,
+            fallbackPodcastTitle = fallbackPodcastTitle,
+            offset = 0,
+            limit = 100
+        ).episodes
+
+    fun searchPocketCasts(
+        mac: String,
+        query: String,
+        type: String = "all",
+        offset: Int = 0,
+        limit: Int = 40
+    ): PocketSearchResults {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            return PocketSearchResults(query = "", podcasts = emptyList(), episodes = emptyList())
+        }
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketSearchResults(query = cleanQuery, podcasts = emptyList(), episodes = emptyList())
+        }
+        val cleanType = type.trim().lowercase().ifBlank { "all" }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_search",
+            "q:$cleanQuery",
+            "type:$cleanType",
+            "offset:${offset.coerceAtLeast(0)}",
+            "limit:${limit.coerceIn(1, 100)}"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val podcasts = mutableListOf<PocketSearchPodcast>()
+        val podArr = res.optJSONArray("podcasts_loop")
+        if (podArr != null) {
+            for (i in 0 until podArr.length()) {
+                val o = podArr.optJSONObject(i) ?: continue
+                val uuid = o.optString("uuid", "").trim()
+                if (uuid.isEmpty()) continue
+                val rawCover = o.optString("image").ifBlank {
+                    "https://static.pocketcasts.com/discover/images/200/$uuid.jpg"
+                }
+                podcasts.add(
+                    PocketSearchPodcast(
+                        uuid = uuid,
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
+                        author = o.optString("author", ""),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover).orEmpty(),
+                        subscribed = o.optInt("subscribed", 0) == 1
+                    )
+                )
+            }
+        }
+
+        val episodes = mutableListOf<PocketEpisode>()
+        val epArr = res.optJSONArray("episodes_loop")
+        if (epArr != null) {
+            for (i in 0 until epArr.length()) {
+                val o = epArr.optJSONObject(i) ?: continue
+                val podUuid = o.optString("podcast_uuid", "")
+                val rawCover = o.optString("image").ifBlank {
+                    if (podUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$podUuid.jpg" else ""
+                }
+                episodes.add(
+                    PocketEpisode(
+                        uuid = o.optString("uuid", ""),
+                        podcastUuid = podUuid,
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
+                        podcastTitle = o.optString("podcast_title", "Pocket Casts"),
+                        url = o.optString("url", ""),
+                        posSec = o.optInt("pos", 0),
+                        durationSec = o.optInt("duration", 0),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                        published = o.optString("published", "")
+                    )
+                )
+            }
+        }
+
+        return PocketSearchResults(
+            query = res.optString("query").ifBlank { cleanQuery },
+            podcasts = podcasts,
+            episodes = episodes
+        )
+    }
+
+    fun fetchPocketDiscover(
+        mac: String,
+        region: String? = null,
+        saveRegion: Boolean = false
+    ): PocketDiscoverIndex {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketDiscoverIndex(
+                region = "",
+                regionName = "",
+                regions = emptyList(),
+                sections = emptyList(),
+                categories = emptyList()
+            )
+        }
+        val cmd = mutableListOf<Any>("trm", "pc_discover")
+        val cleanRegion = region?.trim()?.lowercase().orEmpty()
+        if (cleanRegion.isNotEmpty()) cmd.add("region:$cleanRegion")
+        if (saveRegion) cmd.add("save_region:1")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val regions = mutableListOf<PocketDiscoverRegion>()
+        val regArr = res.optJSONArray("regions_loop")
+        if (regArr != null) {
+            for (i in 0 until regArr.length()) {
+                val o = regArr.optJSONObject(i) ?: continue
+                val code = o.optString("code", "").trim()
+                if (code.isEmpty()) continue
+                regions.add(
+                    PocketDiscoverRegion(
+                        code = code,
+                        name = o.optString("name", code).ifBlank { code }
+                    )
+                )
+            }
+        }
+
+        val sections = mutableListOf<PocketDiscoverSection>()
+        val secArr = res.optJSONArray("sections_loop")
+        if (secArr != null) {
+            for (i in 0 until secArr.length()) {
+                val o = secArr.optJSONObject(i) ?: continue
+                val sourceId = o.optString("source_id", "").trim()
+                if (sourceId.isEmpty()) continue
+                sections.add(
+                    PocketDiscoverSection(
+                        id = o.optString("id", sourceId),
+                        title = o.optString("title", ""),
+                        kind = o.optString("kind", ""),
+                        style = o.optString("style", ""),
+                        sourceId = sourceId
+                    )
+                )
+            }
+        }
+
+        val categories = mutableListOf<PocketDiscoverCategory>()
+        val catArr = res.optJSONArray("categories_loop")
+        if (catArr != null) {
+            for (i in 0 until catArr.length()) {
+                val o = catArr.optJSONObject(i) ?: continue
+                val sourceId = o.optString("source_id", "").trim()
+                if (sourceId.isEmpty()) continue
+                categories.add(
+                    PocketDiscoverCategory(
+                        id = o.optInt("id", 0),
+                        name = o.optString("name", ""),
+                        sourceId = sourceId
+                    )
+                )
+            }
+        }
+
+        return PocketDiscoverIndex(
+            region = res.optString("region", ""),
+            regionName = res.optString("region_name", ""),
+            regions = regions,
+            sections = sections,
+            categories = categories
+        )
+    }
+
+    fun fetchPocketDiscoverList(
+        mac: String,
+        sourceId: String,
+        region: String? = null,
+        offset: Int = 0,
+        limit: Int = 40
+    ): PocketDiscoverListPage {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 100)
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketDiscoverListPage(
+                title = "",
+                subtitle = "",
+                description = "",
+                items = emptyList(),
+                total = 0,
+                offset = safeOffset,
+                hasMore = false
+            )
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_discover_list",
+            "source_id:${sourceId.trim()}",
+            "offset:$safeOffset",
+            "limit:$safeLimit"
+        )
+        val cleanRegion = region?.trim()?.lowercase().orEmpty()
+        if (cleanRegion.isNotEmpty()) cmd.add("region:$cleanRegion")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val items = mutableListOf<PocketDiscoverItem>()
+        val arr = res.optJSONArray("items_loop")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val itemType = o.optString("item_type", "podcast").ifBlank { "podcast" }
+                val uuid = o.optString("uuid", "")
+                val podcastUuid = o.optString("podcast_uuid", "")
+                val coverUuid = podcastUuid.ifBlank { if (itemType != "episode") uuid else "" }
+                val rawCover = o.optString("image").ifBlank {
+                    if (coverUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$coverUuid.jpg" else ""
+                }
+                items.add(
+                    PocketDiscoverItem(
+                        itemType = itemType,
+                        uuid = uuid,
+                        podcastUuid = podcastUuid,
+                        podcastTitle = o.optString("podcast_title", ""),
+                        title = o.optString("title", ""),
+                        author = o.optString("author", ""),
+                        description = o.optString("description", ""),
+                        url = o.optString("url", ""),
+                        durationSec = o.optInt("duration", 0),
+                        published = o.optString("published", ""),
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover).orEmpty(),
+                        subscribed = o.optInt("subscribed", 0) == 1
+                    )
+                )
+            }
+        }
+
+        return PocketDiscoverListPage(
+            title = res.optString("title", ""),
+            subtitle = res.optString("subtitle", ""),
+            description = res.optString("description", ""),
+            items = items,
+            total = res.optInt("total", items.size),
+            offset = res.optInt("offset", safeOffset),
+            hasMore = res.optInt("has_more", 0) == 1
+        )
+    }
+
+    fun setPocketSubscription(mac: String, podcastUuid: String, subscribe: Boolean): Boolean {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val subCmd = if (subscribe) "pc_subscribe" else "pc_unsubscribe"
+        val cmd = mutableListOf<Any>("trm", subCmd, "uuid:${podcastUuid.trim()}")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return res.optInt("ok", 0) == 1
     }
 
     fun markPocketEpisodeDone(mac: String) {
@@ -1890,10 +2339,10 @@ class LyrionRpcClient(
             "podcast:${ep.podcastUuid}",
             "title:${ep.title}",
             "pod_title:${ep.podcastTitle}",
-            "url:${ep.url}",
             "duration:${ep.durationSec}",
             "pos:${ep.posSec}"
         )
+        if (ep.url.isNotBlank()) cmd.add("url:${ep.url}")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         call(mac, cmd, readTimeoutMs = 15_000)
     }

@@ -146,7 +146,13 @@ data class PocketEpisode(
     val url: String,
     val posSec: Int,
     val durationSec: Int,
-    val imagePath: String?
+    val imagePath: String?,
+    val published: String = "",
+    val season: Int = 0,
+    val episodeNumber: Int = 0,
+    val episodeType: String = "",
+    val starred: Boolean = false,
+    val archived: Boolean = false
 )
 
 data class PocketSubscription(
@@ -154,6 +160,113 @@ data class PocketSubscription(
     val title: String,
     val author: String,
     val imagePath: String?
+)
+
+enum class PocketSortOrder(val rpcValue: String) {
+    NEWEST("newest"),
+    OLDEST("oldest"),
+    SHORTEST("shortest"),
+    LONGEST("longest"),
+    TITLE("title");
+
+    companion object {
+        fun fromRpcValue(raw: String?): PocketSortOrder {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.rpcValue == clean } ?: NEWEST
+        }
+    }
+}
+
+data class PocketPodcastDetail(
+    val uuid: String,
+    val title: String,
+    val author: String,
+    val description: String,
+    val category: String,
+    val episodeFrequency: String,
+    val imagePath: String,
+    val subscribed: Boolean,
+    val defaultSort: PocketSortOrder,
+    val totalEpisodes: Int,
+    val unfilteredTotal: Int,
+    val offset: Int,
+    val limit: Int,
+    val sort: PocketSortOrder,
+    val hasMore: Boolean,
+    val episodes: List<PocketEpisode>
+)
+
+data class PocketSearchPodcast(
+    val uuid: String,
+    val title: String,
+    val author: String,
+    val imagePath: String,
+    val subscribed: Boolean
+)
+
+data class PocketSearchResults(
+    val query: String,
+    val podcasts: List<PocketSearchPodcast>,
+    val episodes: List<PocketEpisode>
+)
+
+data class PocketDiscoverRegion(
+    val code: String,
+    val name: String
+)
+
+data class PocketDiscoverSection(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val style: String,
+    val sourceId: String
+)
+
+data class PocketDiscoverCategory(
+    val id: Int,
+    val name: String,
+    val sourceId: String
+)
+
+data class PocketDiscoverIndex(
+    val region: String,
+    val regionName: String,
+    val regions: List<PocketDiscoverRegion>,
+    val sections: List<PocketDiscoverSection>,
+    val categories: List<PocketDiscoverCategory>
+)
+
+data class PocketDiscoverItem(
+    val itemType: String,
+    val uuid: String,
+    val podcastUuid: String,
+    val podcastTitle: String,
+    val title: String,
+    val author: String,
+    val description: String,
+    val url: String,
+    val durationSec: Int,
+    val published: String,
+    val imagePath: String,
+    val subscribed: Boolean
+)
+
+data class PocketDiscoverListPage(
+    val title: String,
+    val subtitle: String,
+    val description: String,
+    val items: List<PocketDiscoverItem>,
+    val total: Int,
+    val offset: Int,
+    val hasMore: Boolean
+)
+
+data class PocketListPage<T>(
+    val items: List<T>,
+    val total: Int,
+    val offset: Int,
+    val hasMore: Boolean
 )
 
 data class NrkChannel(
