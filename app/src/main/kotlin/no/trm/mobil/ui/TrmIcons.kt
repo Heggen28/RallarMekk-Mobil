@@ -272,6 +272,41 @@ object TrmIcons {
         )
     }
 
+    val CreateNewFolder: ImageVector by lazy {
+        vectorIcon(
+            name = "CreateNewFolder",
+            pathData = "M20,6h-8l-2,-2H4c-1.11,0 -1.99,0.89 -1.99,2L2,18c0,1.11 0.89,2 2,2h16c1.11,0 2,-0.89 2,-2V8c0,-1.11 -0.89,-2 -2,-2zM19,14h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"
+        )
+    }
+
+    val FilterList: ImageVector by lazy {
+        vectorIcon(
+            name = "FilterList",
+            pathData = "M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"
+        )
+    }
+
+    val History: ImageVector by lazy {
+        vectorIcon(
+            name = "History",
+            pathData = "M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z"
+        )
+    }
+
+    val Edit: ImageVector by lazy {
+        vectorIcon(
+            name = "Edit",
+            pathData = "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z"
+        )
+    }
+
+    val DriveFileMove: ImageVector by lazy {
+        vectorIcon(
+            name = "DriveFileMove",
+            pathData = "M20,6h-8l-2,-2H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2zM14,18v-3h-4v-4h4V8l5,5 -5,5z"
+        )
+    }
+
     private fun vectorIcon(name: String, pathData: String): ImageVector {
         return ImageVector.Builder(
             name = name,

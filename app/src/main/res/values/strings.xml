@@ -493,6 +493,32 @@
     <string name="tabs_pocket_remove_queue">Remove from queue</string>
     <string name="tabs_pocket_cd_queue_actions">Queue options</string>
     <string name="tabs_pocket_show_archived">Show archived</string>
+    <string name="tabs_pocket_filters">Filters</string>
+    <string name="tabs_pocket_starred">Starred</string>
+    <string name="tabs_pocket_history">History</string>
+    <string name="tabs_pocket_filters_empty">No filters found</string>
+    <string name="tabs_pocket_starred_empty">No starred episodes</string>
+    <string name="tabs_pocket_history_empty">No listening history yet</string>
+    <string name="tabs_pocket_playlist_smart">Smart</string>
+    <string name="tabs_pocket_playlist_manual">Manual</string>
+    <string name="tabs_pocket_new_folder">New folder</string>
+    <string name="tabs_pocket_folder">Folder</string>
+    <string name="tabs_pocket_no_folder">No folder</string>
+    <string name="tabs_pocket_folder_choose_title">Choose folder</string>
+    <string name="tabs_pocket_folder_name_hint">Folder name</string>
+    <string name="tabs_pocket_folder_create_title">New folder</string>
+    <string name="tabs_pocket_folder_create_confirm">Create</string>
+    <string name="tabs_pocket_folder_rename">Rename</string>
+    <string name="tabs_pocket_folder_rename_title">Edit folder</string>
+    <string name="tabs_pocket_folder_save">Save</string>
+    <string name="tabs_pocket_folder_move_podcasts">Move podcasts</string>
+    <string name="tabs_pocket_folder_move_confirm">Move</string>
+    <string name="tabs_pocket_folder_delete">Delete</string>
+    <string name="tabs_pocket_folder_delete_title">Delete \"%1$s\"?</string>
+    <string name="tabs_pocket_folder_delete_confirm">Delete</string>
+    <string name="tabs_pocket_folder_empty">No podcasts in this folder</string>
+    <string name="tabs_pocket_folder_in_folder">In folder</string>
+    <string name="tabs_pocket_cd_folder_color">Folder color %1$d</string>
     <string name="ctrl_toast_pocket_play_next">Added next in Up Next</string>
     <string name="ctrl_toast_pocket_play_last">Added to end of Up Next</string>
     <string name="ctrl_toast_pocket_removed_queue">Removed from Up Next</string>
@@ -642,5 +668,9 @@
     <plurals name="tabs_pocket_episodes_total">
         <item quantity="one">%1$s episode</item>
         <item quantity="other">%1$s episodes</item>
+    </plurals>
+    <plurals name="tabs_pocket_folder_podcast_count">
+        <item quantity="one">%1$d podcast</item>
+        <item quantity="other">%1$d podcasts</item>
     </plurals>
 </resources>

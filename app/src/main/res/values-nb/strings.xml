@@ -493,6 +493,32 @@
     <string name="tabs_pocket_remove_queue">Fjern fra kø</string>
     <string name="tabs_pocket_cd_queue_actions">Køvalg</string>
     <string name="tabs_pocket_show_archived">Vis arkiverte</string>
+    <string name="tabs_pocket_filters">Filtre</string>
+    <string name="tabs_pocket_starred">Stjernemerkede</string>
+    <string name="tabs_pocket_history">Historikk</string>
+    <string name="tabs_pocket_filters_empty">Ingen filtre funnet</string>
+    <string name="tabs_pocket_starred_empty">Ingen stjernemerkede episoder</string>
+    <string name="tabs_pocket_history_empty">Ingen lyttehistorikk ennå</string>
+    <string name="tabs_pocket_playlist_smart">Smart</string>
+    <string name="tabs_pocket_playlist_manual">Manuell</string>
+    <string name="tabs_pocket_new_folder">Ny mappe</string>
+    <string name="tabs_pocket_folder">Mappe</string>
+    <string name="tabs_pocket_no_folder">Ingen mappe</string>
+    <string name="tabs_pocket_folder_choose_title">Velg mappe</string>
+    <string name="tabs_pocket_folder_name_hint">Mappenavn</string>
+    <string name="tabs_pocket_folder_create_title">Ny mappe</string>
+    <string name="tabs_pocket_folder_create_confirm">Opprett</string>
+    <string name="tabs_pocket_folder_rename">Gi nytt navn</string>
+    <string name="tabs_pocket_folder_rename_title">Rediger mappe</string>
+    <string name="tabs_pocket_folder_save">Lagre</string>
+    <string name="tabs_pocket_folder_move_podcasts">Flytt podkaster</string>
+    <string name="tabs_pocket_folder_move_confirm">Flytt</string>
+    <string name="tabs_pocket_folder_delete">Slett</string>
+    <string name="tabs_pocket_folder_delete_title">Slette «%1$s»?</string>
+    <string name="tabs_pocket_folder_delete_confirm">Slett</string>
+    <string name="tabs_pocket_folder_empty">Ingen podkaster i denne mappen</string>
+    <string name="tabs_pocket_folder_in_folder">I mappen</string>
+    <string name="tabs_pocket_cd_folder_color">Mappefarge %1$d</string>
     <string name="ctrl_toast_pocket_play_next">Lagt neste i Up Next</string>
     <string name="ctrl_toast_pocket_play_last">Lagt sist i Up Next</string>
     <string name="ctrl_toast_pocket_removed_queue">Fjernet fra Up Next</string>
@@ -642,5 +668,9 @@
     <plurals name="tabs_pocket_episodes_total">
         <item quantity="one">%1$s episode</item>
         <item quantity="other">%1$s episoder</item>
+    </plurals>
+    <plurals name="tabs_pocket_folder_podcast_count">
+        <item quantity="one">%1$d podkast</item>
+        <item quantity="other">%1$d podkaster</item>
     </plurals>
 </resources>
