@@ -172,15 +172,15 @@ data class PocketEpisodeDetails(
     val title: String,
     val podcastTitle: String,
     val published: String,
-    val durationSec: Int,
-    val posSec: Int,
-    val status: Int,
-    val starred: Boolean,
-    val archived: Boolean,
-    val imagePath: String,
-    val showNotes: String,
-    val hasShowNotes: Boolean,
-    val chapters: List<ChapterItem>
+    val durationSec: Int? = null,
+    val posSec: Int? = null,
+    val status: Int? = null,
+    val starred: Boolean? = null,
+    val archived: Boolean? = null,
+    val imagePath: String = "",
+    val showNotes: String = "",
+    val hasShowNotes: Boolean = false,
+    val chapters: List<ChapterItem> = emptyList()
 )
 
 data class PocketEpisodeStateResult(
@@ -319,8 +319,6 @@ object PocketDiscoverLocalizer {
         "popular" to "Populært",
         "staff picks" to "Redaksjonens utvalgte",
         "you might like" to "Du vil kanskje like",
-        "loved by listeners of" to "Likt av lyttere på",
-        "because you like" to "Fordi du liker",
         "browse by category" to "Kategorier",
         "categories" to "Kategorier",
         "networks" to "Podkastnettverk",
@@ -448,6 +446,17 @@ object PocketDiscoverLocalizer {
         "south africa" to "Sør-Afrika"
     )
 
+    private val INCOMPLETE_REC_HEADING_RE = Regex(
+        """^(?:loved\s+by\s+listeners\s+of|because\s+you\s+like)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isIncompleteRecommendationHeading(rawTitle: String): Boolean {
+        val trimmed = rawTitle.trim()
+        if (trimmed.isEmpty()) return false
+        return INCOMPLETE_REC_HEADING_RE.matches(trimmed)
+    }
+
     fun localizeHeading(rawTitle: String, isNorwegian: Boolean): String {
         if (!isNorwegian) return rawTitle
         val trimmed = rawTitle.trim()
@@ -471,7 +480,7 @@ object PocketDiscoverLocalizer {
             return "Populært i ${localizeRegion("", m.groupValues[1].trim(), true)}"
         }
         LOVED_BY_RE.matchEntire(trimmed)?.let { m ->
-            return "Likt av lyttere på ${m.groupValues[1].trim()}"
+            return "Likt av lyttere av ${m.groupValues[1].trim()}"
         }
         BECAUSE_YOU_LIKE_RE.matchEntire(trimmed)?.let { m ->
             return "Fordi du liker ${m.groupValues[1].trim()}"
@@ -505,6 +514,96 @@ data class PocketListPage<T>(
     val items: List<T>,
     val total: Int,
     val offset: Int,
+    val hasMore: Boolean
+)
+
+data class PocketFolder(
+    val uuid: String,
+    val name: String,
+    val color: Int = 0,
+    val podcastCount: Int = 0,
+    val sortPosition: Int = 0,
+    val podcastsSortType: Int = 0,
+    val imageUrl: String? = null
+)
+
+/**
+ * 12-color palette (indices 0..11) for Pocket Casts folders, tuned for dark and light themes.
+ */
+object PocketFolderColors {
+    private val DARK_COLORS = longArrayOf(
+        0xFFE57373L,
+        0xFFFFB74DL,
+        0xFFFFD54FL,
+        0xFF81C784L,
+        0xFF4DB6ACL,
+        0xFF4FC3F7L,
+        0xFF7986CBL,
+        0xFFBA68C8L,
+        0xFFF06292L,
+        0xFFA1887FL,
+        0xFF90A4AEL,
+        0xFFAAD576L
+    )
+
+    private val LIGHT_COLORS = longArrayOf(
+        0xFFC62828L,
+        0xFFEF6C00L,
+        0xFFF9A825L,
+        0xFF2E7D32L,
+        0xFF00796BL,
+        0xFF0277BDL,
+        0xFF3949ABL,
+        0xFF7B1FA2L,
+        0xFFC2185BL,
+        0xFF6D4C41L,
+        0xFF546E7AL,
+        0xFF558B2FL
+    )
+
+    fun argb(index: Int, dark: Boolean = true): Long {
+        val palette = if (dark) DARK_COLORS else LIGHT_COLORS
+        val safeIdx = ((index % palette.size) + palette.size) % palette.size
+        return palette[safeIdx]
+    }
+}
+
+data class PocketFoldersOverview(
+    val hasPlus: Boolean,
+    val tier: String,
+    val folders: List<PocketFolder>,
+    val rootPodcasts: List<PocketSubscription>
+)
+
+data class PocketFolderDetail(
+    val folderUuid: String,
+    val folderName: String,
+    val color: Int,
+    val podcasts: List<PocketSubscription>,
+    val total: Int,
+    val hasMore: Boolean
+)
+
+data class PocketPlaylistSummary(
+    val uuid: String,
+    val title: String,
+    val manual: Boolean,
+    val iconId: Int = 0,
+    val sortType: Int = 0,
+    val allPodcasts: Boolean = true,
+    val starred: Boolean = false,
+    val filterHours: Int = 0,
+    val filterDuration: Boolean = false,
+    val longerThan: Int = 20,
+    val shorterThan: Int = 40
+)
+
+data class PocketPlaylistDetail(
+    val uuid: String,
+    val title: String,
+    val manual: Boolean,
+    val episodes: List<PocketEpisode>,
+    val total: Int,
     val hasMore: Boolean
 )
 

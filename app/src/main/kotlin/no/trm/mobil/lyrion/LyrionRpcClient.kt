@@ -384,6 +384,11 @@ class LyrionRpcClient(
         call("", listOf("can", "trm", "pc_ep_state", "?"), readTimeoutMs = 4_000).optInt("_can", 0) == 1
     }.getOrNull()
 
+    /** Whether the server supports Pocket Casts Del 3 library RPCs (`trm pc_playlists`). Null on network error. */
+    fun fetchPocketCastsLibrarySupport(): Boolean? = runCatching {
+        call("", listOf("can", "trm", "pc_playlists", "?"), readTimeoutMs = 4_000).optInt("_can", 0) == 1
+    }.getOrNull()
+
     /** Checks `trm rights` for `app_pocketcasts`. Returns true when allowed or when `trm rights` is unavailable. */
     fun fetchPocketRightsAllowed(mac: String): Boolean {
         if (mac.isBlank()) return true
@@ -987,6 +992,15 @@ class LyrionRpcClient(
         return ""
     }
 
+    /** Fetches a paginated Pocket Casts episode list (`in_progress`, `up_next`, `new_releases`, `starred`, `history`). */
+    fun fetchPocketListPage(
+        mac: String,
+        tab: String,
+        offset: Int = 0,
+        limit: Int = 80
+    ): PocketListPage<PocketEpisode> =
+        fetchPocketEpisodesPage(mac = mac, tab = tab, offset = offset, limit = limit, query = "")
+
     fun fetchPocketEpisodesPage(
         mac: String,
         tab: String,
@@ -1547,11 +1561,11 @@ class LyrionRpcClient(
                 title = "",
                 podcastTitle = "",
                 published = "",
-                durationSec = 0,
-                posSec = 0,
-                status = 0,
-                starred = false,
-                archived = false,
+                durationSec = null,
+                posSec = null,
+                status = null,
+                starred = null,
+                archived = null,
                 imagePath = "",
                 showNotes = "",
                 hasShowNotes = false,
@@ -1583,11 +1597,11 @@ class LyrionRpcClient(
             title = res.optString("title", ""),
             podcastTitle = res.optString("podcast_title", ""),
             published = res.optString("published", ""),
-            durationSec = res.optInt("duration", 0),
-            posSec = res.optInt("pos", 0),
-            status = res.optInt("status", 0),
-            starred = res.optInt("starred", 0) == 1,
-            archived = res.optInt("archived", 0) == 1,
+            durationSec = if (res.has("duration") && !res.isNull("duration")) res.optInt("duration") else null,
+            posSec = if (res.has("pos") && !res.isNull("pos")) res.optInt("pos") else null,
+            status = if (res.has("status") && !res.isNull("status")) res.optInt("status") else null,
+            starred = if (res.has("starred") && !res.isNull("starred")) res.optInt("starred") == 1 else null,
+            archived = if (res.has("archived") && !res.isNull("archived")) res.optInt("archived") == 1 else null,
             imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover).orEmpty(),
             showNotes = showNotes,
             hasShowNotes = hasShowNotes,
@@ -1672,6 +1686,314 @@ class LyrionRpcClient(
 
     fun markPocketEpisodeDone(mac: String) {
         call(mac, listOf("trm", "pc_done"))
+    }
+
+    private fun parsePocketSubscriptionArray(arr: JSONArray?): List<PocketSubscription> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<PocketSubscription>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uuid = o.optString("uuid", "").trim()
+            if (uuid.isEmpty()) continue
+            val rawCover = o.optString("image").ifBlank {
+                "https://static.pocketcasts.com/discover/images/200/$uuid.jpg"
+            }
+            out.add(
+                PocketSubscription(
+                    uuid = uuid,
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
+                    author = o.optString("author", ""),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parsePocketEpisodeArray(arr: JSONArray?): List<PocketEpisode> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<PocketEpisode>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val podUuid = o.optString("podcast_uuid", "")
+            val rawCover = o.optString("image").ifBlank {
+                if (podUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$podUuid.jpg" else ""
+            }
+            out.add(
+                PocketEpisode(
+                    uuid = o.optString("uuid", ""),
+                    podcastUuid = podUuid,
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
+                    podcastTitle = o.optString("podcast_title", "Pocket Casts"),
+                    url = o.optString("url", ""),
+                    posSec = o.optInt("pos", 0),
+                    durationSec = o.optInt("duration", 0),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                    published = o.optString("published", ""),
+                    season = o.optInt("season", 0),
+                    episodeNumber = o.optInt("number", 0),
+                    episodeType = o.optString("episode_type", ""),
+                    starred = o.optInt("starred", 0) == 1,
+                    archived = o.optInt("archived", 0) == 1,
+                    status = o.optInt("status", 0)
+                )
+            )
+        }
+        return out
+    }
+
+    /** Fetches Pocket Casts folders and root podcasts via `trm pc_folders`. */
+    fun fetchPocketFolders(mac: String): PocketFoldersOverview {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketFoldersOverview(
+                hasPlus = false,
+                tier = "free",
+                folders = emptyList(),
+                rootPodcasts = emptyList()
+            )
+        }
+        val cmd = mutableListOf<Any>("trm", "pc_folders")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val folders = mutableListOf<PocketFolder>()
+        val foldersArr = res.optJSONArray("folders_loop")
+        if (foldersArr != null) {
+            for (i in 0 until foldersArr.length()) {
+                val o = foldersArr.optJSONObject(i) ?: continue
+                val uuid = o.optString("uuid").ifBlank { o.optString("folder_uuid", "") }.trim()
+                if (uuid.isEmpty()) continue
+                folders.add(
+                    PocketFolder(
+                        uuid = uuid,
+                        name = o.optString("name", ""),
+                        color = o.optInt("color", 0),
+                        podcastCount = if (o.has("podcast_count")) o.optInt("podcast_count", 0) else o.optInt("count", 0),
+                        sortPosition = o.optInt("sort_position", 0),
+                        podcastsSortType = o.optInt("podcasts_sort_type", 0),
+                        imageUrl = LyrionFormatters.normalizeArtworkUrl(o.optString("image", ""))
+                    )
+                )
+            }
+        }
+        val rootArr = res.optJSONArray("root_podcasts_loop") ?: res.optJSONArray("podcasts_loop")
+        return PocketFoldersOverview(
+            hasPlus = res.optInt("has_plus", 0) == 1,
+            tier = res.optString("tier", "free").ifBlank { "free" },
+            folders = folders,
+            rootPodcasts = parsePocketSubscriptionArray(rootArr)
+        )
+    }
+
+    /** Fetches paginated podcasts inside a Pocket Casts folder via `trm pc_folders folder_uuid:...`. */
+    fun fetchPocketFolderPodcasts(
+        mac: String,
+        folderUuid: String,
+        offset: Int = 0,
+        limit: Int = 80
+    ): PocketFolderDetail {
+        val cleanUuid = folderUuid.trim()
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 500)
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketFolderDetail(
+                folderUuid = cleanUuid,
+                folderName = "",
+                color = 0,
+                podcasts = emptyList(),
+                total = 0,
+                hasMore = false
+            )
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_folders",
+            "folder_uuid:$cleanUuid",
+            "offset:$safeOffset",
+            "limit:$safeLimit"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val podcasts = parsePocketSubscriptionArray(
+            res.optJSONArray("podcasts_loop") ?: res.optJSONArray("items_loop")
+        )
+        return PocketFolderDetail(
+            folderUuid = res.optString("folder_uuid").ifBlank { cleanUuid },
+            folderName = res.optString("folder_name").ifBlank { res.optString("name", "") },
+            color = res.optInt("color", 0),
+            podcasts = podcasts,
+            total = res.optInt("total", podcasts.size),
+            hasMore = res.optInt("has_more", 0) == 1
+        )
+    }
+
+    /** Creates a Pocket Casts folder via `trm pc_folder create`. */
+    fun createPocketFolder(
+        mac: String,
+        name: String,
+        color: Int = 0,
+        podcastUuids: List<String> = emptyList()
+    ): PocketFolder {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cleanName = name.trim()
+        val cleanUuids = podcastUuids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_folder", "create",
+            "name:$cleanName",
+            "color:$color"
+        )
+        if (cleanUuids.isNotEmpty()) cmd.add("podcasts:${cleanUuids.joinToString(",")}")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return PocketFolder(
+            uuid = res.optString("folder_uuid").ifBlank { res.optString("uuid", "") }.trim(),
+            name = res.optString("name").ifBlank { cleanName },
+            color = res.optInt("color", color),
+            podcastCount = if (res.has("podcast_count")) res.optInt("podcast_count", cleanUuids.size) else cleanUuids.size,
+            sortPosition = res.optInt("sort_position", 0),
+            podcastsSortType = res.optInt("podcasts_sort_type", 0),
+            imageUrl = LyrionFormatters.normalizeArtworkUrl(res.optString("image", ""))
+        )
+    }
+
+    /** Renames (and optionally recolors) a Pocket Casts folder via `trm pc_folder rename`. */
+    fun renamePocketFolder(
+        mac: String,
+        folderUuid: String,
+        name: String,
+        color: Int? = null
+    ): Boolean {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_folder", "rename",
+            "folder_uuid:${folderUuid.trim()}",
+            "name:${name.trim()}"
+        )
+        if (color != null) cmd.add("color:$color")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return res.optInt("ok", 0) == 1
+    }
+
+    /** Deletes a Pocket Casts folder via `trm pc_folder delete folder_uuid:... confirm:1`. */
+    fun deletePocketFolder(mac: String, folderUuid: String): Boolean {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_folder", "delete",
+            "folder_uuid:${folderUuid.trim()}",
+            "confirm:1"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return res.optInt("ok", 0) == 1
+    }
+
+    /** Moves podcasts into a folder (or back to root when [folderUuid] is null/blank) via `trm pc_folder move`. */
+    fun movePocketPodcastsToFolder(
+        mac: String,
+        podcastUuids: List<String>,
+        folderUuid: String?
+    ): Boolean {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cleanUuids = podcastUuids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanUuids.isEmpty()) return false
+        val cleanFolder = folderUuid?.trim().orEmpty()
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_folder", "move",
+            "podcasts:${cleanUuids.joinToString(",")}",
+            "folder_uuid:$cleanFolder"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return res.optInt("ok", 0) == 1
+    }
+
+    /** Fetches Pocket Casts filters / playlists via `trm pc_playlists`. */
+    fun fetchPocketPlaylists(mac: String): List<PocketPlaylistSummary> {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) return emptyList()
+        val cmd = mutableListOf<Any>("trm", "pc_playlists")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        val arr = res.optJSONArray("playlists_loop") ?: res.optJSONArray("items_loop") ?: return emptyList()
+        val out = mutableListOf<PocketPlaylistSummary>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uuid = o.optString("uuid", "").trim()
+            if (uuid.isEmpty()) continue
+            out.add(
+                PocketPlaylistSummary(
+                    uuid = uuid,
+                    title = o.optString("title", ""),
+                    manual = o.optInt("manual", 0) == 1,
+                    iconId = o.optInt("icon_id", 0),
+                    sortType = o.optInt("sort_type", 0),
+                    allPodcasts = o.optInt("all_podcasts", 1) == 1,
+                    starred = o.optInt("starred", 0) == 1,
+                    filterHours = o.optInt("filter_hours", 0),
+                    filterDuration = o.optInt("filter_duration", 0) == 1,
+                    longerThan = o.optInt("longer_than", 20),
+                    shorterThan = o.optInt("shorter_than", 40)
+                )
+            )
+        }
+        return out
+    }
+
+    /** Fetches paginated episodes for a Pocket Casts filter / playlist via `trm pc_playlists uuid:...`. */
+    fun fetchPocketPlaylistEpisodes(
+        mac: String,
+        playlistUuid: String,
+        offset: Int = 0,
+        limit: Int = 40
+    ): PocketPlaylistDetail {
+        val cleanUuid = playlistUuid.trim()
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, 200)
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketPlaylistDetail(
+                uuid = cleanUuid,
+                title = "",
+                manual = false,
+                episodes = emptyList(),
+                total = 0,
+                hasMore = false
+            )
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_playlists",
+            "uuid:$cleanUuid",
+            "offset:$safeOffset",
+            "limit:$safeLimit"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        val episodes = parsePocketEpisodeArray(
+            res.optJSONArray("episodes_loop") ?: res.optJSONArray("items_loop")
+        )
+        return PocketPlaylistDetail(
+            uuid = res.optString("uuid").ifBlank { cleanUuid },
+            title = res.optString("title", ""),
+            manual = res.optInt("manual", 0) == 1,
+            episodes = episodes,
+            total = res.optInt("total", episodes.size),
+            hasMore = res.optInt("has_more", 0) == 1
+        )
     }
 
     fun fetchNrkChannels(): List<NrkChannel> {
