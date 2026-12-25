@@ -2789,7 +2789,7 @@ private fun ServiceSearchBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        placeholder = { Text(placeholder, fontSize = 13.sp, color = RoonColors.TextMuted) },
+        placeholder = { Text(placeholder, fontSize = 13.sp, color = RoonColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = RoonColors.TextSecondary) },
         trailingIcon = {

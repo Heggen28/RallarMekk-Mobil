@@ -128,7 +128,7 @@
     <string name="ctrl_toast_added_to_queue_quoted">«%1$s» lagt i køen</string>
     <string name="ctrl_toast_opening_quoted">Åpner «%1$s»…</string>
     <string name="ctrl_toast_album_not_in_library_searching_tidal">Fant ikke albumet i biblioteket – søker i TIDAL</string>
-    <string name="ctrl_toast_volume_limit">Volumsperre: maks %1$d %%</string>
+    <string name="ctrl_toast_volume_limit">Volumsperre: maks %1$d\u00A0%%</string>
     <string name="ctrl_toast_searching_tidal_quoted">Søker «%1$s» i TIDAL…</string>
     <string name="ctrl_toast_playing_via_quoted">Spiller «%1$s» via %2$s</string>
     <string name="ctrl_toast_no_direct_match_opening_tidal">Fant ikke direkte treff – åpner TIDAL-søk for «%1$s»</string>
@@ -147,7 +147,7 @@
     <string name="ctrl_signal_output_zone">Utgang: %1$s</string>
     <string name="ctrl_signal_no_player_selected">Ingen spiller valgt</string>
     <string name="ctrl_signal_builtin_squeezelite">Innebygd Squeezelite · AAudio SHARED</string>
-    <string name="ctrl_signal_power_on_volume">På · Volum %1$d %%</string>
+    <string name="ctrl_signal_power_on_volume">På · Volum %1$d\u00A0%%</string>
     <string name="ctrl_signal_standby">Standby</string>
     <string name="core_key_store_incomplete">Ufullstendig nøkkellager: både kryptert privatnøkkel og offentlig nøkkel må finnes.</string>
     <string name="core_no_saved_private_key">Ingen lagret Ed25519-privatnøkkel funnet.</string>
@@ -258,8 +258,8 @@
     <string name="act_invalid_server_address">Ugyldig serveradresse</string>
     <string name="act_onboarding_rejected">Registrering avvist av Lyrion-serveren</string>
     <string name="act_onboarding_http_error">HTTP %1$d fra Lyrion: %2$s</string>
-    <string name="main_volume_capped">%1$d %% · Maks %2$d %%</string>
-    <string name="main_volume_percent">%1$d %%</string>
+    <string name="main_volume_capped">%1$d\u00A0%% · Maks %2$d\u00A0%%</string>
+    <string name="main_volume_percent">%1$d\u00A0%%</string>
     <string name="main_cd_volume_down">Volum ned</string>
     <string name="main_cd_volume_up">Volum opp</string>
     <string name="main_welcome_description">Skann QR-koden fra Lyrion-innstillingene (RallarMekk Mobilserver) på hjemme-LAN for å koble til anlegget.</string>
@@ -407,7 +407,7 @@
     <string name="tabs_listen_later_no_hits">Ingen treff i Listen Later</string>
     <string name="tabs_listen_later_empty">Listen Later-køen i Roon er tom</string>
     <string name="tabs_search_in_tidal">Søk i TIDAL →</string>
-    <string name="tabs_search_nrk">Søk i NRK Radio – podkast, serie, hørespill…</string>
+    <string name="tabs_search_nrk">Søk i NRK Radio, podkaster og serier</string>
     <string name="tabs_nrk_recommended">Anbefalt fra NRK</string>
     <string name="tabs_nrk_live_now">Direkte nå</string>
     <string name="tabs_nrk_live_badge">● DIREKTE</string>
@@ -448,7 +448,7 @@
     <string name="sheets_chapters">Kapitler</string>
     <string name="sheets_queue_with_count">Kø (%1$d)</string>
     <string name="sheets_done">Ferdig</string>
-    <string name="sheets_volume_percent">Volum %1$d%%</string>
+    <string name="sheets_volume_percent">Volum %1$d\u00A0%%</string>
     <string name="sheets_prev_chapter">Forrige kapittel</string>
     <string name="sheets_minus_5_min">-5 min</string>
     <string name="sheets_minus_15s">-15s</string>
@@ -477,7 +477,7 @@
     <string name="sheets_zones_volume">Soner &amp; Volum</string>
     <string name="sheets_power_toggle">Strøm av/på</string>
     <string name="sheets_active_zone">Aktiv sone</string>
-    <string name="sheets_percent_value">%1$d %%</string>
+    <string name="sheets_percent_value">%1$d\u00A0%%</string>
     <string name="sheets_volume_down">Volum ned</string>
     <string name="sheets_volume_up">Volum opp</string>
     <string name="sheets_phone_playing">Spiller lyd på telefonen</string>

@@ -407,7 +407,7 @@
     <string name="tabs_listen_later_no_hits">No matches in Listen Later</string>
     <string name="tabs_listen_later_empty">Listen Later queue in Roon is empty</string>
     <string name="tabs_search_in_tidal">Search in TIDAL →</string>
-    <string name="tabs_search_nrk">Search NRK Radio – podcasts, series, radio drama…</string>
+    <string name="tabs_search_nrk">Search NRK Radio, podcasts and series</string>
     <string name="tabs_nrk_recommended">Recommended from NRK</string>
     <string name="tabs_nrk_live_now">Live now</string>
     <string name="tabs_nrk_live_badge">● LIVE</string>

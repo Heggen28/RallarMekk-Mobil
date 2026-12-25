@@ -1055,8 +1055,15 @@ fun RoonZoneVolumeSheet(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    // The phone may be selected while its player is off, and is then not in the server's player list.
+                    val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
+                        ui.selectedMac.equals(phonePlayerStatus.virtualMac, ignoreCase = true)
                     Text(
-                        text = ui.selectedPlayer?.name ?: stringResource(R.string.sheets_active_zone),
+                        text = if (isPhoneZone) {
+                            phonePlayerStatus.playerName
+                        } else {
+                            ui.selectedPlayer?.name ?: stringResource(R.string.sheets_active_zone)
+                        },
                         color = RoonColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp

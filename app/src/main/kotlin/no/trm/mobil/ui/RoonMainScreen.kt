@@ -648,7 +648,7 @@ private fun RoonTabStrip(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         for (tab in tabs) {
             val selected = tab == activeTab
@@ -662,7 +662,7 @@ private fun RoonTabStrip(
                         shape = RoundedCornerShape(6.dp)
                     )
                     .clickable { onSelectTab(tab) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
             ) {
                 Text(
                     text = stringResource(tab.labelRes),

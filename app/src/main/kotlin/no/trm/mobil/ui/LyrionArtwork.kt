@@ -6,7 +6,7 @@ import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -343,7 +343,7 @@ fun LyrionArtwork(
     }
 
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(shape)
             .background(accentTint)
@@ -359,16 +359,17 @@ fun LyrionArtwork(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val compact = maxWidth < 56.dp
             Text(
                 text = fallbackText.take(12).uppercase(),
                 color = RoonColors.TextSecondary,
-                fontSize = 11.sp,
+                fontSize = if (compact) 9.sp else 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
+                letterSpacing = if (compact) 0.sp else 0.8.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(6.dp)
+                modifier = Modifier.padding(if (compact) 2.dp else 6.dp)
             )
         }
     }
