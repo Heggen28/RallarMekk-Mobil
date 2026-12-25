@@ -15,6 +15,7 @@ import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
+import no.trm.mobil.R
 import no.trm.mobil.core.KeyManager
 import no.trm.mobil.core.SshTunnelManager
 import no.trm.mobil.core.TunnelState
@@ -41,10 +42,232 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+/**
+ * Pure-JVM container for all user-visible Android Auto menu strings and plural formatters.
+ * Uses no android.* types in its properties or constructor so unit tests in :app run without stubs.
+ */
+data class AutoMenuStrings(
+    val tabTiles: String = "Tiles",
+    val tabStorytelSub: String = "Last 10 books and For you",
+    val tabNrkSub: String = "Live channels, podcasts and series",
+    val tabRpSub: String = "FLAC Interactive stations",
+    val library: String = "Library",
+    val localLibrary: String = "Local library",
+    val localLibrarySub: String = "Recently added, Artists (A–Z) and Albums (A–Z)",
+    val localMusic: String = "Local music",
+    val tileLocalMusicSub: String = "Artists and albums A–Z",
+    val tileLibrarySub: String = "Latest albums and favourites",
+    val tileStorytelSub: String = "Last 10 books and For you",
+    val tileStorytelNext: String = "Storytel Next",
+    val notStarted: String = "Not started",
+    val tilePocketNext: String = "Pocket Casts Next",
+    val upNextPocket: String = "Up Next in Pocket Casts",
+    val subscriptions: String = "Subscriptions",
+    val subscription: String = "Subscription",
+    val allYourPodcasts: String = "All your podcasts",
+    val nrkPodcasts: String = "NRK Podcasts",
+    val tileNrkPodsSub: String = "Favourites and series",
+    val nrkLive: String = "NRK Live",
+    val nrkEpisode: String = "NRK Episode",
+    val liveChannels: String = "Live channels",
+    val live: String = "Live",
+    val favourites: String = "Favourites",
+    val favourite: String = "Favourite",
+    val tileFavouritesSub: String = "Services and favourites",
+    val tidalLibrary: String = "TIDAL library",
+    val latestAlbums: String = "Latest albums",
+    val recentlyAddedLibrary: String = "Recently added to library",
+    val recentlyPlayed: String = "Recently played",
+    val tileHistorySub: String = "Resume and recently played",
+    val formatTileHistoryLast: (String) -> String = { title -> "Last: $title" },
+    val groupFavouritesAndSeries: String = "Favourites & Series",
+    val exploreNrk: String = "Explore NRK",
+    val groupExploreCategories: String = "Explore categories",
+    val groupLast10Books: String = "Last 10 books",
+    val forYou: String = "For you",
+    val stForYouAdult: String = "For you – Adult",
+    val stForYouAdultSub: String = "Recommendations, new releases and curated lists",
+    val stForYouYouth: String = "For you – Young Adult",
+    val stForYouYouthSub: String = "Young adult books and popular series",
+    val stForYouKids: String = "For you – Kids",
+    val stForYouKidsSub: String = "Kids books for you and popular kids lists",
+    val stYouthLists: String = "Young adult lists",
+    val stPopularYouthBooks: String = "Popular young adult books",
+    val stForKids: String = "For kids",
+    val stMoreKidsLists: String = "More kids lists",
+    val inProgress: String = "In progress",
+    val newEpisodes: String = "New episodes",
+    val explore: String = "Explore",
+    val localHifiAlbums: String = "Local HiFi albums",
+    val lyrionFavouriteSpace: String = "Lyrion Favourite",
+    val lyrionFavourite: String = "Lyrion favourite",
+    val resumePlayback: String = "Resume playback",
+    val groupPickUp: String = "Pick up where you left off",
+    val groupRecentlyPlayedPhone: String = "Recently played on phone",
+    val streamingService: String = "Streaming service",
+    val localAlbums: String = "Local albums",
+    val folder: String = "Folder",
+    val rpGroup: String = "FLAC Interactive stations (skip track with Next)",
+    val rpMainSub: String = "Eclectic signature mix · FLAC Interactive",
+    val rpMellowSub: String = "Mellow, acoustic and atmospheric · FLAC Interactive",
+    val rpRockSub: String = "Classic and modern rock · FLAC Interactive",
+    val rpGlobalSub: String = "World music and global rhythms · FLAC Interactive",
+    val rpBeyondSub: String = "Adventurous jazz, electronica and prog · FLAC Interactive",
+    val rpSerenitySub: String = "Ambient and calm soundscapes · FLAC Interactive",
+    val rpVelvetSub: String = "Soul, R&B and warm grooves · FLAC Interactive",
+    val rpParaSoulSub: String = "Classic and modern soul and funk · FLAC Interactive",
+    val rpKfatSub: String = "Americana, roots and country rock · FLAC Interactive",
+    val rp2050Sub: String = "Modern indie and alternative · FLAC Interactive",
+    val rpFlacInteractive: String = "FLAC Interactive",
+    val moreLocalAlbums: String = "More local albums",
+    val showAllRecentlyAdded: String = "Show all recently added",
+    val recentlyAddedLocal: String = "Recently added (local)",
+    val latestLocalHifiAlbums: String = "Latest local HiFi albums",
+    val artistsAz: String = "Artists (A–Z)",
+    val albumArtistsByLetter: String = "Album artists by first letter",
+    val albumsAz: String = "Albums (A–Z)",
+    val localAlbumsByLetter: String = "Local albums by first letter",
+    val moreInTidal: String = "More in TIDAL",
+    val moreInTidalSub: String = "Local library, menus and favourites",
+    val localAlbumArtist: String = "Local album artist",
+    val recentRootTitle: String = "Resume",
+    val resumePodcast: String = "Resume podcast",
+    val pcSelectAccountTitle: String = "Choose Pocket Casts account on phone",
+    val pcSelectAccountSub: String = "Open the RallarMekk app and choose an account for this zone",
+    val playLatestEpisode: String = "Play latest episode",
+    val episodes: String = "Episodes",
+    val series: String = "Series",
+    val formatRemainingHm: (Int, Int) -> String = { h, m -> "${h}h ${m}m left" },
+    val formatRemainingM: (Int) -> String = { m -> "${m}m left" },
+    val remainingLt1m: String = "< 1m left",
+    val formatLatestAlbumsCount: (Int) -> String = { n -> if (n == 1) "$n latest album" else "$n latest albums" },
+    val formatArtistCount: (Int) -> String = { n -> if (n == 1) "$n artist" else "$n artists" },
+    val formatAlbumCount: (Int) -> String = { n -> if (n == 1) "$n album" else "$n albums" }
+) {
+    fun formatRemaining(posSec: Int, durationSec: Int): String {
+        if (durationSec <= 0) return ""
+        val remMin = ((durationSec - posSec).coerceAtLeast(0)) / 60
+        val h = remMin / 60
+        val m = remMin % 60
+        return when {
+            h > 0 -> formatRemainingHm(h, m)
+            m > 0 -> formatRemainingM(m)
+            else -> remainingLt1m
+        }
+    }
+
+    companion object {
+        val DEFAULT_EN = AutoMenuStrings()
+
+        fun fromContext(context: Context): AutoMenuStrings {
+            val res = context.resources
+            return AutoMenuStrings(
+                tabTiles = context.getString(R.string.auto_tab_tiles),
+                tabStorytelSub = context.getString(R.string.auto_tab_storytel_sub),
+                tabNrkSub = context.getString(R.string.auto_tab_nrk_sub),
+                tabRpSub = context.getString(R.string.auto_tab_rp_sub),
+                library = context.getString(R.string.auto_library),
+                localLibrary = context.getString(R.string.auto_local_library),
+                localLibrarySub = context.getString(R.string.auto_local_library_sub),
+                localMusic = context.getString(R.string.auto_local_music),
+                tileLocalMusicSub = context.getString(R.string.auto_tile_local_music_sub),
+                tileLibrarySub = context.getString(R.string.auto_tile_library_sub),
+                tileStorytelSub = context.getString(R.string.auto_tile_storytel_sub),
+                tileStorytelNext = context.getString(R.string.auto_tile_storytel_next),
+                notStarted = context.getString(R.string.auto_not_started),
+                tilePocketNext = context.getString(R.string.auto_tile_pocket_next),
+                upNextPocket = context.getString(R.string.auto_up_next_pocket),
+                subscriptions = context.getString(R.string.auto_subscriptions),
+                subscription = context.getString(R.string.auto_subscription),
+                allYourPodcasts = context.getString(R.string.auto_all_your_podcasts),
+                nrkPodcasts = context.getString(R.string.auto_nrk_podcasts),
+                tileNrkPodsSub = context.getString(R.string.auto_tile_nrk_pods_sub),
+                nrkLive = context.getString(R.string.auto_nrk_live),
+                nrkEpisode = context.getString(R.string.auto_nrk_episode),
+                liveChannels = context.getString(R.string.auto_live_channels),
+                live = context.getString(R.string.auto_live),
+                favourites = context.getString(R.string.auto_favourites),
+                favourite = context.getString(R.string.auto_favourite),
+                tileFavouritesSub = context.getString(R.string.auto_tile_favourites_sub),
+                tidalLibrary = context.getString(R.string.auto_tidal_library),
+                latestAlbums = context.getString(R.string.auto_latest_albums),
+                recentlyAddedLibrary = context.getString(R.string.auto_recently_added_library),
+                recentlyPlayed = context.getString(R.string.auto_recently_played),
+                tileHistorySub = context.getString(R.string.auto_tile_history_sub),
+                formatTileHistoryLast = { title -> context.getString(R.string.auto_tile_history_last, title) },
+                groupFavouritesAndSeries = context.getString(R.string.auto_group_favourites_and_series),
+                exploreNrk = context.getString(R.string.auto_explore_nrk),
+                groupExploreCategories = context.getString(R.string.auto_group_explore_categories),
+                groupLast10Books = context.getString(R.string.auto_group_last_10_books),
+                forYou = context.getString(R.string.auto_for_you),
+                stForYouAdult = context.getString(R.string.auto_st_for_you_adult),
+                stForYouAdultSub = context.getString(R.string.auto_st_for_you_adult_sub),
+                stForYouYouth = context.getString(R.string.auto_st_for_you_youth),
+                stForYouYouthSub = context.getString(R.string.auto_st_for_you_youth_sub),
+                stForYouKids = context.getString(R.string.auto_st_for_you_kids),
+                stForYouKidsSub = context.getString(R.string.auto_st_for_you_kids_sub),
+                stYouthLists = context.getString(R.string.auto_st_youth_lists),
+                stPopularYouthBooks = context.getString(R.string.auto_st_popular_youth_books),
+                stForKids = context.getString(R.string.auto_st_for_kids),
+                stMoreKidsLists = context.getString(R.string.auto_st_more_kids_lists),
+                inProgress = context.getString(R.string.auto_in_progress),
+                newEpisodes = context.getString(R.string.auto_new_episodes),
+                explore = context.getString(R.string.auto_explore),
+                localHifiAlbums = context.getString(R.string.auto_local_hifi_albums),
+                lyrionFavouriteSpace = context.getString(R.string.auto_lyrion_favourite_space),
+                lyrionFavourite = context.getString(R.string.auto_lyrion_favourite),
+                resumePlayback = context.getString(R.string.auto_resume_playback),
+                groupPickUp = context.getString(R.string.auto_group_pick_up),
+                groupRecentlyPlayedPhone = context.getString(R.string.auto_group_recently_played_phone),
+                streamingService = context.getString(R.string.auto_streaming_service),
+                localAlbums = context.getString(R.string.auto_local_albums),
+                folder = context.getString(R.string.auto_folder),
+                rpGroup = context.getString(R.string.auto_rp_group),
+                rpMainSub = context.getString(R.string.auto_rp_main_sub),
+                rpMellowSub = context.getString(R.string.auto_rp_mellow_sub),
+                rpRockSub = context.getString(R.string.auto_rp_rock_sub),
+                rpGlobalSub = context.getString(R.string.auto_rp_global_sub),
+                rpBeyondSub = context.getString(R.string.auto_rp_beyond_sub),
+                rpSerenitySub = context.getString(R.string.auto_rp_serenity_sub),
+                rpVelvetSub = context.getString(R.string.auto_rp_velvet_sub),
+                rpParaSoulSub = context.getString(R.string.auto_rp_parasoul_sub),
+                rpKfatSub = context.getString(R.string.auto_rp_kfat_sub),
+                rp2050Sub = context.getString(R.string.auto_rp_2050_sub),
+                rpFlacInteractive = context.getString(R.string.auto_rp_flac_interactive),
+                moreLocalAlbums = context.getString(R.string.auto_more_local_albums),
+                showAllRecentlyAdded = context.getString(R.string.auto_show_all_recently_added),
+                recentlyAddedLocal = context.getString(R.string.auto_recently_added_local),
+                latestLocalHifiAlbums = context.getString(R.string.auto_latest_local_hifi_albums),
+                artistsAz = context.getString(R.string.auto_artists_az),
+                albumArtistsByLetter = context.getString(R.string.auto_album_artists_by_letter),
+                albumsAz = context.getString(R.string.auto_albums_az),
+                localAlbumsByLetter = context.getString(R.string.auto_local_albums_by_letter),
+                moreInTidal = context.getString(R.string.auto_more_in_tidal),
+                moreInTidalSub = context.getString(R.string.auto_more_in_tidal_sub),
+                localAlbumArtist = context.getString(R.string.auto_local_album_artist),
+                recentRootTitle = context.getString(R.string.auto_recent_root_title),
+                resumePodcast = context.getString(R.string.auto_resume_podcast),
+                pcSelectAccountTitle = context.getString(R.string.auto_pc_select_account_title),
+                pcSelectAccountSub = context.getString(R.string.auto_pc_select_account_sub),
+                playLatestEpisode = context.getString(R.string.auto_play_latest_episode),
+                episodes = context.getString(R.string.auto_episodes),
+                series = context.getString(R.string.auto_series),
+                formatRemainingHm = { h, m -> context.getString(R.string.auto_remaining_hm, h, m) },
+                formatRemainingM = { m -> context.getString(R.string.auto_remaining_m, m) },
+                remainingLt1m = context.getString(R.string.auto_remaining_lt_1m),
+                formatLatestAlbumsCount = { n -> res.getQuantityString(R.plurals.auto_latest_albums_count, n, n) },
+                formatArtistCount = { n -> res.getQuantityString(R.plurals.auto_artist_count, n, n) },
+                formatAlbumCount = { n -> res.getQuantityString(R.plurals.auto_album_count, n, n) }
+            )
+        }
+    }
+}
 
 /**
  * Ren JVM-testbar modell, URL-trygg kodek, 3×2 glassflis-oppsett, tjenestespesifikke visninger
@@ -190,22 +413,29 @@ object AutoMenuCodec {
         return out
     }
 
+    fun formatRemaining(
+        posSec: Int,
+        durationSec: Int,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): String = strings.formatRemaining(posSec, durationSec)
+
     /** Uten Storytel på serveren tar NRK Radio plassen i fanelista. */
     fun buildRootFolderSpecs(
         hasStorytel: Boolean,
         hasListenLater: Boolean = true,
-        hasTidal: Boolean = true
+        hasTidal: Boolean = true,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val parts = mutableListOf("NRK")
         if (hasStorytel) parts.add("Storytel")
         parts.add("Pocket Casts")
-        if (!hasStorytel) parts.add("Bibliotek")
+        if (!hasStorytel) parts.add(strings.library)
         if (hasListenLater) parts.add("Listen Later")
         if (hasTidal) parts.add("TIDAL")
         return listOf(
         AutoNodeSpec(
             mediaId = FOLDER_HOME_TILES,
-            title = "Fliser",
+            title = strings.tabTiles,
             subtitle = parts.joinToString(", "),
             imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_tiles",
             isBrowsable = true,
@@ -219,7 +449,7 @@ object AutoMenuCodec {
             AutoNodeSpec(
                 mediaId = FOLDER_STORYTEL,
                 title = "Storytel",
-                subtitle = "De 10 siste bøkene og For deg",
+                subtitle = strings.tabStorytelSub,
                 imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_storytel",
                 isBrowsable = true,
                 isPlayable = false,
@@ -232,7 +462,7 @@ object AutoMenuCodec {
             AutoNodeSpec(
                 mediaId = FOLDER_NRK,
                 title = "NRK Radio",
-                subtitle = "Direktekanaler, podkaster og serier",
+                subtitle = strings.tabNrkSub,
                 imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_mic",
                 isBrowsable = true,
                 isPlayable = false,
@@ -245,7 +475,7 @@ object AutoMenuCodec {
         AutoNodeSpec(
             mediaId = FOLDER_POCKET,
             title = "Pocket Casts",
-            subtitle = "Køen i Pocket Casts",
+            subtitle = strings.upNextPocket,
             imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_pocket",
             isBrowsable = true,
             isPlayable = false,
@@ -257,7 +487,7 @@ object AutoMenuCodec {
         AutoNodeSpec(
             mediaId = FOLDER_SVC_RADIOPARADISE,
             title = "Radio Paradise",
-            subtitle = "FLAC Interaktive stasjoner",
+            subtitle = strings.tabRpSub,
             imageUrl = "android.resource://no.trm.mobil/drawable/ic_auto_tab_radio",
             isBrowsable = true,
             isPlayable = false,
@@ -295,48 +525,49 @@ object AutoMenuCodec {
         persisted: PersistedPhonePlayback? = null,
         hasStorytel: Boolean,
         hasListenLater: Boolean = true,
-        hasTidal: Boolean = true
+        hasTidal: Boolean = true,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
-        val histSub = persisted?.let { "Sist: ${it.title}" } ?: "Gjenoppta og nylig spilt"
+        val histSub = persisted?.let { strings.formatTileHistoryLast(it.title) } ?: strings.tileHistorySub
         return listOf(
-            homeTile(FOLDER_NRK_LIVE, "NRK", "Direktekanaler", "local://tile/nrk",
+            homeTile(FOLDER_NRK_LIVE, "NRK", strings.liveChannels, "local://tile/nrk",
                 MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS, STYLE_GRID, STYLE_GRID),
             if (hasStorytel) {
-                homeTile(FOLDER_STORYTEL, "Storytel", "10 siste bøker og For deg", "local://tile/storytel",
+                homeTile(FOLDER_STORYTEL, "Storytel", strings.tileStorytelSub, "local://tile/storytel",
                     MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS)
             } else {
-                homeTile(FOLDER_LIBRARY, "Bibliotek", "Nyeste album og favoritter", "local://tile/library",
+                homeTile(FOLDER_LIBRARY, strings.library, strings.tileLibrarySub, "local://tile/library",
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
             },
-            homeTile(FOLDER_POCKET_SUBS, "Pocket Casts", "Abonnementer", "local://tile/pocket",
+            homeTile(FOLDER_POCKET_SUBS, "Pocket Casts", strings.subscriptions, "local://tile/pocket",
                 MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS, STYLE_GRID, STYLE_LIST),
-            homeTile(FOLDER_NRK_PODS, "NRK Podkast", "Favoritter og serier", "local://tile/nrkpod",
+            homeTile(FOLDER_NRK_PODS, strings.nrkPodcasts, strings.tileNrkPodsSub, "local://tile/nrkpod",
                 MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS, STYLE_GRID, STYLE_GRID),
             if (hasStorytel) {
-                homeTile(FOLDER_ST_NEXT, "Storytel Neste", "Ikke startet", "local://tile/storytel_next",
+                homeTile(FOLDER_ST_NEXT, strings.tileStorytelNext, strings.notStarted, "local://tile/storytel_next",
                     MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS)
             } else {
-                homeTile(FOLDER_LOCAL_LIBRARY, "Lokal musikk", "Artister og album A–Å", "local://tile/local_library",
+                homeTile(FOLDER_LOCAL_LIBRARY, strings.localMusic, strings.tileLocalMusicSub, "local://tile/local_library",
                     MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
             },
-            homeTile(FOLDER_POCKET, "Pocket Casts Neste", "Køen i Pocket Casts", "local://tile/pocket_next",
+            homeTile(FOLDER_POCKET, strings.tilePocketNext, strings.upNextPocket, "local://tile/pocket_next",
                 MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS),
             if (hasListenLater) {
                 homeTile(FOLDER_ROON_LISTEN_LATER, "Listen Later", "Roon · TIDAL",
                     "local://tile/listen_later",
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
             } else {
-                homeTile(FOLDER_FAVORITES, "Favoritter", "Tjenester og favoritter", "local://tile/library",
+                homeTile(FOLDER_FAVORITES, strings.favourites, strings.tileFavouritesSub, "local://tile/library",
                     MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, STYLE_GRID, STYLE_LIST)
             },
             if (hasTidal) {
-                homeTile(FOLDER_TIDAL_LATEST, "TIDAL-bibliotek", "$TIDAL_LATEST_COUNT nyeste album", "local://tile/tidal",
+                homeTile(FOLDER_TIDAL_LATEST, strings.tidalLibrary, strings.formatLatestAlbumsCount(TIDAL_LATEST_COUNT), "local://tile/tidal",
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
             } else {
-                homeTile(FOLDER_RECENT_ALBUMS, "Nyeste album", "Nylig lagt til i biblioteket", "local://tile/library",
+                homeTile(FOLDER_RECENT_ALBUMS, strings.latestAlbums, strings.recentlyAddedLibrary, "local://tile/library",
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, STYLE_GRID, STYLE_GRID)
             },
-            homeTile(FOLDER_HISTORY, "Nylig spilt", histSub, "local://tile/history",
+            homeTile(FOLDER_HISTORY, strings.recentlyPlayed, histSub, "local://tile/history",
                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
         )
     }
@@ -344,7 +575,8 @@ object AutoMenuCodec {
     fun buildBoardNodes(
         tiles: List<BoardTile>,
         orderedKeys: List<String>,
-        archivedKeys: Set<String>
+        archivedKeys: Set<String>,
+        @Suppress("UNUSED_PARAMETER") strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val visible = tiles.filter { tile ->
             val key = tile.stableKey()
@@ -406,7 +638,8 @@ object AutoMenuCodec {
         favorites: List<BoardTile>,
         boardTiles: List<BoardTile>,
         channels: List<NrkChannel>,
-        categoryPages: List<NrkCategoryPage> = emptyList()
+        categoryPages: List<NrkCategoryPage> = emptyList(),
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         val seenFavs = mutableSetOf<String>()
@@ -423,13 +656,13 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PLAY_NRK_LIVE${fav.ref}",
                     title = fav.name,
-                    subtitle = "NRK Direkte",
+                    subtitle = strings.nrkLive,
                     imageUrl = "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(fav.ref)}",
                     isBrowsable = false,
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_RADIO_STATION,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Direktekanaler"
+                    groupTitle = strings.liveChannels
                 )
             )
         }
@@ -442,13 +675,13 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PLAY_NRK_LIVE${ch.id}",
                     title = ch.name,
-                    subtitle = ch.tag.ifBlank { "NRK Direkte" },
+                    subtitle = ch.tag.ifBlank { strings.nrkLive },
                     imageUrl = "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(ch.id)}",
                     isBrowsable = false,
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_RADIO_STATION,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Direktekanaler"
+                    groupTitle = strings.liveChannels
                 )
             )
         }
@@ -464,13 +697,13 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PREFIX_NRK_SERIES${fav.ref}",
                     title = fav.name,
-                    subtitle = "NRK Podkast",
+                    subtitle = strings.nrkPodcasts,
                     imageUrl = fav.imagePath ?: "local://tile/nrk",
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_PODCAST,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Favoritter & Serier"
+                    groupTitle = strings.groupFavouritesAndSeries
                 )
             )
         }
@@ -482,13 +715,13 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PREFIX_NRK_PAGE${encodeTuple(cat.id, cat.title)}",
                     title = cat.title,
-                    subtitle = "Utforsk NRK",
+                    subtitle = strings.exploreNrk,
                     imageUrl = cat.imagePath ?: "local://tile/nrk",
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Utforsk kategorier"
+                    groupTitle = strings.groupExploreCategories
                 )
             )
         }
@@ -496,14 +729,17 @@ object AutoMenuCodec {
     }
 
     /** Storytel Neste: bøker i bokhylla som ikke er startet. */
-    fun buildStorytelNextNodes(books: List<StorytelBook>): List<AutoNodeSpec> =
+    fun buildStorytelNextNodes(
+        books: List<StorytelBook>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> =
         books.filter { it.id.isNotBlank() && it.posSec <= 0 }.map { b ->
             AutoNodeSpec(
                 mediaId = "$PLAY_ST_BOOK${b.id}",
                 title = b.title,
                 subtitle = listOf(
                     b.author,
-                    if (b.durationSec > 0) LyrionFormatters.formatRemaining(0, b.durationSec) else ""
+                    if (b.durationSec > 0) strings.formatRemaining(0, b.durationSec) else ""
                 ).filter { it.isNotBlank() }.joinToString(" · "),
                 imageUrl = b.imagePath ?: "local://tile/storytel",
                 isBrowsable = false,
@@ -514,12 +750,15 @@ object AutoMenuCodec {
             )
         }
 
-    fun buildStorytelNodes(books: List<StorytelBook>): List<AutoNodeSpec> {
+    fun buildStorytelNodes(
+        books: List<StorytelBook>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         for (b in books.take(10)) {
             if (b.id.isBlank()) continue
             val rem = if (b.posSec > 0 && b.durationSec > 0) {
-                LyrionFormatters.formatRemaining(b.posSec, b.durationSec)
+                strings.formatRemaining(b.posSec, b.durationSec)
             } else {
                 ""
             }
@@ -539,7 +778,7 @@ object AutoMenuCodec {
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_AUDIO_BOOK,
                     styleHint = STYLE_LIST,
-                    groupTitle = "De 10 siste bøkene",
+                    groupTitle = strings.groupLast10Books,
                     completionStatus = if (frac >= 0.0) COMPLETION_PARTIAL else COMPLETION_NONE,
                     completionFraction = frac
                 )
@@ -548,14 +787,14 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_ST_FOR_YOU_ADULT,
-                title = "For deg – Voksen",
-                subtitle = "Anbefalinger, nyheter og utvalgte lister",
+                title = strings.stForYouAdult,
+                subtitle = strings.stForYouAdultSub,
                 imageUrl = "local://tile/storytel",
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS,
                 styleHint = STYLE_LIST,
-                groupTitle = "For deg",
+                groupTitle = strings.forYou,
                 childrenBrowsableStyle = STYLE_LIST,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -563,14 +802,14 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_ST_FOR_YOU_YOUTH,
-                title = "For deg – Ungdom",
-                subtitle = "Ungdomsbøker og populære serier",
+                title = strings.stForYouYouth,
+                subtitle = strings.stForYouYouthSub,
                 imageUrl = "local://tile/storytel",
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS,
                 styleHint = STYLE_LIST,
-                groupTitle = "For deg",
+                groupTitle = strings.forYou,
                 childrenBrowsableStyle = STYLE_LIST,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -578,14 +817,14 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_ST_FOR_YOU_KIDS,
-                title = "For deg – Barn",
-                subtitle = "Barnebøker for deg og populære barnelister",
+                title = strings.stForYouKids,
+                subtitle = strings.stForYouKidsSub,
                 imageUrl = "local://tile/storytel",
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS,
                 styleHint = STYLE_LIST,
-                groupTitle = "For deg",
+                groupTitle = strings.forYou,
                 childrenBrowsableStyle = STYLE_LIST,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -597,7 +836,8 @@ object AutoMenuCodec {
         newEpisodes: List<PocketEpisode>,
         subs: List<PocketSubscription>,
         inProgressEpisodes: List<PocketEpisode> = emptyList(),
-        upNextEpisodes: List<PocketEpisode> = emptyList()
+        upNextEpisodes: List<PocketEpisode> = emptyList(),
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         val seenEpIds = mutableSetOf<String>()
@@ -607,40 +847,40 @@ object AutoMenuCodec {
                 if (ep.url.isBlank() && ep.uuid.isBlank()) continue
                 val epKey = ep.uuid.ifBlank { ep.url }
                 if (!seenEpIds.add(epKey)) continue
-                out.add(buildPocketEpisodeSpec(ep, groupTitle = "Køen i Pocket Casts"))
+                out.add(buildPocketEpisodeSpec(ep, groupTitle = strings.upNextPocket, strings = strings))
             }
             for (ep in inProgressEpisodes.take(10)) {
                 if (ep.url.isBlank() && ep.uuid.isBlank()) continue
                 val epKey = ep.uuid.ifBlank { ep.url }
                 if (!seenEpIds.add(epKey)) continue
-                out.add(buildPocketEpisodeSpec(ep, groupTitle = "Påbegynt"))
+                out.add(buildPocketEpisodeSpec(ep, groupTitle = strings.inProgress, strings = strings))
             }
         } else {
             for (ep in inProgressEpisodes.take(10)) {
                 if (ep.url.isBlank() && ep.uuid.isBlank()) continue
                 val epKey = ep.uuid.ifBlank { ep.url }
                 if (!seenEpIds.add(epKey)) continue
-                out.add(buildPocketEpisodeSpec(ep, groupTitle = "Påbegynt"))
+                out.add(buildPocketEpisodeSpec(ep, groupTitle = strings.inProgress, strings = strings))
             }
             for (ep in newEpisodes.take(15)) {
                 if (ep.url.isBlank() && ep.uuid.isBlank()) continue
                 val epKey = ep.uuid.ifBlank { ep.url }
                 if (!seenEpIds.add(epKey)) continue
-                out.add(buildPocketEpisodeSpec(ep, groupTitle = "Nye episoder"))
+                out.add(buildPocketEpisodeSpec(ep, groupTitle = strings.newEpisodes, strings = strings))
             }
         }
 
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_POCKET_SUBS,
-                title = "Abonnementer",
-                subtitle = "Alle dine podkaster",
+                title = strings.subscriptions,
+                subtitle = strings.allYourPodcasts,
                 imageUrl = "local://tile/pocket",
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS,
                 styleHint = STYLE_LIST,
-                groupTitle = "Utforsk",
+                groupTitle = strings.explore,
                 childrenBrowsableStyle = STYLE_GRID,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -648,7 +888,10 @@ object AutoMenuCodec {
         return out
     }
 
-    fun buildPocketSubscriptionNodes(subs: List<PocketSubscription>): List<AutoNodeSpec> {
+    fun buildPocketSubscriptionNodes(
+        subs: List<PocketSubscription>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         for (sub in subs) {
             if (sub.uuid.isBlank()) continue
@@ -657,20 +900,24 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PREFIX_PC_SUB$encoded",
                     title = sub.title,
-                    subtitle = sub.author.ifBlank { "Abonnement" },
+                    subtitle = sub.author.ifBlank { strings.subscription },
                     imageUrl = sub.imagePath ?: "local://tile/pocket",
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_PODCAST,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Abonnementer"
+                    groupTitle = strings.subscriptions
                 )
             )
         }
         return out
     }
 
-    fun buildPocketEpisodeSpec(ep: PocketEpisode, groupTitle: String = ""): AutoNodeSpec {
+    fun buildPocketEpisodeSpec(
+        ep: PocketEpisode,
+        groupTitle: String = "",
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): AutoNodeSpec {
         val encoded = encodeTuple(
             ep.uuid,
             ep.podcastUuid,
@@ -686,7 +933,7 @@ object AutoMenuCodec {
             -1.0
         }
         val rem = if (ep.posSec > 0 && ep.durationSec > 0) {
-            LyrionFormatters.formatRemaining(ep.posSec, ep.durationSec)
+            strings.formatRemaining(ep.posSec, ep.durationSec)
         } else {
             ""
         }
@@ -716,15 +963,16 @@ object AutoMenuCodec {
         items: List<BrowserItem>,
         recentAlbums: List<AlbumSummary>,
         fallbackIconUrl: String,
-        favorites: List<BrowserItem> = emptyList()
+        favorites: List<BrowserItem> = emptyList(),
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         if (serviceTitle.equals("TIDAL", ignoreCase = true)) {
             out.add(
                 AutoNodeSpec(
                     mediaId = FOLDER_LOCAL_LIBRARY,
-                    title = "Lokalt bibliotek",
-                    subtitle = "Nylig lagt til, Artister (A–Å) og Album (A–Å)",
+                    title = strings.localLibrary,
+                    subtitle = strings.localLibrarySub,
                     imageUrl = recentAlbums.firstOrNull { !it.isOnlineStream }?.imagePath
                         ?: recentAlbums.firstOrNull()?.imagePath
                         ?: fallbackIconUrl,
@@ -732,7 +980,7 @@ object AutoMenuCodec {
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Lokalt bibliotek",
+                    groupTitle = strings.localLibrary,
                     childrenBrowsableStyle = STYLE_GRID,
                     childrenPlayableStyle = STYLE_GRID
                 )
@@ -765,14 +1013,14 @@ object AutoMenuCodec {
             out.add(
                 AutoNodeSpec(
                     mediaId = FOLDER_RECENT_ALBUMS,
-                    title = "Nylig lagt til i biblioteket",
-                    subtitle = "Lokale HiFi-album",
+                    title = strings.recentlyAddedLibrary,
+                    subtitle = strings.localHifiAlbums,
                     imageUrl = recentAlbums.firstOrNull()?.imagePath ?: fallbackIconUrl,
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Lokalt bibliotek"
+                    groupTitle = strings.localLibrary
                 )
             )
             for (alb in recentAlbums.take(6)) {
@@ -786,7 +1034,7 @@ object AutoMenuCodec {
                         isPlayable = true,
                         mediaType = MediaMetadata.MEDIA_TYPE_ALBUM,
                         styleHint = STYLE_GRID,
-                        groupTitle = "Lokalt bibliotek"
+                        groupTitle = strings.localLibrary
                     )
                 )
             }
@@ -802,13 +1050,13 @@ object AutoMenuCodec {
                         "$PREFIX_XML_FOLDER${encodeTuple("favorites", fav.id)}"
                     },
                     title = fav.name,
-                    subtitle = fav.subtitle.ifBlank { "Lyrion Favoritt" },
+                    subtitle = fav.subtitle.ifBlank { strings.lyrionFavouriteSpace },
                     imageUrl = fav.imagePath ?: fallbackIconUrl,
                     isBrowsable = !playableOnly,
                     isPlayable = playableOnly,
                     mediaType = if (playableOnly) MediaMetadata.MEDIA_TYPE_MUSIC else MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Favoritter"
+                    groupTitle = strings.favourites
                 )
             )
         }
@@ -818,7 +1066,8 @@ object AutoMenuCodec {
     fun buildHistoryNodes(
         persisted: PersistedPhonePlayback?,
         history: List<ListeningHistoryEntry>,
-        fallbackAlbums: List<AlbumSummary> = emptyList()
+        fallbackAlbums: List<AlbumSummary> = emptyList(),
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         if (persisted != null) {
@@ -826,7 +1075,7 @@ object AutoMenuCodec {
             val timeBadge = if (!persisted.isLive && persisted.posSec > 3) {
                 LyrionFormatters.formatHms(persisted.posSec)
             } else if (persisted.isLive) {
-                "Direkte"
+                strings.live
             } else {
                 ""
             }
@@ -843,13 +1092,13 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = PLAY_RESUME_LAST,
                     title = persisted.title,
-                    subtitle = sub.ifBlank { "Fortsett avspilling" },
+                    subtitle = sub.ifBlank { strings.resumePlayback },
                     imageUrl = persisted.artworkUrl ?: "local://tile/history",
                     isBrowsable = false,
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_MUSIC,
                     styleHint = STYLE_LIST,
-                    groupTitle = "Fortsett der du slapp",
+                    groupTitle = strings.groupPickUp,
                     completionStatus = if (frac > 0.0) COMPLETION_PARTIAL else COMPLETION_NONE,
                     completionFraction = frac
                 )
@@ -878,7 +1127,7 @@ object AutoMenuCodec {
                     isPlayable = true,
                     mediaType = h.mediaType,
                     styleHint = STYLE_LIST,
-                    groupTitle = "Nylig spilt på telefonen",
+                    groupTitle = strings.groupRecentlyPlayedPhone,
                     completionStatus = if (frac > 0.0) COMPLETION_PARTIAL else COMPLETION_NONE,
                     completionFraction = frac
                 )
@@ -897,7 +1146,7 @@ object AutoMenuCodec {
                         isPlayable = true,
                         mediaType = MediaMetadata.MEDIA_TYPE_ALBUM,
                         styleHint = STYLE_GRID,
-                        groupTitle = "Nylig lagt til i biblioteket"
+                        groupTitle = strings.recentlyAddedLibrary
                     )
                 )
             }
@@ -907,14 +1156,15 @@ object AutoMenuCodec {
 
     fun buildFavoritesAndMusicNodes(
         favorites: List<BrowserItem>,
-        musicApps: List<LyrionAppEntry>
+        musicApps: List<LyrionAppEntry>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_LOCAL_LIBRARY,
-                title = "Lokalt bibliotek",
-                subtitle = "Nylig lagt til, Artister (A–Å) og Album (A–Å)",
+                title = strings.localLibrary,
+                subtitle = strings.localLibrarySub,
                 imageUrl = "local://tile/library",
                 isBrowsable = true,
                 isPlayable = false,
@@ -929,7 +1179,7 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PREFIX_XML_FOLDER${encodeTuple(app.cmd, "")}",
                     title = app.name,
-                    subtitle = "Strømmetjeneste",
+                    subtitle = strings.streamingService,
                     imageUrl = app.iconPath,
                     isBrowsable = true,
                     isPlayable = false,
@@ -942,8 +1192,8 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_RECENT_ALBUMS,
-                title = "Nylig lagt til i biblioteket",
-                subtitle = "Lokale album",
+                title = strings.recentlyAddedLibrary,
+                subtitle = strings.localAlbums,
                 imageUrl = "local://tile/library",
                 isBrowsable = true,
                 isPlayable = false,
@@ -960,7 +1210,7 @@ object AutoMenuCodec {
                     AutoNodeSpec(
                         mediaId = "$PLAY_XML${encodeTuple("favorites", fav.id)}",
                         title = fav.name,
-                        subtitle = fav.subtitle.ifBlank { "Favoritt" },
+                        subtitle = fav.subtitle.ifBlank { strings.favourite },
                         imageUrl = fav.imagePath,
                         isBrowsable = false,
                         isPlayable = true,
@@ -973,7 +1223,7 @@ object AutoMenuCodec {
                     AutoNodeSpec(
                         mediaId = "$PREFIX_XML_FOLDER${encodeTuple("favorites", fav.id)}",
                         title = fav.name,
-                        subtitle = fav.subtitle.ifBlank { "Mappe" },
+                        subtitle = fav.subtitle.ifBlank { strings.folder },
                         imageUrl = fav.imagePath,
                         isBrowsable = true,
                         isPlayable = false,
@@ -989,21 +1239,22 @@ object AutoMenuCodec {
     fun buildRadioParadiseNodes(
         pluginCmd: String? = null,
         pluginItems: List<BrowserItem> = emptyList(),
-        fallbackIconUrl: String = "local://tile/radioparadise"
+        fallbackIconUrl: String = "local://tile/radioparadise",
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
-        val groupLabel = "FLAC Interaktive stasjoner (hopp låt med Neste)"
+        val groupLabel = strings.rpGroup
         val interactiveStations = listOf(
-            Triple("Main Mix", "Eklektisk signaturmiks · FLAC Interaktiv", "radioparadise://4.flac"),
-            Triple("Mellow Mix", "Rolig, akustisk og stemningsfull · FLAC Interaktiv", "radioparadise://4-1.flac"),
-            Triple("Rock Mix (RockIt!)", "Klassisk og moderne rock · FLAC Interaktiv", "radioparadise://4-2.flac"),
-            Triple("Global Mix", "Verdensmusikk og globale rytmer · FLAC Interaktiv", "radioparadise://4-3.flac"),
-            Triple("Beyond", "Eventyrlysten jazz, elektronika og prog · FLAC Interaktiv", "radioparadise://4-5.flac"),
-            Triple("Serenity", "Ambient og rolig lydlandskap · FLAC Interaktiv", "radioparadise://4-42.flac"),
-            Triple("Velvet", "Soul, R&B og varme grooves · FLAC Interaktiv", "radioparadise://4-9.flac"),
-            Triple("ParaSoul", "Klassisk og moderne soul og funk · FLAC Interaktiv", "radioparadise://4-13.flac"),
-            Triple("KFAT", "Americana, roots og countryrock · FLAC Interaktiv", "radioparadise://4-945.flac"),
-            Triple("Radio 2050", "Moderne indie og alternativ · FLAC Interaktiv", "radioparadise://4-2050.flac")
+            Triple("Main Mix", strings.rpMainSub, "radioparadise://4.flac"),
+            Triple("Mellow Mix", strings.rpMellowSub, "radioparadise://4-1.flac"),
+            Triple("Rock Mix (RockIt!)", strings.rpRockSub, "radioparadise://4-2.flac"),
+            Triple("Global Mix", strings.rpGlobalSub, "radioparadise://4-3.flac"),
+            Triple("Beyond", strings.rpBeyondSub, "radioparadise://4-5.flac"),
+            Triple("Serenity", strings.rpSerenitySub, "radioparadise://4-42.flac"),
+            Triple("Velvet", strings.rpVelvetSub, "radioparadise://4-9.flac"),
+            Triple("ParaSoul", strings.rpParaSoulSub, "radioparadise://4-13.flac"),
+            Triple("KFAT", strings.rpKfatSub, "radioparadise://4-945.flac"),
+            Triple("Radio 2050", strings.rp2050Sub, "radioparadise://4-2050.flac")
         )
         val seenUrls = HashSet<String>()
         for ((title, sub, rpUrl) in interactiveStations) {
@@ -1029,7 +1280,7 @@ object AutoMenuCodec {
                     AutoNodeSpec(
                         mediaId = "$PLAY_DIRECT_URL${encodeTuple(u, bi.name)}",
                         title = bi.name,
-                        subtitle = bi.subtitle.ifBlank { "FLAC Interaktiv" },
+                        subtitle = bi.subtitle.ifBlank { strings.rpFlacInteractive },
                         imageUrl = bi.imagePath ?: fallbackIconUrl,
                         isBrowsable = false,
                         isPlayable = true,
@@ -1046,7 +1297,8 @@ object AutoMenuCodec {
     fun buildLibraryNodes(
         albums: List<AlbumSummary>,
         favorites: List<BrowserItem>,
-        fallbackIconUrl: String = "local://tile/library"
+        fallbackIconUrl: String = "local://tile/library",
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         for (alb in albums.take(16)) {
@@ -1061,7 +1313,7 @@ object AutoMenuCodec {
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_ALBUM,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Lokale HiFi-album"
+                    groupTitle = strings.localHifiAlbums
                 )
             )
         }
@@ -1069,14 +1321,14 @@ object AutoMenuCodec {
             out.add(
                 AutoNodeSpec(
                     mediaId = FOLDER_RECENT_ALBUMS,
-                    title = "Flere lokale album",
-                    subtitle = "Vis alle nylig lagt til",
+                    title = strings.moreLocalAlbums,
+                    subtitle = strings.showAllRecentlyAdded,
                     imageUrl = fallbackIconUrl,
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
                     styleHint = STYLE_LIST,
-                    groupTitle = "Lokale HiFi-album"
+                    groupTitle = strings.localHifiAlbums
                 )
             )
         }
@@ -1093,33 +1345,36 @@ object AutoMenuCodec {
                         "$PREFIX_XML_FOLDER${encodeTuple("favorites", fav.id)}"
                     },
                     title = fav.name,
-                    subtitle = fav.subtitle.ifBlank { "Lyrion-favoritt" },
+                    subtitle = fav.subtitle.ifBlank { strings.lyrionFavourite },
                     imageUrl = fav.imagePath ?: fallbackIconUrl,
                     isBrowsable = !playableOnly,
                     isPlayable = playableOnly,
                     mediaType = if (playableOnly) MediaMetadata.MEDIA_TYPE_MUSIC else MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
                     styleHint = STYLE_LIST,
-                    groupTitle = "Favoritter"
+                    groupTitle = strings.favourites
                 )
             )
         }
         return out
     }
 
-    fun buildLocalLibraryRootNodes(recentLocalAlbums: List<AlbumSummary>): List<AutoNodeSpec> {
+    fun buildLocalLibraryRootNodes(
+        recentLocalAlbums: List<AlbumSummary>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         val coverHint = recentLocalAlbums.firstOrNull()?.imagePath ?: "local://tile/library"
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_LOCAL_RECENT,
-                title = "Nylig lagt til (lokalt)",
-                subtitle = "Siste lokale HiFi-album",
+                title = strings.recentlyAddedLocal,
+                subtitle = strings.latestLocalHifiAlbums,
                 imageUrl = coverHint,
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
                 styleHint = STYLE_GRID,
-                groupTitle = "Lokalt bibliotek",
+                groupTitle = strings.localLibrary,
                 childrenBrowsableStyle = STYLE_LIST,
                 childrenPlayableStyle = STYLE_GRID
             )
@@ -1127,14 +1382,14 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_LOCAL_ARTISTS_AZ,
-                title = "Artister (A–Å)",
-                subtitle = "Albumartister etter forbokstav",
+                title = strings.artistsAz,
+                subtitle = strings.albumArtistsByLetter,
                 imageUrl = "local://tile/library",
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
                 styleHint = STYLE_GRID,
-                groupTitle = "Lokalt bibliotek",
+                groupTitle = strings.localLibrary,
                 childrenBrowsableStyle = STYLE_GRID,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -1142,14 +1397,14 @@ object AutoMenuCodec {
         out.add(
             AutoNodeSpec(
                 mediaId = FOLDER_LOCAL_ALBUMS_AZ,
-                title = "Album (A–Å)",
-                subtitle = "Lokale album etter forbokstav",
+                title = strings.albumsAz,
+                subtitle = strings.localAlbumsByLetter,
                 imageUrl = coverHint,
                 isBrowsable = true,
                 isPlayable = false,
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
                 styleHint = STYLE_GRID,
-                groupTitle = "Lokalt bibliotek",
+                groupTitle = strings.localLibrary,
                 childrenBrowsableStyle = STYLE_GRID,
                 childrenPlayableStyle = STYLE_LIST
             )
@@ -1168,7 +1423,7 @@ object AutoMenuCodec {
                     isPlayable = true,
                     mediaType = MediaMetadata.MEDIA_TYPE_ALBUM,
                     styleHint = STYLE_GRID,
-                    groupTitle = "Nylig lagt til (lokalt)"
+                    groupTitle = strings.recentlyAddedLocal
                 )
             )
         }
@@ -1176,14 +1431,20 @@ object AutoMenuCodec {
     }
 
     /** Listen Later-flisen: bare Listen Later-lista, som omslagsrutenett (samme oppsett som TIDAL-biblioteket). */
-    fun buildListenLaterRootNodes(items: List<RoonListenLaterItem>): List<AutoNodeSpec> =
-        buildListenLaterNodes(items).map { it.copy(styleHint = STYLE_GRID, groupTitle = "") }
+    fun buildListenLaterRootNodes(
+        items: List<RoonListenLaterItem>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> =
+        buildListenLaterNodes(items, strings).map { it.copy(styleHint = STYLE_GRID, groupTitle = "") }
 
-    fun buildTidalLatestNodes(albums: List<AlbumSummary>): List<AutoNodeSpec> =
+    fun buildTidalLatestNodes(
+        albums: List<AlbumSummary>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> =
         buildTidalAlbumNodes(albums) + AutoNodeSpec(
             mediaId = FOLDER_SVC_TIDAL,
-            title = "Mer i TIDAL",
-            subtitle = "Lokalt bibliotek, menyer og favoritter",
+            title = strings.moreInTidal,
+            subtitle = strings.moreInTidalSub,
             imageUrl = "local://tile/library",
             isBrowsable = true,
             isPlayable = false,
@@ -1207,12 +1468,15 @@ object AutoMenuCodec {
             )
         }
 
-    fun buildListenLaterNodes(items: List<RoonListenLaterItem>): List<AutoNodeSpec> {
+    fun buildListenLaterNodes(
+        items: List<RoonListenLaterItem>,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
+    ): List<AutoNodeSpec> {
         return items.take(40).mapNotNull { item ->
             if (item.title.isBlank()) return@mapNotNull null
             val sub = listOfNotNull(
                 item.artist.takeIf { it.isNotBlank() },
-                if (item.source.equals("library", ignoreCase = true)) "Lokalt bibliotek" else "TIDAL"
+                if (item.source.equals("library", ignoreCase = true)) strings.localLibrary else "TIDAL"
             ).joinToString(" · ")
             AutoNodeSpec(
                 mediaId = "$PLAY_LISTEN_LATER${encodeTuple(item.kind, item.title, item.artist, item.source)}",
@@ -1235,7 +1499,7 @@ object AutoMenuCodec {
     fun buildLetterBucketNodes(
         prefix: String,
         countsByLetter: Map<String, Int>,
-        itemUnit: String
+        formatCount: (Int) -> String
     ): List<AutoNodeSpec> {
         val out = mutableListOf<AutoNodeSpec>()
         for (letter in LyrionFormatters.NORWEGIAN_INDEX_LETTERS) {
@@ -1245,7 +1509,7 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$prefix$letter",
                     title = letter,
-                    subtitle = "$count $itemUnit",
+                    subtitle = formatCount(count),
                     imageUrl = "local://tile/library",
                     isBrowsable = true,
                     isPlayable = false,
@@ -1261,7 +1525,8 @@ object AutoMenuCodec {
 
     fun buildLocalArtistsForLetterNodes(
         artists: List<LibraryArtistItem>,
-        letter: String
+        letter: String,
+        strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         return artists
             .asSequence()
@@ -1270,7 +1535,7 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PREFIX_LOCAL_ARTIST${encodeTuple(art.id, art.name)}",
                     title = art.name,
-                    subtitle = "Lokal albumartist",
+                    subtitle = strings.localAlbumArtist,
                     imageUrl = "local://tile/library",
                     isBrowsable = true,
                     isPlayable = false,
@@ -1285,7 +1550,8 @@ object AutoMenuCodec {
 
     fun buildLocalAlbumsForLetterNodes(
         albums: List<AlbumSummary>,
-        letter: String
+        letter: String,
+        @Suppress("UNUSED_PARAMETER") strings: AutoMenuStrings = AutoMenuStrings.DEFAULT_EN
     ): List<AutoNodeSpec> {
         return albums
             .asSequence()
@@ -1326,10 +1592,17 @@ object AutoMenuCodec {
         return true
     }
 
-    fun serializeCache(folders: Map<String, CachedAutoFolder>): String {
+    fun serializeCache(
+        folders: Map<String, CachedAutoFolder>,
+        languageTag: String = ""
+    ): String {
         val enc = Base64.getUrlEncoder().withoutPadding()
         val sb = StringBuilder()
         sb.append(CACHE_HEADER).append('\n')
+        val cleanLang = languageTag.trim()
+        if (cleanLang.isNotEmpty()) {
+            sb.append("L\t").append(cleanLang).append('\n')
+        }
         for ((parentId, folder) in folders) {
             if (parentId.isBlank() || folder.items.isEmpty()) continue
             val encParent = enc.encodeToString(parentId.toByteArray(StandardCharsets.UTF_8))
@@ -1356,10 +1629,27 @@ object AutoMenuCodec {
         return sb.toString()
     }
 
-    fun deserializeCache(raw: String): Map<String, CachedAutoFolder> {
+    fun deserializeCache(
+        raw: String,
+        expectedLanguageTag: String? = null
+    ): Map<String, CachedAutoFolder> {
         val lines = raw.lineSequence().iterator()
         if (!lines.hasNext()) return emptyMap()
         if (lines.next().trim() != CACHE_HEADER) return emptyMap()
+
+        var firstBodyLine: String? = null
+        var cachedTag: String? = null
+        if (lines.hasNext()) {
+            val next = lines.next()
+            if (next.startsWith("L\t")) {
+                cachedTag = next.substring(2).trim()
+            } else {
+                firstBodyLine = next
+            }
+        }
+        if (expectedLanguageTag != null && cachedTag != expectedLanguageTag) {
+            return emptyMap()
+        }
 
         val dec = Base64.getUrlDecoder()
         val out = LinkedHashMap<String, CachedAutoFolder>()
@@ -1374,8 +1664,7 @@ object AutoMenuCodec {
             }
         }
 
-        while (lines.hasNext()) {
-            val line = lines.next()
+        fun processLine(line: String) {
             if (line.startsWith("P\t")) {
                 flushCurrent()
                 val parts = line.split('\t')
@@ -1426,6 +1715,13 @@ object AutoMenuCodec {
                 )
             }
         }
+
+        if (firstBodyLine != null) {
+            processLine(firstBodyLine)
+        }
+        while (lines.hasNext()) {
+            processLine(lines.next())
+        }
         flushCurrent()
         return out
     }
@@ -1459,6 +1755,11 @@ class AutoLibraryTree(
     private val searchResultsByQuery = ConcurrentHashMap<String, List<AutoMenuCodec.AutoNodeSpec>>()
     private val inFlightRefreshes: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val cacheFile = File(context.cacheDir, CACHE_FILE_NAME)
+    private val diskWriteLock = Any()
+    private val languageLock = Any()
+
+    @Volatile
+    private var activeLanguageTag: String = currentLanguageTag()
 
     @Volatile
     private var prewarmScheduled = false
@@ -1578,7 +1879,59 @@ class AutoLibraryTree(
         parallelFetchExecutor.shutdownNow()
     }
 
+    private fun currentLanguageTag(): String {
+        val locales = context.resources.configuration.locales
+        val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        return locale?.toLanguageTag().orEmpty()
+    }
+
+    private fun currentStrings(): AutoMenuStrings = AutoMenuStrings.fromContext(context)
+
+    /** Called by the host service when device configuration (such as locale) changes. */
+    fun onConfigurationChanged() {
+        ensureLanguageCurrent(notifySession = true)
+    }
+
+    /**
+     * Checks whether the active UI locale has changed since the cache was populated.
+     * On change, clears in-memory and disk caches, regenerates tile artwork, triggers background
+     * prewarm, and optionally notifies the Android Auto session to reload cached folders.
+     */
+    fun ensureLanguageCurrent(notifySession: Boolean = true): Boolean {
+        val current = currentLanguageTag()
+        if (current == activeLanguageTag) return false
+        val previousFolderIds: List<String>
+        synchronized(languageLock) {
+            if (current == activeLanguageTag) return false
+            activeLanguageTag = current
+            previousFolderIds = folderCache.keys.toList()
+            folderCache.clear()
+            knownNodesById.clear()
+            searchResultsByQuery.clear()
+            synchronized(diskWriteLock) {
+                runCatching {
+                    if (cacheFile.exists()) cacheFile.delete()
+                }
+            }
+            prewarmScheduled = false
+        }
+        Log.i(TAG_AUTO, "Locale changed to '$current'; invalidated Android Auto menu cache")
+        AutoTileArtworkGenerator.ensureTilesForCurrentLocaleAsync(context)
+        prewarmInBackground()
+        if (notifySession) {
+            onChildrenChanged(AutoMenuCodec.ROOT_ID, AutoMenuCodec.ROOT_FOLDER_COUNT)
+            onChildrenChanged(AutoMenuCodec.FOLDER_HOME_TILES, AutoMenuCodec.HOME_TILE_COUNT)
+            for (folderId in previousFolderIds) {
+                if (folderId != AutoMenuCodec.ROOT_ID && folderId != AutoMenuCodec.FOLDER_HOME_TILES) {
+                    onChildrenChanged(folderId, 0)
+                }
+            }
+        }
+        return true
+    }
+
     fun getRootMediaItem(): MediaItem {
+        ensureLanguageCurrent()
         val extras = Bundle().apply {
             putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
             putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
@@ -1599,7 +1952,7 @@ class AutoLibraryTree(
 
     fun getRecentRootMediaItem(): MediaItem {
         val meta = MediaMetadata.Builder()
-            .setTitle("Fortsett")
+            .setTitle(currentStrings().recentRootTitle)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
@@ -1637,6 +1990,10 @@ class AutoLibraryTree(
     fun prewarmIfNeeded() {
         if (prewarmScheduled) return
         prewarmScheduled = true
+        prewarmInBackground()
+    }
+
+    private fun prewarmInBackground() {
         backgroundRefreshExecutor.execute {
             if (!awaitTunnelReady(timeoutMs = 8_000L)) return@execute
             val now = System.currentTimeMillis()
@@ -1670,6 +2027,8 @@ class AutoLibraryTree(
         pageSize: Int,
         params: MediaLibraryService.LibraryParams?
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        ensureLanguageCurrent()
+        val strings = currentStrings()
         if (parentId == AutoMenuCodec.ROOT_ID || parentId == AutoMenuCodec.FOLDER_HOME_TILES) {
             scheduleStorytelCheck()
         }
@@ -1678,7 +2037,8 @@ class AutoLibraryTree(
             val roots = AutoMenuCodec.buildRootFolderSpecs(
                 hasStorytel = storytelSupport.isAvailable,
                 hasListenLater = listenLaterSupport.isAvailable,
-                hasTidal = tidalSupport.isAvailable
+                hasTidal = tidalSupport.isAvailable,
+                strings = strings
             )
             rememberNodes(roots)
             val paged = slicePage(roots, page, pageSize).map { toMediaItem(it) }
@@ -1690,7 +2050,8 @@ class AutoLibraryTree(
                 playbackPersistence.getPersistedPlayback(),
                 storytelSupport.isAvailable,
                 hasListenLater = listenLaterSupport.isAvailable,
-                hasTidal = tidalSupport.isAvailable
+                hasTidal = tidalSupport.isAvailable,
+                strings = strings
             )
             rememberNodes(tiles)
             val paged = slicePage(tiles, page, pageSize).map { toMediaItem(it) }
@@ -1700,7 +2061,7 @@ class AutoLibraryTree(
         if (parentId == AutoMenuCodec.RECENT_ROOT) {
             val p = playbackPersistence.getPersistedPlayback()
             val items = if (p != null) {
-                listOfNotNull(AutoMenuCodec.buildHistoryNodes(p, emptyList()).firstOrNull())
+                listOfNotNull(AutoMenuCodec.buildHistoryNodes(p, emptyList(), strings = strings).firstOrNull())
             } else {
                 emptyList()
             }
@@ -1714,7 +2075,8 @@ class AutoLibraryTree(
             val albumCache = folderCache[AutoMenuCodec.FOLDER_RECENT_ALBUMS]?.items.orEmpty()
             val nodes = AutoMenuCodec.buildHistoryNodes(
                 persisted = persisted,
-                history = history
+                history = history,
+                strings = strings
             ).ifEmpty { albumCache.take(10) }
             if (nodes.isNotEmpty()) {
                 rememberNodes(nodes)
@@ -1760,23 +2122,27 @@ class AutoLibraryTree(
     }
 
     fun getItemFuture(mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
+        ensureLanguageCurrent()
         if (mediaId == AutoMenuCodec.ROOT_ID) {
             return ImmediateListenableFuture(LibraryResult.ofItem(getRootMediaItem(), null))
         }
         if (mediaId == AutoMenuCodec.RECENT_ROOT) {
             return ImmediateListenableFuture(LibraryResult.ofItem(getRecentRootMediaItem(), null))
         }
+        val strings = currentStrings()
         val spec = knownNodesById[mediaId]
             ?: AutoMenuCodec.buildRootFolderSpecs(
                 hasStorytel = storytelSupport.isAvailable,
                 hasListenLater = listenLaterSupport.isAvailable,
-                hasTidal = tidalSupport.isAvailable
+                hasTidal = tidalSupport.isAvailable,
+                strings = strings
             ).firstOrNull { it.mediaId == mediaId }
             ?: AutoMenuCodec.buildHomeTileSpecs(
                 playbackPersistence.getPersistedPlayback(),
                 storytelSupport.isAvailable,
                 hasListenLater = listenLaterSupport.isAvailable,
-                hasTidal = tidalSupport.isAvailable
+                hasTidal = tidalSupport.isAvailable,
+                strings = strings
             )
                 .firstOrNull { it.mediaId == mediaId }
         return if (spec != null) {
@@ -1830,6 +2196,7 @@ class AutoLibraryTree(
         query: String,
         onDone: (count: Int) -> Unit
     ) {
+        ensureLanguageCurrent()
         val clean = query.trim()
         if (clean.isEmpty()) {
             onDone(0)
@@ -1853,6 +2220,7 @@ class AutoLibraryTree(
         pageSize: Int,
         params: MediaLibraryService.LibraryParams?
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        ensureLanguageCurrent()
         val clean = query.trim()
         val cached = searchResultsByQuery[clean]
         if (cached != null) {
@@ -1931,8 +2299,9 @@ class AutoLibraryTree(
             }
 
             mediaId == AutoMenuCodec.PLAY_PC_RESUME -> {
+                val resumeTitle = currentStrings().resumePodcast
                 return { mac, client ->
-                    client.playTile(mac, BoardTile(kind = "resume_pc", name = "Fortsett podkast"))
+                    client.playTile(mac, BoardTile(kind = "resume_pc", name = resumeTitle))
                 }
             }
 
@@ -2112,6 +2481,7 @@ class AutoLibraryTree(
 
     private fun fetchChildrenLive(parentId: String): List<AutoMenuCodec.AutoNodeSpec>? {
         val startMs = SystemClock.elapsedRealtime()
+        val strings = currentStrings()
         val vMac = resolveVirtualMac()
         val browseMac = resolveBrowseMacFast(vMac)
         val result: List<AutoMenuCodec.AutoNodeSpec>? = when {
@@ -2119,7 +2489,7 @@ class AutoLibraryTree(
                 val pluginItems = runCatching {
                     rpc.browseXmlItems(browseMac, "radioparadise", itemId = null, search = null)
                 }.getOrElse { emptyList() }
-                AutoMenuCodec.buildRadioParadiseNodes("radioparadise", pluginItems)
+                AutoMenuCodec.buildRadioParadiseNodes("radioparadise", pluginItems, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_LIBRARY -> {
@@ -2132,7 +2502,7 @@ class AutoLibraryTree(
                 })
                 val albums = runCatching { albumsFut.get(8, TimeUnit.SECONDS) }.getOrElse { emptyList() }
                 val favs = runCatching { favsFut.get(8, TimeUnit.SECONDS) }.getOrElse { emptyList() }
-                AutoMenuCodec.buildLibraryNodes(albums, favs)
+                AutoMenuCodec.buildLibraryNodes(albums, favs, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_BOARD -> {
@@ -2141,7 +2511,7 @@ class AutoLibraryTree(
                 val order = readPrefList(prefs.getString(PREF_TILE_ORDER, null))
                 val archived = readPrefList(prefs.getString(PREF_TILE_ARCHIVED, null)).toSet()
                 scheduleAsyncNrkTileEnrichmentIfNeeded(AutoMenuCodec.FOLDER_BOARD, tiles)
-                AutoMenuCodec.buildBoardNodes(tiles, order, archived)
+                AutoMenuCodec.buildBoardNodes(tiles, order, archived, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_HISTORY -> {
@@ -2153,7 +2523,7 @@ class AutoLibraryTree(
                 } else {
                     emptyList()
                 }
-                AutoMenuCodec.buildHistoryNodes(persisted, history, albums)
+                AutoMenuCodec.buildHistoryNodes(persisted, history, albums, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_SVC_TIDAL -> {
@@ -2161,7 +2531,8 @@ class AutoLibraryTree(
                     serviceTitle = "TIDAL",
                     matcher = { it.cmd.contains("tidal", true) || it.name.contains("tidal", true) },
                     browseMac = browseMac,
-                    fallbackIconUrl = "local://tile/tidal"
+                    fallbackIconUrl = "local://tile/tidal",
+                    strings = strings
                 )
             }
 
@@ -2175,12 +2546,13 @@ class AutoLibraryTree(
                             it.name.contains("spotty", true)
                     },
                     browseMac = browseMac,
-                    fallbackIconUrl = "local://tile/spotify"
+                    fallbackIconUrl = "local://tile/spotify",
+                    strings = strings
                 )
             }
 
             parentId == AutoMenuCodec.FOLDER_NRK_LIVE || parentId == AutoMenuCodec.FOLDER_NRK_PODS -> {
-                val all = fetchChildrenSpecsForNrkRoot(vMac, parentId)
+                val all = fetchChildrenSpecsForNrkRoot(vMac, parentId, strings)
                 if (parentId == AutoMenuCodec.FOLDER_NRK_LIVE) {
                     all.filter { it.mediaId.startsWith(AutoMenuCodec.PLAY_NRK_LIVE) }
                 } else {
@@ -2189,28 +2561,28 @@ class AutoLibraryTree(
             }
 
             parentId == AutoMenuCodec.FOLDER_ST_NEXT -> {
-                AutoMenuCodec.buildStorytelNextNodes(rpc.fetchStorytelBooks(vMac))
+                AutoMenuCodec.buildStorytelNextNodes(rpc.fetchStorytelBooks(vMac), strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_NRK -> {
-                fetchChildrenSpecsForNrkRoot(vMac, parentId)
+                fetchChildrenSpecsForNrkRoot(vMac, parentId, strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_STORYTEL -> {
                 val books = rpc.fetchStorytelBooks(vMac)
-                AutoMenuCodec.buildStorytelNodes(books)
+                AutoMenuCodec.buildStorytelNodes(books, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_ST_FOR_YOU_ADULT -> {
-                fetchStorytelForYouFolder(category = "adult", browseMac = browseMac)
+                fetchStorytelForYouFolder(category = "adult", browseMac = browseMac, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_ST_FOR_YOU_YOUTH -> {
-                fetchStorytelForYouFolder(category = "youth", browseMac = browseMac)
+                fetchStorytelForYouFolder(category = "youth", browseMac = browseMac, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_ST_FOR_YOU_KIDS -> {
-                fetchStorytelForYouFolder(category = "kids", browseMac = browseMac)
+                fetchStorytelForYouFolder(category = "kids", browseMac = browseMac, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_POCKET -> {
@@ -2218,8 +2590,8 @@ class AutoLibraryTree(
                     listOf(
                         AutoMenuCodec.AutoNodeSpec(
                             mediaId = "info:pc_select_acc",
-                            title = "Velg Pocket Casts-konto på telefonen",
-                            subtitle = "Åpne RallarMekk-appen og velg konto for denne sonen",
+                            title = strings.pcSelectAccountTitle,
+                            subtitle = strings.pcSelectAccountSub,
                             imageUrl = "local://tile/pocket",
                             isBrowsable = false,
                             isPlayable = false,
@@ -2244,7 +2616,8 @@ class AutoLibraryTree(
                         newEpisodes = newEps,
                         subs = emptyList(),
                         inProgressEpisodes = inProg,
-                        upNextEpisodes = upNext
+                        upNextEpisodes = upNext,
+                        strings = strings
                     )
                 }
             }
@@ -2254,8 +2627,8 @@ class AutoLibraryTree(
                     listOf(
                         AutoMenuCodec.AutoNodeSpec(
                             mediaId = "info:pc_select_acc",
-                            title = "Velg Pocket Casts-konto på telefonen",
-                            subtitle = "Åpne RallarMekk-appen og velg konto for denne sonen",
+                            title = strings.pcSelectAccountTitle,
+                            subtitle = strings.pcSelectAccountSub,
                             imageUrl = "local://tile/pocket",
                             isBrowsable = false,
                             isPlayable = false,
@@ -2264,19 +2637,19 @@ class AutoLibraryTree(
                     )
                 } else {
                     val subs = rpc.fetchPocketSubscriptions(vMac)
-                    AutoMenuCodec.buildPocketSubscriptionNodes(subs)
+                    AutoMenuCodec.buildPocketSubscriptionNodes(subs, strings = strings)
                 }
             }
 
             parentId == AutoMenuCodec.FOLDER_FAVORITES -> {
                 val apps = getMusicAppsFast(browseMac)
                 val favs = runCatching { rpc.browseXmlItems(browseMac, "favorites") }.getOrElse { emptyList() }
-                AutoMenuCodec.buildFavoritesAndMusicNodes(favs, apps)
+                AutoMenuCodec.buildFavoritesAndMusicNodes(favs, apps, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_LOCAL_LIBRARY -> {
                 val recent = runCatching { rpc.fetchRecentAlbums(20, scope = LibrarySourceScope.LOCAL_ONLY) }.getOrElse { emptyList() }
-                AutoMenuCodec.buildLocalLibraryRootNodes(recent)
+                AutoMenuCodec.buildLocalLibraryRootNodes(recent, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_LOCAL_RECENT -> {
@@ -2307,13 +2680,13 @@ class AutoLibraryTree(
                 AutoMenuCodec.buildLetterBucketNodes(
                     prefix = AutoMenuCodec.PREFIX_LOCAL_ARTIST_BUCKET,
                     countsByLetter = counts,
-                    itemUnit = "artister"
+                    formatCount = strings.formatArtistCount
                 )
             }
 
             parentId.startsWith(AutoMenuCodec.PREFIX_LOCAL_ARTIST_BUCKET) -> {
                 val letter = parentId.removePrefix(AutoMenuCodec.PREFIX_LOCAL_ARTIST_BUCKET)
-                AutoMenuCodec.buildLocalArtistsForLetterNodes(getLocalArtistsCached(), letter)
+                AutoMenuCodec.buildLocalArtistsForLetterNodes(getLocalArtistsCached(), letter, strings = strings)
             }
 
             parentId.startsWith(AutoMenuCodec.PREFIX_LOCAL_ARTIST) -> {
@@ -2349,23 +2722,23 @@ class AutoLibraryTree(
                 AutoMenuCodec.buildLetterBucketNodes(
                     prefix = AutoMenuCodec.PREFIX_LOCAL_ALBUM_BUCKET,
                     countsByLetter = counts,
-                    itemUnit = "album"
+                    formatCount = strings.formatAlbumCount
                 )
             }
 
             parentId == AutoMenuCodec.FOLDER_ROON_LISTEN_LATER -> {
                 val llState = runCatching { rpc.fetchListenLater(refresh = false) }.getOrNull()
-                AutoMenuCodec.buildListenLaterRootNodes(llState?.items.orEmpty())
+                AutoMenuCodec.buildListenLaterRootNodes(llState?.items.orEmpty(), strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_TIDAL_LATEST -> {
                 val albums = rpc.fetchRecentAlbums(AutoMenuCodec.TIDAL_LATEST_COUNT, scope = LibrarySourceScope.TIDAL_ONLY)
-                AutoMenuCodec.buildTidalLatestNodes(albums)
+                AutoMenuCodec.buildTidalLatestNodes(albums, strings = strings)
             }
 
             parentId.startsWith(AutoMenuCodec.PREFIX_LOCAL_ALBUM_BUCKET) -> {
                 val letter = parentId.removePrefix(AutoMenuCodec.PREFIX_LOCAL_ALBUM_BUCKET)
-                AutoMenuCodec.buildLocalAlbumsForLetterNodes(getLocalAlbumsCached(), letter)
+                AutoMenuCodec.buildLocalAlbumsForLetterNodes(getLocalAlbumsCached(), letter, strings = strings)
             }
 
             parentId == AutoMenuCodec.FOLDER_RECENT_ALBUMS -> {
@@ -2391,7 +2764,7 @@ class AutoLibraryTree(
                     expectedMinParts = 1
                 ) ?: return emptyList()
                 val pageItems = rpc.fetchNrkPageItems(fields[0])
-                pageItems.take(40).mapNotNull { item -> mapNrkPageItem(item) }
+                pageItems.take(40).mapNotNull { item -> mapNrkPageItem(item, strings) }
             }
 
             parentId.startsWith(AutoMenuCodec.PREFIX_NRK_SERIES) -> {
@@ -2401,7 +2774,7 @@ class AutoLibraryTree(
                 out.add(
                     AutoMenuCodec.AutoNodeSpec(
                         mediaId = "${AutoMenuCodec.PLAY_NRK_LATEST}$ref",
-                        title = "Spill nyeste episode",
+                        title = strings.playLatestEpisode,
                         subtitle = detail.title,
                         imageUrl = detail.imagePath ?: "local://tile/nrk",
                         isBrowsable = false,
@@ -2424,7 +2797,7 @@ class AutoLibraryTree(
                             isPlayable = true,
                             mediaType = MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE,
                             styleHint = AutoMenuCodec.STYLE_LIST,
-                            groupTitle = "Episoder"
+                            groupTitle = strings.episodes
                         )
                     )
                 }
@@ -2438,7 +2811,7 @@ class AutoLibraryTree(
                 ) ?: return emptyList()
                 val eps = rpc.fetchPocketPodcastEpisodes(vMac, podcastUuid = fields[0], fallbackPodcastTitle = fields[1])
                 eps.take(30).map { ep ->
-                    AutoMenuCodec.buildPocketEpisodeSpec(ep, groupTitle = fields[1])
+                    AutoMenuCodec.buildPocketEpisodeSpec(ep, groupTitle = fields[1], strings = strings)
                 }
             }
 
@@ -2508,7 +2881,8 @@ class AutoLibraryTree(
         serviceTitle: String,
         matcher: (LyrionAppEntry) -> Boolean,
         browseMac: String,
-        fallbackIconUrl: String
+        fallbackIconUrl: String,
+        strings: AutoMenuStrings
     ): List<AutoMenuCodec.AutoNodeSpec> {
         val appsFut = parallelFetchExecutor.submit(Callable { getMusicAppsFast(browseMac) })
         val favsFut = parallelFetchExecutor.submit(Callable {
@@ -2533,53 +2907,58 @@ class AutoLibraryTree(
             items = appItems,
             recentAlbums = albums,
             fallbackIconUrl = fallbackIconUrl,
-            favorites = if (appItems.isEmpty()) favs else emptyList()
+            favorites = if (appItems.isEmpty()) favs else emptyList(),
+            strings = strings
         )
     }
 
-    private fun mapNrkPageItem(item: NrkPageItem): AutoMenuCodec.AutoNodeSpec? {
+    private fun mapNrkPageItem(item: NrkPageItem, strings: AutoMenuStrings): AutoMenuCodec.AutoNodeSpec? {
         if (item.id.isBlank()) return null
         return when (item.kind.trim().lowercase()) {
             "channel" -> AutoMenuCodec.AutoNodeSpec(
                 mediaId = "${AutoMenuCodec.PLAY_NRK_LIVE}${item.id}",
                 title = item.title,
-                subtitle = item.section.ifBlank { "NRK Direkte" },
+                subtitle = item.section.ifBlank { strings.nrkLive },
                 imageUrl = item.imagePath ?: "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(item.id)}",
                 isBrowsable = false,
                 isPlayable = true,
                 mediaType = MediaMetadata.MEDIA_TYPE_RADIO_STATION,
                 styleHint = AutoMenuCodec.STYLE_GRID,
-                groupTitle = item.section.ifBlank { "Direktekanaler" }
+                groupTitle = item.section.ifBlank { strings.liveChannels }
             )
             "episode" -> AutoMenuCodec.AutoNodeSpec(
                 mediaId = "${AutoMenuCodec.PLAY_NRK_EP}${AutoMenuCodec.encodeTuple("", item.id)}",
                 title = item.title,
-                subtitle = item.section.ifBlank { "NRK Episode" },
+                subtitle = item.section.ifBlank { strings.nrkEpisode },
                 imageUrl = item.imagePath ?: "local://tile/nrk",
                 isBrowsable = false,
                 isPlayable = true,
                 mediaType = MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE,
                 styleHint = AutoMenuCodec.STYLE_LIST,
-                groupTitle = item.section.ifBlank { "Episoder" }
+                groupTitle = item.section.ifBlank { strings.episodes }
             )
             else -> {
                 val ref = if (!item.id.startsWith("serie:")) "serie:${item.id}" else item.id
                 AutoMenuCodec.AutoNodeSpec(
                     mediaId = "${AutoMenuCodec.PREFIX_NRK_SERIES}$ref",
                     title = item.title,
-                    subtitle = item.section.ifBlank { "NRK Podkast" },
+                    subtitle = item.section.ifBlank { strings.nrkPodcasts },
                     imageUrl = item.imagePath ?: "local://tile/nrk",
                     isBrowsable = true,
                     isPlayable = false,
                     mediaType = MediaMetadata.MEDIA_TYPE_PODCAST,
                     styleHint = AutoMenuCodec.STYLE_GRID,
-                    groupTitle = item.section.ifBlank { "Serier" }
+                    groupTitle = item.section.ifBlank { strings.series }
                 )
             }
         }
     }
 
-    private fun fetchChildrenSpecsForNrkRoot(vMac: String, folderId: String): List<AutoMenuCodec.AutoNodeSpec> {
+    private fun fetchChildrenSpecsForNrkRoot(
+        vMac: String,
+        folderId: String,
+        strings: AutoMenuStrings
+    ): List<AutoMenuCodec.AutoNodeSpec> {
         val favsFut = parallelFetchExecutor.submit(Callable {
             runCatching { rpc.fetchNrkFavorites() }.getOrElse { emptyList() }
         })
@@ -2597,7 +2976,7 @@ class AutoLibraryTree(
         val channels = runCatching { chanFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         val cats = runCatching { catFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         scheduleAsyncNrkTileEnrichmentIfNeeded(folderId, favs + board)
-        return AutoMenuCodec.buildNrkRootNodes(favs, board, channels, cats)
+        return AutoMenuCodec.buildNrkRootNodes(favs, board, channels, cats, strings = strings)
     }
 
     private fun scheduleAsyncNrkTileEnrichmentIfNeeded(folderId: String, tiles: List<BoardTile>) {
@@ -2626,6 +3005,7 @@ class AutoLibraryTree(
     }
 
     private fun searchNodes(query: String): List<AutoMenuCodec.AutoNodeSpec> {
+        val strings = currentStrings()
         val out = mutableListOf<AutoMenuCodec.AutoNodeSpec>()
         val nrkHits = runCatching { rpc.searchNrk(query) }.getOrElse { emptyList() }
         for (hit in nrkHits.take(12)) {
@@ -2634,7 +3014,7 @@ class AutoLibraryTree(
                     AutoMenuCodec.AutoNodeSpec(
                         mediaId = "${AutoMenuCodec.PLAY_NRK_LIVE}${hit.id}",
                         title = hit.title,
-                        subtitle = hit.subtitle.ifBlank { "NRK Direkte" },
+                        subtitle = hit.subtitle.ifBlank { strings.nrkLive },
                         imageUrl = "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(hit.id)}",
                         isBrowsable = false,
                         isPlayable = true,
@@ -2646,7 +3026,7 @@ class AutoLibraryTree(
                     AutoMenuCodec.AutoNodeSpec(
                         mediaId = "${AutoMenuCodec.PLAY_NRK_EP}${AutoMenuCodec.encodeTuple("", hit.id)}",
                         title = hit.title,
-                        subtitle = hit.subtitle.ifBlank { "NRK Episode" },
+                        subtitle = hit.subtitle.ifBlank { strings.nrkEpisode },
                         imageUrl = hit.imagePath ?: "local://tile/nrk",
                         isBrowsable = false,
                         isPlayable = true,
@@ -2660,7 +3040,7 @@ class AutoLibraryTree(
                         AutoMenuCodec.AutoNodeSpec(
                             mediaId = "${AutoMenuCodec.PREFIX_NRK_SERIES}$ref",
                             title = hit.title,
-                            subtitle = hit.subtitle.ifBlank { "NRK Podkast" },
+                            subtitle = hit.subtitle.ifBlank { strings.nrkPodcasts },
                             imageUrl = hit.imagePath ?: "local://tile/nrk",
                             isBrowsable = true,
                             isPlayable = false,
@@ -2691,7 +3071,8 @@ class AutoLibraryTree(
 
     private fun fetchStorytelForYouFolder(
         category: String,
-        browseMac: String
+        browseMac: String,
+        strings: AutoMenuStrings
     ): List<AutoMenuCodec.AutoNodeSpec> {
         val topItems = runCatching { rpc.browseXmlItems(browseMac, "trmstorytel") }.getOrElse { emptyList() }
         if (topItems.isEmpty()) return emptyList()
@@ -2770,7 +3151,7 @@ class AutoLibraryTree(
                     ) {
                         continue
                     }
-                    addFolderItem(bi, "For deg – Voksen")
+                    addFolderItem(bi, strings.stForYouAdult)
                 }
             }
 
@@ -2794,7 +3175,7 @@ class AutoLibraryTree(
                     val subLists = runCatching { rpc.browseXmlItems(browseMac, "trmstorytel", youthSub.id) }
                         .getOrElse { emptyList() }
                     for (item in subLists) {
-                        if (item.hasItems) addFolderItem(item, "Lister for ungdom") else addBookItem(item, "Lister for ungdom")
+                        if (item.hasItems) addFolderItem(item, strings.stYouthLists) else addBookItem(item, strings.stYouthLists)
                     }
                 }
                 val finnBok = topItems.firstOrNull {
@@ -2816,7 +3197,7 @@ class AutoLibraryTree(
                                 low == "mest populære" || low == "nyeste" || low == "best vurdert"
                         }
                         for (book in filtered.take(20)) {
-                            addBookItem(book, "Populære ungdomsbøker")
+                            addBookItem(book, strings.stPopularYouthBooks)
                         }
                     }
                 }
@@ -2831,7 +3212,7 @@ class AutoLibraryTree(
                         low == "barn" ||
                         low == "barnebøker"
                     ) {
-                        addFolderItem(bi, "For barn")
+                        addFolderItem(bi, strings.stForKids)
                     }
                 }
                 val kidsMore = topItems.firstOrNull {
@@ -2841,7 +3222,7 @@ class AutoLibraryTree(
                     val moreItems = runCatching { rpc.browseXmlItems(browseMac, "trmstorytel", kidsMore.id) }
                         .getOrElse { emptyList() }
                     for (item in moreItems) {
-                        if (item.hasItems) addFolderItem(item, "Flere barnelister") else addBookItem(item, "Flere barnelister")
+                        if (item.hasItems) addFolderItem(item, strings.stMoreKidsLists) else addBookItem(item, strings.stMoreKidsLists)
                     }
                 }
             }
@@ -2937,17 +3318,24 @@ class AutoLibraryTree(
     }
 
     private fun loadCacheFromDisk() {
+        ensureLanguageCurrent(notifySession = false)
         if (!cacheFile.isFile) return
         val raw = runCatching { cacheFile.readText(StandardCharsets.UTF_8) }.getOrNull().orEmpty()
         if (raw.isEmpty()) return
-        val parsed = AutoMenuCodec.deserializeCache(raw)
+        val parsed = AutoMenuCodec.deserializeCache(raw, expectedLanguageTag = activeLanguageTag)
+        if (parsed.isEmpty()) {
+            synchronized(diskWriteLock) {
+                runCatching {
+                    if (cacheFile.exists()) cacheFile.delete()
+                }
+            }
+            return
+        }
         for ((k, v) in parsed) {
             folderCache[k] = v
             rememberNodes(v.items)
         }
     }
-
-    private val diskWriteLock = Any()
 
     private fun saveCacheToDisk() {
         synchronized(diskWriteLock) {
@@ -2964,7 +3352,7 @@ class AutoLibraryTree(
             }
             if (snapshot.isEmpty()) return
             runCatching {
-                val text = AutoMenuCodec.serializeCache(snapshot)
+                val text = AutoMenuCodec.serializeCache(snapshot, languageTag = activeLanguageTag)
                 if (text.length > MAX_CACHE_FILE_BYTES) return
                 val tmp = File(context.cacheDir, "$CACHE_FILE_NAME.tmp")
                 tmp.writeText(text, StandardCharsets.UTF_8)

@@ -239,7 +239,7 @@ class ArtworkContentProvider : ContentProvider() {
 
         if (sourceUrl.startsWith("local://tile/")) {
             val slug = sourceUrl.removePrefix("local://tile/")
-            val bytes = AutoTileArtworkGenerator.generateTileJpeg(slug)
+            val bytes = AutoTileArtworkGenerator.generateTileJpeg(ctx, slug)
             writeJpegAtomically(dir, token, bytes)
             return ParcelFileDescriptor.open(targetFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }
@@ -381,6 +381,25 @@ class ArtworkContentProvider : ContentProvider() {
                 runCatching {
                     writeJpegAtomically(dir, token, jpegBytes)
                 }
+            }
+        }
+
+        /**
+         * Deletes cached JPEG files for all registered `local://tile/` tokens so they are
+         * regenerated on demand (e.g. after a locale change), leaving remote covers and the index intact.
+         */
+        fun invalidateLocalTileFiles(context: Context) {
+            val appCtx = context.applicationContext
+            val localTokens = synchronized(lock) {
+                ensureHydratedLocked(appCtx)
+                urlByToken.entries
+                    .filter { it.value.startsWith("local://tile/") }
+                    .map { it.key }
+            }
+            if (localTokens.isEmpty()) return
+            val dir = artCacheDir(appCtx)
+            for (token in localTokens) {
+                runCatching { File(dir, "$token.jpg").delete() }
             }
         }
 

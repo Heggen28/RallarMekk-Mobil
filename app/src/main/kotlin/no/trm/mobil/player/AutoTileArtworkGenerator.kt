@@ -11,7 +11,9 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import no.trm.mobil.R
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -26,7 +28,9 @@ object AutoTileArtworkGenerator {
 
     /** Økes når tegningene endres. */
     private const val ART_VERSION = 31
+    private const val PREFS_NAME = "trm_tile_art"
     private const val KEY_ART_VERSION = "art_version"
+    private const val KEY_ART_LANG = "art_lang"
 
     private val CORE_SLUGS = listOf(
         "storytel",
@@ -54,28 +58,51 @@ object AutoTileArtworkGenerator {
         Thread(r, "TrmTileArtSeed").apply { isDaemon = true }
     }
 
-    @Volatile
-    private var preseedStarted = false
+    private var seededInProcessForLang: String? = null
+
+    fun currentLanguageTag(context: Context): String {
+        val locales = context.resources.configuration.locales
+        val locale = if (!locales.isEmpty) locales[0] else null
+        return (locale ?: Locale.getDefault()).toLanguageTag()
+    }
 
     fun preseedCoreTilesAsync(context: Context) {
-        if (preseedStarted) return
-        preseedStarted = true
+        ensureTilesForCurrentLocaleAsync(context)
+    }
+
+    /**
+     * Ensures core tile JPEGs exist on disk for the current artwork version and locale.
+     * When the version or locale has changed, invalidates cached local tiles and regenerates them.
+     */
+    fun ensureTilesForCurrentLocaleAsync(context: Context) {
         val appCtx = context.applicationContext
         seedExecutor.execute {
             // Fliser tegnet av en eldre versjon ligger på disk og må erstattes én gang.
-            val prefs = appCtx.getSharedPreferences("trm_tile_art", Context.MODE_PRIVATE)
-            val redraw = prefs.getInt(KEY_ART_VERSION, 0) != ART_VERSION
+            val lang = currentLanguageTag(appCtx)
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val redraw = prefs.getInt(KEY_ART_VERSION, 0) != ART_VERSION ||
+                prefs.getString(KEY_ART_LANG, null) != lang
+            if (!redraw && seededInProcessForLang == lang) return@execute
+            if (redraw) {
+                ArtworkContentProvider.invalidateLocalTileFiles(appCtx)
+            }
             for (slug in CORE_SLUGS) {
                 runCatching {
                     ArtworkContentProvider.seedCachedJpeg(
                         appCtx,
                         "local://tile/$slug",
-                        generateTileJpeg(slug),
+                        generateTileJpeg(appCtx, slug),
                         overwrite = redraw
                     )
                 }
             }
-            if (redraw) prefs.edit().putInt(KEY_ART_VERSION, ART_VERSION).apply()
+            if (redraw) {
+                prefs.edit()
+                    .putInt(KEY_ART_VERSION, ART_VERSION)
+                    .putString(KEY_ART_LANG, lang)
+                    .apply()
+            }
+            seededInProcessForLang = lang
         }
     }
 
@@ -96,9 +123,9 @@ object AutoTileArtworkGenerator {
         }
     }
 
-    fun generateTileJpeg(rawSlug: String): ByteArray {
+    fun generateTileJpeg(context: Context, rawSlug: String): ByteArray {
         val slug = rawSlug.trim().lowercase()
-        val spec = resolveVisualSpec(slug)
+        val spec = resolveVisualSpec(context, slug)
         val bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.save()
@@ -135,12 +162,12 @@ object AutoTileArtworkGenerator {
         val channelCode: String = ""
     )
 
-    private fun resolveVisualSpec(slug: String): TileVisualSpec {
+    private fun resolveVisualSpec(context: Context, slug: String): TileVisualSpec {
         return when (slug) {
-            "nrkpod" -> resolveVisualSpec("nrk").copy(label = "NRK Podkast")
-            "storytel_next" -> resolveVisualSpec("storytel").copy(label = "Storytel Neste")
-            "local_library" -> resolveVisualSpec("library").copy(label = "Lokal musikk")
-            "pocket_next" -> resolveVisualSpec("pocket").copy(label = "Pocket Casts Neste")
+            "nrkpod" -> resolveVisualSpec(context, "nrk").copy(label = context.getString(R.string.tileart_nrk_podcasts))
+            "storytel_next" -> resolveVisualSpec(context, "storytel").copy(label = context.getString(R.string.tileart_storytel_next))
+            "local_library" -> resolveVisualSpec(context, "library").copy(label = context.getString(R.string.tileart_local_music))
+            "pocket_next" -> resolveVisualSpec(context, "pocket").copy(label = context.getString(R.string.tileart_pocket_casts_next))
             "tidal" -> TileVisualSpec(
                 iconKind = IconKind.SOUND_BARS,
                 accentHex = Color.parseColor("#38BDF8"),
@@ -187,7 +214,7 @@ object AutoTileArtworkGenerator {
                 accentSoftHex = Color.parseColor("#66D97706"),
                 bgTopHex = Color.parseColor("#1B150C"),
                 bgBottomHex = Color.parseColor("#261C0E"),
-                label = "Lyttehistorikk"
+                label = context.getString(R.string.tileart_listening_history)
             )
             "radioparadise" -> TileVisualSpec(
                 iconKind = IconKind.SOUND_WAVES,
@@ -203,7 +230,7 @@ object AutoTileArtworkGenerator {
                 accentSoftHex = Color.parseColor("#667C3AED"),
                 bgTopHex = Color.parseColor("#141024"),
                 bgBottomHex = Color.parseColor("#1D1734"),
-                label = "Bibliotek"
+                label = context.getString(R.string.tileart_library)
             )
             "listen_later" -> TileVisualSpec(
                 iconKind = IconKind.LISTEN_LATER,
