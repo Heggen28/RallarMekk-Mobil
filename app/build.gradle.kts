@@ -18,8 +18,8 @@ android {
         applicationId = "no.trm.mobil"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.9.0-beta.6"
+        versionCode = 39
+        versionName = "0.9.0-beta.7"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
