@@ -1,5 +1,6 @@
 package no.trm.mobil.lyrion
 
+import no.trm.mobil.TestStringResources
 import no.trm.mobil.player.AutoMenuCodec
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -157,19 +158,22 @@ class Beta2FixesTest {
 
     @Test
     fun autoHomeTilesMaintainNineDistinctIdsAcrossAllFeatureCombinations() {
-        for (st in listOf(false, true)) {
-            for (ll in listOf(false, true)) {
-                for (td in listOf(false, true)) {
-                    val tiles = AutoMenuCodec.buildHomeTileSpecs(
-                        persisted = null,
-                        hasStorytel = st,
-                        hasListenLater = ll,
-                        hasTidal = td
-                    )
-                    assertEquals(AutoMenuCodec.HOME_TILE_COUNT, tiles.size)
-                    assertEquals(9, tiles.map { it.mediaId }.distinct().size)
-                    assertEquals(ll, tiles.any { it.mediaId == AutoMenuCodec.FOLDER_ROON_LISTEN_LATER })
-                    assertEquals(td, tiles.any { it.mediaId == AutoMenuCodec.FOLDER_TIDAL_LATEST })
+        for (strings in listOf(TestStringResources.nbAutoMenuStrings(), TestStringResources.enAutoMenuStrings())) {
+            for (st in listOf(false, true)) {
+                for (ll in listOf(false, true)) {
+                    for (td in listOf(false, true)) {
+                        val tiles = AutoMenuCodec.buildHomeTileSpecs(
+                            persisted = null,
+                            hasStorytel = st,
+                            hasListenLater = ll,
+                            hasTidal = td,
+                            strings = strings
+                        )
+                        assertEquals(AutoMenuCodec.HOME_TILE_COUNT, tiles.size)
+                        assertEquals(9, tiles.map { it.mediaId }.distinct().size)
+                        assertEquals(ll, tiles.any { it.mediaId == AutoMenuCodec.FOLDER_ROON_LISTEN_LATER })
+                        assertEquals(td, tiles.any { it.mediaId == AutoMenuCodec.FOLDER_TIDAL_LATEST })
+                    }
                 }
             }
         }

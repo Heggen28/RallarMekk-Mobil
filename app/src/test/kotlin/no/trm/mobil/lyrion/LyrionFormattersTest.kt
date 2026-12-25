@@ -1,5 +1,6 @@
 package no.trm.mobil.lyrion
 
+import no.trm.mobil.TestStringResources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -59,17 +60,21 @@ class LyrionFormattersTest {
     fun alarmMediaPlaceholderAlbumsAndTouchOnlyTilesAreFiltered() {
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(album = "Vekkerklokkelyder", artist = "mmcblk0p2"))
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(title = "Digital vekkerklokke"))
+        assertTrue(LyrionFormatters.isProtectedAlarmMedia(title = "Digital alarm clock"))
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(url = "file:///mnt/mmcblk0p2/Vekkerklokkelyder/01.mp3"))
         assertFalse(LyrionFormatters.isProtectedAlarmMedia(title = "Kind Of Blue", album = "Kind Of Blue", artist = "Miles Davis", url = "tidal://2178486.flc"))
 
         assertTrue(LyrionFormatters.isEmptyOrPlaceholderAlbumTitle(""))
         assertTrue(LyrionFormatters.isEmptyOrPlaceholderAlbumTitle("No Album"))
         assertTrue(LyrionFormatters.isEmptyOrPlaceholderAlbumTitle("Ukjent album"))
+        assertTrue(LyrionFormatters.isEmptyOrPlaceholderAlbumTitle("Unknown album"))
         assertFalse(LyrionFormatters.isEmptyOrPlaceholderAlbumTitle("Wall Of Eyes"))
 
         assertTrue(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "alarm", "Vekkerklokke"))
+        assertTrue(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "alarm", "Alarm clock"))
         assertTrue(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "roon", "Roon"))
         assertTrue(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "sleep", "Sovetimer"))
+        assertTrue(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "sleep", "Sleep timer"))
         assertFalse(LyrionFormatters.isTouchOnlyUnsupportedTile("app", "nrk", "NRK Radio"))
         assertFalse(LyrionFormatters.isTouchOnlyUnsupportedTile("lms_app", "tidal", "TIDAL"))
     }
@@ -145,5 +150,39 @@ class LyrionFormattersTest {
         assertEquals("Kapittel 1", LyrionFormatters.findCurrentChapter(chs, 599)?.title)
         assertEquals("Kapittel 2", LyrionFormatters.findCurrentChapter(chs, 600)?.title)
         assertEquals("Kapittel 3", LyrionFormatters.findCurrentChapter(chs, 1800)?.title)
+    }
+
+    @Test
+    fun formatRemainingSupportsBothNorwegianAndEnglishResourceFormats() {
+        val original = LyrionModelStrings.remainingFormatter
+        try {
+            // Norwegian resource formats.
+            LyrionModelStrings.remainingFormatter = { h, m, under ->
+                when {
+                    under -> TestStringResources.getString("nb", "models_remaining_under_min")
+                    h > 0 -> TestStringResources.getString("nb", "models_remaining_hm", h, m)
+                    else -> TestStringResources.getString("nb", "models_remaining_m", m)
+                }
+            }
+            assertEquals("1t 30m igjen", LyrionFormatters.formatRemaining(0, 5400))
+            assertEquals("25m igjen", LyrionFormatters.formatRemaining(0, 1500))
+            assertEquals("< 1m igjen", LyrionFormatters.formatRemaining(590, 600))
+            assertEquals("", LyrionFormatters.formatRemaining(0, 0))
+
+            // English resource formats.
+            LyrionModelStrings.remainingFormatter = { h, m, under ->
+                when {
+                    under -> TestStringResources.getString("en", "models_remaining_under_min")
+                    h > 0 -> TestStringResources.getString("en", "models_remaining_hm", h, m)
+                    else -> TestStringResources.getString("en", "models_remaining_m", m)
+                }
+            }
+            assertEquals("1h 30m left", LyrionFormatters.formatRemaining(0, 5400))
+            assertEquals("25m left", LyrionFormatters.formatRemaining(0, 1500))
+            assertEquals("< 1m left", LyrionFormatters.formatRemaining(590, 600))
+            assertEquals("", LyrionFormatters.formatRemaining(0, 0))
+        } finally {
+            LyrionModelStrings.remainingFormatter = original
+        }
     }
 }

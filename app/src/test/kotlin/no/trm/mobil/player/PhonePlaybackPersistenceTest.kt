@@ -1,6 +1,7 @@
 package no.trm.mobil.player
 
 import androidx.media3.common.Player
+import no.trm.mobil.TestStringResources
 import no.trm.mobil.lyrion.LyrionResumePlan
 import no.trm.mobil.lyrion.LyrionResumePlanner
 import no.trm.mobil.lyrion.NowPlayingState
@@ -204,5 +205,29 @@ class PhonePlaybackPersistenceTest {
         val ep = (pocketFallback as LyrionResumePlan.ResumePocketEpisode).ep
         assertEquals("pc-ep-99", ep.uuid)
         assertEquals(745, ep.posSec)
+    }
+
+    @Test
+    fun deriveServiceTagAndHistoryEntrySupportNorwegianAndEnglishLibraryLabels() {
+        val localMusic = NowPlayingState(
+            mode = "play",
+            title = "Abbey Road",
+            artist = "The Beatles",
+            source = "music",
+            posSec = 42,
+            durationSec = 240,
+            trackId = "501"
+        )
+        val nbLibrary = TestStringResources.getString("nb", "playersvc_tag_library")
+        val enLibrary = TestStringResources.getString("en", "playersvc_tag_library")
+
+        assertEquals("Bibliotek", PhonePlaybackStateCodec.deriveServiceTag(localMusic, libraryLabel = nbLibrary))
+        assertEquals("Library", PhonePlaybackStateCodec.deriveServiceTag(localMusic, libraryLabel = enLibrary))
+
+        val persisted = PhonePlaybackStateCodec.mergeSnapshotPreservingProgress(null, localMusic, nowMs = 100L)!!
+        val nbEntry = PhonePlaybackStateCodec.buildHistoryEntry(persisted, libraryLabel = nbLibrary)!!
+        val enEntry = PhonePlaybackStateCodec.buildHistoryEntry(persisted, libraryLabel = enLibrary)!!
+        assertEquals("Bibliotek", nbEntry.serviceTag)
+        assertEquals("Library", enEntry.serviceTag)
     }
 }

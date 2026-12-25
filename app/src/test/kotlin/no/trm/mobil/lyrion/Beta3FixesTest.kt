@@ -1,5 +1,6 @@
 package no.trm.mobil.lyrion
 
+import no.trm.mobil.TestStringResources
 import no.trm.mobil.player.ArtworkTokenRegistry
 import no.trm.mobil.player.AutoMenuCodec
 import no.trm.mobil.ui.ArtworkCache
@@ -170,23 +171,41 @@ class Beta3FixesTest {
 
     @Test
     fun autoMenuUsesLocalListenLaterTileAndDynamicRootSubtitle() {
-        val tiles = AutoMenuCodec.buildHomeTileSpecs(
-            persisted = null,
-            hasStorytel = false,
-            hasListenLater = true,
-            hasTidal = true
-        )
-        val ll = tiles.first { it.mediaId == AutoMenuCodec.FOLDER_ROON_LISTEN_LATER }
-        assertEquals("local://tile/listen_later", ll.imageUrl)
+        val nbStrings = TestStringResources.nbAutoMenuStrings()
+        val enStrings = TestStringResources.enAutoMenuStrings()
 
-        val rootsNoTidalNoLl = AutoMenuCodec.buildRootFolderSpecs(
+        for (strings in listOf(nbStrings, enStrings)) {
+            val tiles = AutoMenuCodec.buildHomeTileSpecs(
+                persisted = null,
+                hasStorytel = false,
+                hasListenLater = true,
+                hasTidal = true,
+                strings = strings
+            )
+            val ll = tiles.first { it.mediaId == AutoMenuCodec.FOLDER_ROON_LISTEN_LATER }
+            assertEquals("local://tile/listen_later", ll.imageUrl)
+        }
+
+        val rootsNoTidalNoLlNb = AutoMenuCodec.buildRootFolderSpecs(
             hasStorytel = false,
             hasListenLater = false,
-            hasTidal = false
+            hasTidal = false,
+            strings = nbStrings
         )
-        val sub = rootsNoTidalNoLl.first { it.mediaId == AutoMenuCodec.FOLDER_HOME_TILES }.subtitle
-        assertFalse(sub.contains("TIDAL"))
-        assertFalse(sub.contains("Listen Later"))
-        assertTrue(sub.contains("Bibliotek"))
+        val subNb = rootsNoTidalNoLlNb.first { it.mediaId == AutoMenuCodec.FOLDER_HOME_TILES }.subtitle
+        assertFalse(subNb.contains("TIDAL"))
+        assertFalse(subNb.contains("Listen Later"))
+        assertTrue(subNb.contains("Bibliotek"))
+
+        val rootsNoTidalNoLlEn = AutoMenuCodec.buildRootFolderSpecs(
+            hasStorytel = false,
+            hasListenLater = false,
+            hasTidal = false,
+            strings = enStrings
+        )
+        val subEn = rootsNoTidalNoLlEn.first { it.mediaId == AutoMenuCodec.FOLDER_HOME_TILES }.subtitle
+        assertFalse(subEn.contains("TIDAL"))
+        assertFalse(subEn.contains("Listen Later"))
+        assertTrue(subEn.contains("Library"))
     }
 }

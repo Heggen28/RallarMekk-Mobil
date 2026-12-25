@@ -2,6 +2,7 @@ package no.trm.mobil.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import no.trm.mobil.TestStringResources
 import no.trm.mobil.lyrion.NowPlayingState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,9 +131,17 @@ class Media3SeekRoutingTest {
                 np = emptySnap
             )
         )
-        assertEquals("Spiller…", Media3SeekRouter.resolveNotificationTitle("Ingenting spilles"))
-        assertEquals("Spiller…", Media3SeekRouter.resolveNotificationTitle(""))
-        assertEquals("Spor 1", Media3SeekRouter.resolveNotificationTitle("Spor 1"))
+        val nbFallback = TestStringResources.getString("nb", "playersvc_playing_fallback")
+        val enFallback = TestStringResources.getString("en", "playersvc_playing_fallback")
+
+        assertEquals("Spiller…", Media3SeekRouter.resolveNotificationTitle("Ingenting spilles", nbFallback))
+        assertEquals("Spiller…", Media3SeekRouter.resolveNotificationTitle("", nbFallback))
+        assertEquals("Spor 1", Media3SeekRouter.resolveNotificationTitle("Spor 1", nbFallback))
+
+        assertEquals("Playing…", Media3SeekRouter.resolveNotificationTitle("Ingenting spilles", enFallback))
+        assertEquals("Playing…", Media3SeekRouter.resolveNotificationTitle("", enFallback))
+        assertEquals("Playing…", Media3SeekRouter.resolveNotificationTitle("Ingenting spilles"))
+        assertEquals("Track 1", Media3SeekRouter.resolveNotificationTitle("Track 1", enFallback))
     }
 
     @Test

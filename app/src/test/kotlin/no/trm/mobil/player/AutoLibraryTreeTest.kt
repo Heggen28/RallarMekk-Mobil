@@ -1,6 +1,7 @@
 package no.trm.mobil.player
 
 import androidx.media3.common.MediaMetadata
+import no.trm.mobil.TestStringResources
 import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.BrowserItem
@@ -24,6 +25,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoLibraryTreeTest {
+
+    private val nbStrings = TestStringResources.nbAutoMenuStrings()
+    private val enStrings = TestStringResources.enAutoMenuStrings()
 
     @Test
     fun artworkTokenRegistryEnforcesDynamicAuthorityLocalTilesAndSsrfProtection() {
@@ -69,7 +73,7 @@ class AutoLibraryTreeTest {
 
     @Test
     fun autoMenuCodecHasFourTopTabsSixGridTilesAndSafeTupleRoundTrip() {
-        val roots = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = true)
+        val roots = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = true, strings = nbStrings)
         assertEquals(4, roots.size)
         assertEquals(
             listOf(
@@ -80,11 +84,12 @@ class AutoLibraryTreeTest {
             ),
             roots.map { it.mediaId }
         )
+        assertEquals("Fliser", roots.first().title)
         assertTrue(roots.all { it.imageUrl?.startsWith("android.resource://no.trm.mobil/drawable/ic_auto_tab_") == true })
         assertTrue(roots.all { it.isBrowsable && !it.isPlayable })
         assertEquals(AutoMenuCodec.STYLE_GRID, roots.first().childrenPlayableStyle)
 
-        val homeTiles = AutoMenuCodec.buildHomeTileSpecs(hasStorytel = true)
+        val homeTiles = AutoMenuCodec.buildHomeTileSpecs(hasStorytel = true, strings = nbStrings)
         assertEquals(9, homeTiles.size)
         assertEquals(
             listOf(
@@ -113,23 +118,25 @@ class AutoLibraryTreeTest {
 
     @Test
     fun withoutStorytelTabsAndTilesKeepTheirCountAndNeverMentionStorytel() {
-        val roots = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = false)
-        assertEquals(AutoMenuCodec.ROOT_FOLDER_COUNT, roots.size)
-        assertEquals(
-            listOf(
-                AutoMenuCodec.FOLDER_HOME_TILES,
-                AutoMenuCodec.FOLDER_NRK,
-                AutoMenuCodec.FOLDER_POCKET,
-                AutoMenuCodec.FOLDER_SVC_RADIOPARADISE
-            ),
-            roots.map { it.mediaId }
-        )
-        val tiles = AutoMenuCodec.buildHomeTileSpecs(hasStorytel = false)
-        assertEquals(AutoMenuCodec.HOME_TILE_COUNT, tiles.size)
-        assertEquals(tiles.size, tiles.map { it.mediaId }.distinct().size)
-        assertEquals(AutoMenuCodec.FOLDER_LIBRARY, tiles[1].mediaId)
-        assertEquals(AutoMenuCodec.FOLDER_LOCAL_LIBRARY, tiles[4].mediaId)
-        assertTrue((roots + tiles).none { "${it.title} ${it.subtitle} ${it.imageUrl}".contains("storytel", ignoreCase = true) })
+        for (strings in listOf(nbStrings, enStrings)) {
+            val roots = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = false, strings = strings)
+            assertEquals(AutoMenuCodec.ROOT_FOLDER_COUNT, roots.size)
+            assertEquals(
+                listOf(
+                    AutoMenuCodec.FOLDER_HOME_TILES,
+                    AutoMenuCodec.FOLDER_NRK,
+                    AutoMenuCodec.FOLDER_POCKET,
+                    AutoMenuCodec.FOLDER_SVC_RADIOPARADISE
+                ),
+                roots.map { it.mediaId }
+            )
+            val tiles = AutoMenuCodec.buildHomeTileSpecs(hasStorytel = false, strings = strings)
+            assertEquals(AutoMenuCodec.HOME_TILE_COUNT, tiles.size)
+            assertEquals(tiles.size, tiles.map { it.mediaId }.distinct().size)
+            assertEquals(AutoMenuCodec.FOLDER_LIBRARY, tiles[1].mediaId)
+            assertEquals(AutoMenuCodec.FOLDER_LOCAL_LIBRARY, tiles[4].mediaId)
+            assertTrue((roots + tiles).none { "${it.title} ${it.subtitle} ${it.imageUrl}".contains("storytel", ignoreCase = true) })
+        }
     }
 
     @Test
@@ -169,6 +176,39 @@ class AutoLibraryTreeTest {
     }
 
     @Test
+    fun autoMenuCodecCacheInvalidatesWhenLanguageTagChanges() {
+        val folder = AutoMenuCodec.CachedAutoFolder(
+            savedAtEpochMs = 1765800000000L,
+            items = listOf(
+                AutoMenuCodec.AutoNodeSpec(
+                    mediaId = "trm_play:nrk_live:p2",
+                    title = "NRK P2",
+                    subtitle = "NRK Direkte",
+                    imageUrl = "local://tile/nrk_p2",
+                    isBrowsable = false,
+                    isPlayable = true,
+                    mediaType = MediaMetadata.MEDIA_TYPE_RADIO_STATION,
+                    styleHint = AutoMenuCodec.STYLE_GRID,
+                    groupTitle = "Direktekanaler"
+                )
+            )
+        )
+        val folders = mapOf(AutoMenuCodec.FOLDER_NRK to folder)
+
+        // Matching language tag round-trips cleanly.
+        val rawNb = AutoMenuCodec.serializeCache(folders, languageTag = "nb-NO")
+        assertEquals(folders, AutoMenuCodec.deserializeCache(rawNb, expectedLanguageTag = "nb-NO"))
+
+        // Mismatched language tag invalidates the cache.
+        assertEquals(emptyMap<String, AutoMenuCodec.CachedAutoFolder>(), AutoMenuCodec.deserializeCache(rawNb, expectedLanguageTag = "en-US"))
+
+        // Cache without language tag is invalidated when an explicit tag is expected.
+        val rawLegacy = AutoMenuCodec.serializeCache(folders, languageTag = "")
+        assertEquals(emptyMap<String, AutoMenuCodec.CachedAutoFolder>(), AutoMenuCodec.deserializeCache(rawLegacy, expectedLanguageTag = "en-US"))
+        assertEquals(folders, AutoMenuCodec.deserializeCache(rawLegacy, expectedLanguageTag = null))
+    }
+
+    @Test
     fun pocketAndStorytelAndNrkBuildNativeGroupedLayoutsWithProgress() {
         val upNextEp = PocketEpisode(
             uuid = "ep-q1",
@@ -205,7 +245,8 @@ class AutoLibraryTreeTest {
             newEpisodes = listOf(newEp),
             subs = listOf(sub),
             inProgressEpisodes = listOf(inProg),
-            upNextEpisodes = listOf(upNextEp)
+            upNextEpisodes = listOf(upNextEp),
+            strings = nbStrings
         )
         val queueNode = pocketNodes.first { it.title == "Episode i køen" }
         assertEquals("Køen i Pocket Casts", queueNode.groupTitle)
@@ -218,7 +259,7 @@ class AutoLibraryTreeTest {
         assertTrue(subsFolderNode.isBrowsable && !subsFolderNode.isPlayable)
         assertTrue(pocketNodes.all { it.isBrowsable xor it.isPlayable })
 
-        val subNodes = AutoMenuCodec.buildPocketSubscriptionNodes(listOf(sub))
+        val subNodes = AutoMenuCodec.buildPocketSubscriptionNodes(listOf(sub), strings = nbStrings)
         assertEquals(1, subNodes.size)
         assertEquals("Forklart", subNodes.first().title)
         assertEquals(AutoMenuCodec.STYLE_GRID, subNodes.first().styleHint)
@@ -233,7 +274,7 @@ class AutoLibraryTreeTest {
                 imagePath = null
             )
         }
-        val stNodes = AutoMenuCodec.buildStorytelNodes(books14)
+        val stNodes = AutoMenuCodec.buildStorytelNodes(books14, strings = nbStrings)
         assertEquals(13, stNodes.size)
         val playableBooks = stNodes.filter { it.isPlayable }
         assertEquals(10, playableBooks.size)
@@ -258,7 +299,8 @@ class AutoLibraryTreeTest {
             favorites = listOf(BoardTile(kind = "nrk_pod", ref = "serie:dagsnytt_atten", name = "Dagsnytt 18")),
             boardTiles = emptyList(),
             channels = listOf(NrkChannel("p2", "NRK P2", "Kultur")),
-            categoryPages = listOf(NrkCategoryPage("dokumentar", "Dokumentar"))
+            categoryPages = listOf(NrkCategoryPage("dokumentar", "Dokumentar")),
+            strings = nbStrings
         )
         assertEquals("Direktekanaler", nrkNodes.first { it.title == "NRK P2" }.groupTitle)
         assertEquals("Favoritter & Serier", nrkNodes.first { it.title == "Dagsnytt 18" }.groupTitle)
@@ -285,9 +327,9 @@ class AutoLibraryTreeTest {
 
     @Test
     fun radioParadiseLibraryAndFavoritesKeepSpottyOutOfTilesAndNeverDualFlagNodes() {
-        assertTrue(AutoMenuCodec.buildHomeTileSpecs(hasStorytel = true).none { it.title.contains("Spot", ignoreCase = true) })
+        assertTrue(AutoMenuCodec.buildHomeTileSpecs(hasStorytel = true, strings = nbStrings).none { it.title.contains("Spot", ignoreCase = true) })
 
-        val rpNodes = AutoMenuCodec.buildRadioParadiseNodes()
+        val rpNodes = AutoMenuCodec.buildRadioParadiseNodes(strings = nbStrings)
         assertEquals(10, rpNodes.size)
         assertEquals(listOf("Main Mix", "Mellow Mix", "Rock Mix (RockIt!)", "Global Mix"), rpNodes.take(4).map { it.title })
         assertTrue(rpNodes.all { it.isPlayable && !it.isBrowsable })
@@ -304,7 +346,7 @@ class AutoLibraryTreeTest {
             BrowserItem(id = "2", name = "Favorittmappe", isAudio = true, hasItems = true),
             BrowserItem(id = "3", name = "Spotty Miks", isAudio = true, hasItems = false)
         )
-        val nodes = AutoMenuCodec.buildFavoritesAndMusicNodes(favs, apps)
+        val nodes = AutoMenuCodec.buildFavoritesAndMusicNodes(favs, apps, strings = nbStrings)
         assertEquals(
             listOf("Lokalt bibliotek", "TIDAL", "Radio Paradise", "Spotty", "Nylig lagt til i biblioteket", "Favorittlåt", "Favorittmappe", "Spotty Miks"),
             nodes.map { it.title }
@@ -313,7 +355,8 @@ class AutoLibraryTreeTest {
 
         val libNodes = AutoMenuCodec.buildLibraryNodes(
             albums = listOf(AlbumSummary("alb1", "Test Album", "Artist", null, 2024)),
-            favorites = favs
+            favorites = favs,
+            strings = nbStrings
         )
         assertEquals(listOf("Test Album", "Favorittlåt", "Favorittmappe", "Spotty Miks"), libNodes.map { it.title })
         assertTrue(libNodes.all { it.isBrowsable xor it.isPlayable })
@@ -326,7 +369,8 @@ class AutoLibraryTreeTest {
                 BrowserItem(id = "track1", name = "Spor 1", isAudio = true, hasItems = false)
             ),
             recentAlbums = listOf(AlbumSummary("alb1", "Test Album", "Artist", null, 2024)),
-            fallbackIconUrl = "local://tile/tidal"
+            fallbackIconUrl = "local://tile/tidal",
+            strings = nbStrings
         )
         assertTrue(tidalNodes.all { it.isBrowsable xor it.isPlayable })
         assertEquals(AutoMenuCodec.FOLDER_LOCAL_LIBRARY, tidalNodes.first().mediaId)
@@ -339,7 +383,8 @@ class AutoLibraryTreeTest {
         val histNodes = AutoMenuCodec.buildHistoryNodes(
             persisted = null,
             history = emptyList(),
-            fallbackAlbums = listOf(AlbumSummary("alb1", "Test Album", "Artist", null, 2024))
+            fallbackAlbums = listOf(AlbumSummary("alb1", "Test Album", "Artist", null, 2024)),
+            strings = nbStrings
         )
         assertEquals(1, histNodes.size)
         assertEquals("Test Album", histNodes.first().title)
@@ -378,7 +423,7 @@ class AutoLibraryTreeTest {
         assertFalse(localAlb1.isOnlineStream)
         assertTrue(tidalAlb.isOnlineStream)
 
-        val localRoot = AutoMenuCodec.buildLocalLibraryRootNodes(listOf(localAlb1, localAlb2))
+        val localRoot = AutoMenuCodec.buildLocalLibraryRootNodes(listOf(localAlb1, localAlb2), strings = nbStrings)
         assertEquals(
             listOf(
                 AutoMenuCodec.FOLDER_LOCAL_RECENT,
@@ -389,6 +434,10 @@ class AutoLibraryTreeTest {
             ),
             localRoot.map { it.mediaId }
         )
+        assertEquals(
+            listOf("Nylig lagt til (lokalt)", "Artister (A–Å)", "Album (A–Å)"),
+            localRoot.take(3).map { it.title }
+        )
 
         val artists = listOf(
             LibraryArtistItem(id = "a1", name = "Åge Aleksandersen", textKey = "Å"),
@@ -397,16 +446,18 @@ class AutoLibraryTreeTest {
         )
         val buckets = AutoMenuCodec.buildLetterBucketNodes(
             prefix = AutoMenuCodec.PREFIX_LOCAL_ARTIST_BUCKET,
-            countsByLetter = mapOf("M" to 1, "Å" to 1, "#" to 1),
-            itemUnit = "artister"
+            countsByLetter = mapOf("M" to 1, "Å" to 2, "#" to 1),
+            formatCount = nbStrings.formatArtistCount
         )
         assertEquals(listOf("M", "Å", "#"), buckets.map { it.title })
+        assertEquals(listOf("1 artist", "2 artister", "1 artist"), buckets.map { it.subtitle })
 
-        val åNodes = AutoMenuCodec.buildLocalArtistsForLetterNodes(artists, "Å")
+        val åNodes = AutoMenuCodec.buildLocalArtistsForLetterNodes(artists, "Å", strings = nbStrings)
         assertEquals(listOf("Åge Aleksandersen"), åNodes.map { it.title })
+        assertEquals("Lokal albumartist", åNodes.first().subtitle)
         assertTrue(åNodes.all { it.isBrowsable && !it.isPlayable })
 
-        val numAlbNodes = AutoMenuCodec.buildLocalAlbumsForLetterNodes(listOf(localAlb1, localAlb2), "#")
+        val numAlbNodes = AutoMenuCodec.buildLocalAlbumsForLetterNodes(listOf(localAlb1, localAlb2), "#", strings = nbStrings)
         assertEquals(listOf("1989"), numAlbNodes.map { it.title })
         assertTrue(numAlbNodes.all { it.isPlayable && !it.isBrowsable })
     }
@@ -482,9 +533,147 @@ class AutoLibraryTreeTest {
         assertEquals(listOf("p1", "p2", "p1pluss"), ids)
 
         val fav = BoardTile(kind = "nrk_live", ref = "p1_rogaland", name = "NRK P1 Rogaland")
-        val withFav = AutoMenuCodec.buildNrkRootNodes(listOf(fav), emptyList(), channels)
+        val withFav = AutoMenuCodec.buildNrkRootNodes(listOf(fav), emptyList(), channels, strings = nbStrings)
             .filter { it.mediaId.startsWith(AutoMenuCodec.PLAY_NRK_LIVE) }
             .map { it.mediaId.removePrefix(AutoMenuCodec.PLAY_NRK_LIVE) }
         assertEquals(listOf("p1_rogaland", "p2", "p1pluss"), withFav)
+    }
+
+    @Test
+    fun englishAutoMenuVerifiesRootTabsNineTilesGroupsLocalLibraryFavoritesTidalAndPlurals() {
+        val roots = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = true, strings = enStrings)
+        assertEquals(4, roots.size)
+        assertEquals(listOf("Tiles", "Storytel", "Pocket Casts", "Radio Paradise"), roots.map { it.title })
+        assertEquals("NRK, Storytel, Pocket Casts, Listen Later, TIDAL", roots.first().subtitle)
+        assertEquals("Last 10 books and For you", roots[1].subtitle)
+        assertEquals("Up Next in Pocket Casts", roots[2].subtitle)
+        assertEquals("FLAC Interactive stations", roots[3].subtitle)
+
+        val rootsNoStorytel = AutoMenuCodec.buildRootFolderSpecs(hasStorytel = false, strings = enStrings)
+        assertEquals("NRK, Pocket Casts, Library, Listen Later, TIDAL", rootsNoStorytel.first().subtitle)
+        assertEquals("Live channels, podcasts and series", rootsNoStorytel[1].subtitle)
+
+        // All 9 English home tile titles.
+        val homeTiles = AutoMenuCodec.buildHomeTileSpecs(hasStorytel = true, strings = enStrings)
+        assertEquals(9, homeTiles.size)
+        assertEquals(
+            listOf(
+                "NRK", "Storytel", "Pocket Casts",
+                "NRK Podcasts", "Storytel Next", "Pocket Casts Next",
+                "Listen Later", "TIDAL library", "Recently played"
+            ),
+            homeTiles.map { it.title }
+        )
+        assertEquals("100 latest albums", homeTiles[7].subtitle)
+
+        val homeTilesFallback = AutoMenuCodec.buildHomeTileSpecs(
+            hasStorytel = false,
+            hasListenLater = false,
+            hasTidal = false,
+            strings = enStrings
+        )
+        assertEquals("Library", homeTilesFallback[1].title)
+        assertEquals("Local music", homeTilesFallback[4].title)
+        assertEquals("Favourites", homeTilesFallback[6].title)
+        assertEquals("Latest albums", homeTilesFallback[7].title)
+
+        // Pocket Casts English group titles and subscription folder.
+        val upNextEp = PocketEpisode("ep-q1", "pod-1", "Queued Ep", "Pod", "https://ex.no/q1.mp3", 120, 1200, null)
+        val inProgEp = PocketEpisode("ep-1", "pod-1", "Started Ep", "Pod", "https://ex.no/ep1.mp3", 600, 1200, null)
+        val sub = PocketSubscription("pod-1", "Pod", "Author", null)
+        val pocketNodes = AutoMenuCodec.buildPocketRootNodes(
+            newEpisodes = emptyList(),
+            subs = listOf(sub),
+            inProgressEpisodes = listOf(inProgEp),
+            upNextEpisodes = listOf(upNextEp),
+            strings = enStrings
+        )
+        assertEquals("Up Next in Pocket Casts", pocketNodes.first { it.title == "Queued Ep" }.groupTitle)
+        assertEquals("In progress", pocketNodes.first { it.title == "Started Ep" }.groupTitle)
+        assertEquals("Subscriptions", pocketNodes.last().title)
+        assertEquals("Explore", pocketNodes.last().groupTitle)
+
+        // Storytel English group titles and For you folders.
+        val books = listOf(
+            StorytelBook(id = "b1", title = "Book 1", author = "Author 1", posSec = 300, durationSec = 4200, imagePath = null)
+        )
+        val stNodes = AutoMenuCodec.buildStorytelNodes(books, strings = enStrings)
+        val playableBook = stNodes.first { it.isPlayable }
+        assertEquals("Last 10 books", playableBook.groupTitle)
+        assertEquals("Author 1 · 1h 5m left", playableBook.subtitle)
+        val forYouFolders = stNodes.filter { it.isBrowsable }
+        assertEquals(
+            listOf("For you – Adult", "For you – Young Adult", "For you – Kids"),
+            forYouFolders.map { it.title }
+        )
+        assertTrue(forYouFolders.all { it.groupTitle == "For you" })
+
+        // NRK English group titles.
+        val nrkNodes = AutoMenuCodec.buildNrkRootNodes(
+            favorites = listOf(BoardTile(kind = "nrk_pod", ref = "serie:dagsnytt_atten", name = "Dagsnytt 18")),
+            boardTiles = emptyList(),
+            channels = listOf(NrkChannel("p2", "NRK P2", "Culture")),
+            categoryPages = listOf(NrkCategoryPage("doc", "Documentary")),
+            strings = enStrings
+        )
+        assertEquals("Live channels", nrkNodes.first { it.title == "NRK P2" }.groupTitle)
+        assertEquals("Favourites & Series", nrkNodes.first { it.title == "Dagsnytt 18" }.groupTitle)
+        assertEquals("Explore categories", nrkNodes.first { it.title == "Documentary" }.groupTitle)
+
+        // Local library, favorites, and TIDAL English nodes.
+        val localAlb = AlbumSummary("10", "Abbey Road", "The Beatles", null, 1969, extId = "")
+        val localRoot = AutoMenuCodec.buildLocalLibraryRootNodes(listOf(localAlb), strings = enStrings)
+        assertEquals(
+            listOf("Recently added (local)", "Artists (A–Z)", "Albums (A–Z)"),
+            localRoot.take(3).map { it.title }
+        )
+        assertTrue(localRoot.take(3).all { it.groupTitle == "Local library" })
+
+        val favNodes = AutoMenuCodec.buildFavoritesAndMusicNodes(
+            favorites = listOf(BrowserItem(id = "1", name = "Fav Track", isAudio = true, hasItems = false)),
+            musicApps = listOf(LyrionAppEntry(cmd = "tidal", name = "TIDAL", iconPath = null)),
+            strings = enStrings
+        )
+        assertEquals(
+            listOf("Local library", "TIDAL", "Recently added to library", "Fav Track"),
+            favNodes.map { it.title }
+        )
+
+        val tidalNodes = AutoMenuCodec.buildStreamingServiceNodes(
+            serviceTitle = "TIDAL",
+            cmd = "tidal",
+            items = listOf(BrowserItem(id = "mixes", name = "My Mixes", isAudio = true, hasItems = true)),
+            recentAlbums = listOf(localAlb),
+            fallbackIconUrl = "local://tile/tidal",
+            strings = enStrings
+        )
+        assertEquals("Local library", tidalNodes.first().title)
+        assertEquals("Local library", tidalNodes.first { it.title == "Abbey Road" }.groupTitle)
+
+        val tidalLatest = AutoMenuCodec.buildTidalLatestNodes(listOf(localAlb), strings = enStrings)
+        assertEquals("More in TIDAL", tidalLatest.last().title)
+
+        // Letter bucket plural formatting in English.
+        val artistBuckets = AutoMenuCodec.buildLetterBucketNodes(
+            prefix = AutoMenuCodec.PREFIX_LOCAL_ARTIST_BUCKET,
+            countsByLetter = mapOf("M" to 1, "A" to 3),
+            formatCount = enStrings.formatArtistCount
+        )
+        assertEquals(listOf("3 artists", "1 artist"), artistBuckets.map { it.subtitle })
+
+        val albumBuckets = AutoMenuCodec.buildLetterBucketNodes(
+            prefix = AutoMenuCodec.PREFIX_LOCAL_ALBUM_BUCKET,
+            countsByLetter = mapOf("A" to 1, "B" to 2),
+            formatCount = enStrings.formatAlbumCount
+        )
+        assertEquals(listOf("1 album", "2 albums"), albumBuckets.map { it.subtitle })
+
+        // Remaining time formatting in both EN and NB.
+        assertEquals("4h 12m left", AutoMenuCodec.formatRemaining(0, (4 * 60 + 12) * 60, enStrings))
+        assertEquals("15m left", AutoMenuCodec.formatRemaining(0, 15 * 60, enStrings))
+        assertEquals("< 1m left", AutoMenuCodec.formatRemaining(0, 30, enStrings))
+        assertEquals("4t 12m igjen", AutoMenuCodec.formatRemaining(0, (4 * 60 + 12) * 60, nbStrings))
+        assertEquals("15m igjen", AutoMenuCodec.formatRemaining(0, 15 * 60, nbStrings))
+        assertEquals("< 1m igjen", AutoMenuCodec.formatRemaining(0, 30, nbStrings))
     }
 }
