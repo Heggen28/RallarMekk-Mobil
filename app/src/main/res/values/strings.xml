@@ -121,6 +121,9 @@
     <string name="ctrl_toast_starting">Starting %1$s…</string>
     <string name="ctrl_toast_starting_quoted">Starting \"%1$s\"…</string>
     <string name="ctrl_toast_marking_episode_done">Marking episode as done…</string>
+    <string name="ctrl_toast_subscribed">Subscribed to %1$s</string>
+    <string name="ctrl_toast_unsubscribed">Unsubscribed from %1$s</string>
+    <string name="ctrl_toast_subscription_failed">Could not update subscription</string>
     <string name="ctrl_toast_transferred_playback">Transferred playback to %1$s</string>
     <string name="ctrl_toast_transfer_failed">Could not transfer: %1$s</string>
     <string name="ctrl_unknown_error">unknown error</string>
@@ -428,6 +431,37 @@
     <string name="tabs_pocket_up_next">Up Next</string>
     <string name="tabs_pocket_in_progress">In progress</string>
     <string name="tabs_pocket_new">New</string>
+    <string name="tabs_pocket_discover">Discover</string>
+    <string name="tabs_pocket_search_placeholder">Search podcasts and episodes…</string>
+    <string name="tabs_pocket_search_all">All</string>
+    <string name="tabs_pocket_search_podcasts">Podcasts</string>
+    <string name="tabs_pocket_search_episodes">Episodes</string>
+    <string name="tabs_pocket_search_empty">No results found</string>
+    <string name="tabs_pocket_search_section_podcasts">Podcasts</string>
+    <string name="tabs_pocket_search_section_episodes">Episodes</string>
+    <string name="tabs_pocket_subscribed">Subscribed</string>
+    <string name="tabs_pocket_discover_region_title">Choose country or region</string>
+    <string name="tabs_pocket_discover_categories">Categories</string>
+    <string name="tabs_pocket_discover_empty">Nothing to show here yet</string>
+    <string name="tabs_pocket_load_more">Load more</string>
+    <string name="tabs_pocket_loading_more">Loading…</string>
+    <string name="tabs_pocket_follow">Follow</string>
+    <string name="tabs_pocket_following">Following</string>
+    <string name="tabs_pocket_unsubscribe_title">Unsubscribe from %1$s?</string>
+    <string name="tabs_pocket_unsubscribe_confirm">Unsubscribe</string>
+    <string name="tabs_pocket_cancel">Cancel</string>
+    <string name="tabs_pocket_search_episodes_hint">Search episodes…</string>
+    <string name="tabs_pocket_sort_newest">Newest</string>
+    <string name="tabs_pocket_sort_oldest">Oldest</string>
+    <string name="tabs_pocket_sort_shortest">Shortest</string>
+    <string name="tabs_pocket_sort_longest">Longest</string>
+    <string name="tabs_pocket_sort_title">Title</string>
+    <string name="tabs_pocket_show_more">Show more</string>
+    <string name="tabs_pocket_show_less">Show less</string>
+    <string name="tabs_pocket_no_episodes">No episodes found</string>
+    <string name="tabs_pocket_cd_region">Country or region</string>
+    <string name="tabs_pocket_cd_sort">Sort episodes</string>
+    <string name="tabs_pocket_cd_subscribed">Subscribed</string>
     <string name="tabs_pocket_account_chip">Account: %1$s</string>
     <string name="tabs_pocket_choose_account_title">Choose Pocket Casts account</string>
     <string name="tabs_pocket_choose_account_body">Multiple accounts exist on the server, and this player has no fixed account on the board. Choose which account to use here:</string>
@@ -567,5 +601,9 @@
     <plurals name="tabs_episodes_count">
         <item quantity="one">%1$d episode</item>
         <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <plurals name="tabs_pocket_episodes_total">
+        <item quantity="one">%1$s episode</item>
+        <item quantity="other">%1$s episodes</item>
     </plurals>
 </resources>

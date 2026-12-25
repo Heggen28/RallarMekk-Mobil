@@ -132,6 +132,55 @@ object TrmIcons {
         )
     }
 
+    val Explore: ImageVector by lazy {
+        vectorIcon(
+            name = "Explore",
+            pathData = "M12,10.9c-0.61,0 -1.1,0.49 -1.1,1.1s0.49,1.1 1.1,1.1c0.61,0 1.1,-0.49 1.1,-1.1s-0.49,-1.1 -1.1,-1.1zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM14.19,14.19L6,18l3.81,-8.19L18,6l-3.81,8.19z"
+        )
+    }
+
+    val Check: ImageVector by lazy {
+        vectorIcon(
+            name = "Check",
+            pathData = "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"
+        )
+    }
+
+    val CheckCircle: ImageVector by lazy {
+        vectorIcon(
+            name = "CheckCircle",
+            pathData = "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z"
+        )
+    }
+
+    val Sort: ImageVector by lazy {
+        vectorIcon(
+            name = "Sort",
+            pathData = "M3,18h6v-2L3,16v2zM3,6v2h18L21,6L3,6zM3,13h12v-2L3,11v2z"
+        )
+    }
+
+    val Public: ImageVector by lazy {
+        vectorIcon(
+            name = "Public",
+            pathData = "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM11,19.93c-3.95,-0.49 -7,-3.85 -7,-7.93 0,-0.62 0.08,-1.21 0.21,-1.79L9,15v1c0,1.1 0.9,2 2,2v1.93zM17.9,17.39c-0.26,-0.81 -1,-1.39 -1.9,-1.39h-1v-3c0,-0.55 -0.45,-1 -1,-1H8v-2h2c0.55,0 1,-0.45 1,-1V7h2c1.1,0 2,-0.9 2,-2v-0.41c2.93,1.19 5,4.06 5,7.41 0,2.08 -0.8,3.97 -2.1,5.39z"
+        )
+    }
+
+    val ExpandMore: ImageVector by lazy {
+        vectorIcon(
+            name = "ExpandMore",
+            pathData = "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z"
+        )
+    }
+
+    val ExpandLess: ImageVector by lazy {
+        vectorIcon(
+            name = "ExpandLess",
+            pathData = "M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z"
+        )
+    }
+
     private fun vectorIcon(name: String, pathData: String): ImageVector {
         return ImageVector.Builder(
             name = name,

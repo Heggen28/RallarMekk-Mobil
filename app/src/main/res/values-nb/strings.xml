@@ -121,6 +121,9 @@
     <string name="ctrl_toast_starting">Starter %1$s…</string>
     <string name="ctrl_toast_starting_quoted">Starter «%1$s»…</string>
     <string name="ctrl_toast_marking_episode_done">Markerer episode som ferdig…</string>
+    <string name="ctrl_toast_subscribed">Abonnerer på %1$s</string>
+    <string name="ctrl_toast_unsubscribed">Avsluttet abonnement på %1$s</string>
+    <string name="ctrl_toast_subscription_failed">Kunne ikke oppdatere abonnement</string>
     <string name="ctrl_toast_transferred_playback">Overførte avspilling til %1$s</string>
     <string name="ctrl_toast_transfer_failed">Kunne ikke overføre: %1$s</string>
     <string name="ctrl_unknown_error">ukjent feil</string>
@@ -428,6 +431,37 @@
     <string name="tabs_pocket_up_next">Neste i kø</string>
     <string name="tabs_pocket_in_progress">Påbegynt</string>
     <string name="tabs_pocket_new">Nye</string>
+    <string name="tabs_pocket_discover">Oppdag</string>
+    <string name="tabs_pocket_search_placeholder">Søk etter podkaster og episoder…</string>
+    <string name="tabs_pocket_search_all">Alle</string>
+    <string name="tabs_pocket_search_podcasts">Podkaster</string>
+    <string name="tabs_pocket_search_episodes">Episoder</string>
+    <string name="tabs_pocket_search_empty">Ingen treff</string>
+    <string name="tabs_pocket_search_section_podcasts">Podkaster</string>
+    <string name="tabs_pocket_search_section_episodes">Episoder</string>
+    <string name="tabs_pocket_subscribed">Abonnerer</string>
+    <string name="tabs_pocket_discover_region_title">Velg land eller region</string>
+    <string name="tabs_pocket_discover_categories">Kategorier</string>
+    <string name="tabs_pocket_discover_empty">Ingenting å vise her ennå</string>
+    <string name="tabs_pocket_load_more">Last flere</string>
+    <string name="tabs_pocket_loading_more">Laster…</string>
+    <string name="tabs_pocket_follow">Abonner</string>
+    <string name="tabs_pocket_following">Abonnerer</string>
+    <string name="tabs_pocket_unsubscribe_title">Avslutte abonnement på %1$s?</string>
+    <string name="tabs_pocket_unsubscribe_confirm">Avslutt abonnement</string>
+    <string name="tabs_pocket_cancel">Avbryt</string>
+    <string name="tabs_pocket_search_episodes_hint">Søk i episoder…</string>
+    <string name="tabs_pocket_sort_newest">Nyeste</string>
+    <string name="tabs_pocket_sort_oldest">Eldste</string>
+    <string name="tabs_pocket_sort_shortest">Korteste</string>
+    <string name="tabs_pocket_sort_longest">Lengste</string>
+    <string name="tabs_pocket_sort_title">Tittel</string>
+    <string name="tabs_pocket_show_more">Vis mer</string>
+    <string name="tabs_pocket_show_less">Vis mindre</string>
+    <string name="tabs_pocket_no_episodes">Ingen episoder funnet</string>
+    <string name="tabs_pocket_cd_region">Land eller region</string>
+    <string name="tabs_pocket_cd_sort">Sorter episoder</string>
+    <string name="tabs_pocket_cd_subscribed">Abonnerer</string>
     <string name="tabs_pocket_account_chip">Konto: %1$s</string>
     <string name="tabs_pocket_choose_account_title">Velg Pocket Casts-konto</string>
     <string name="tabs_pocket_choose_account_body">Flere kontoer finnes på serveren, og denne spilleren har ikke en fast konto på brettet. Velg hvilken konto som skal brukes her:</string>
@@ -567,5 +601,9 @@
     <plurals name="tabs_episodes_count">
         <item quantity="one">%1$d episode</item>
         <item quantity="other">%1$d episoder</item>
+    </plurals>
+    <plurals name="tabs_pocket_episodes_total">
+        <item quantity="one">%1$s episode</item>
+        <item quantity="other">%1$s episoder</item>
     </plurals>
 </resources>
