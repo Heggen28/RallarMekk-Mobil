@@ -120,3 +120,42 @@ class PocketCastsExploreSupport(context: Context) {
         const val KEY_AVAILABLE = "har_pocketcasts_explore"
     }
 }
+
+/**
+ * Sticky capability cache for Pocket Casts Del 2 episode/Up Next action RPCs (`trm pc_ep_state`).
+ * Network errors (null response) never clear an already-confirmed capability.
+ */
+class PocketCastsActionsSupport(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    val isAvailable: Boolean
+        get() = prefs.getBoolean(KEY_AVAILABLE, false)
+
+    fun refresh(rpc: LyrionRpcClient): Boolean {
+        val answer = runCatching { rpc.fetchPocketCastsActionsSupport() }.getOrNull()
+        val next = StorytelSupport.nextValue(isAvailable, answer)
+        if ((!prefs.contains(KEY_AVAILABLE) && answer != null) || next != isAvailable) {
+            prefs.edit().putBoolean(KEY_AVAILABLE, next).apply()
+        }
+        return next
+    }
+
+    fun addListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun removeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY_AVAILABLE).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "trm_server_features"
+        const val KEY_AVAILABLE = "har_pocketcasts_del2"
+    }
+}

@@ -356,19 +356,32 @@ class LyrionRpcClient(
             if (root.has("error") && !root.isNull("error")) {
                 throw IOException(root.opt("error")?.toString() ?: LyrionRpcStrings.provider.errorJsonRpc())
             }
-            return root.optJSONObject("result") ?: JSONObject()
+            val result = root.optJSONObject("result") ?: JSONObject()
+            if (result.has("error") && !result.isNull("error")) {
+                val errText = result.opt("error")?.toString()?.trim().orEmpty()
+                if (errText.isNotEmpty()) {
+                    throw IOException(errText)
+                }
+            }
+            return result
         } finally {
             conn.disconnect()
         }
     }
 
     /** Har serveren Storytel? Null når svaret mangler eller ikke kan tolkes. */
-    fun fetchStorytelSupport(): Boolean? =
+    fun fetchStorytelSupport(): Boolean? = runCatching {
         StorytelSupport.parseCan(call("", listOf("can", "trm", "st_books", "?"), readTimeoutMs = 4_000).opt("_can"))
+    }.getOrNull()
 
     /** Whether the server supports Pocket Casts Del 1 explore/search RPCs (`trm pc_search`). Null on network error. */
     fun fetchPocketCastsExploreSupport(): Boolean? = runCatching {
         call("", listOf("can", "trm", "pc_search", "?"), readTimeoutMs = 4_000).optInt("_can", 0) == 1
+    }.getOrNull()
+
+    /** Whether the server supports Pocket Casts Del 2 episode/Up Next action RPCs (`trm pc_ep_state`). Null on network error. */
+    fun fetchPocketCastsActionsSupport(): Boolean? = runCatching {
+        call("", listOf("can", "trm", "pc_ep_state", "?"), readTimeoutMs = 4_000).optInt("_can", 0) == 1
     }.getOrNull()
 
     /** Checks `trm rights` for `app_pocketcasts`. Returns true when allowed or when `trm rights` is unavailable. */
@@ -1016,7 +1029,10 @@ class LyrionRpcClient(
                         posSec = o.optInt("pos", 0),
                         durationSec = o.optInt("duration", 0),
                         imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
-                        published = o.optString("published", "")
+                        published = o.optString("published", ""),
+                        starred = o.optInt("starred", 0) == 1,
+                        archived = o.optInt("archived", 0) == 1,
+                        status = o.optInt("status", 0)
                     )
                 )
             }
@@ -1051,7 +1067,10 @@ class LyrionRpcClient(
                     posSec = o.optInt("pos", 0),
                     durationSec = o.optInt("duration", 0),
                     imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
-                    published = o.optString("published", "")
+                    published = o.optString("published", ""),
+                    starred = o.optInt("starred", 0) == 1,
+                    archived = o.optInt("archived", 0) == 1,
+                    status = o.optInt("status", 0)
                 )
             )
         }
@@ -1141,7 +1160,8 @@ class LyrionRpcClient(
         limit: Int = 50,
         sort: PocketSortOrder = PocketSortOrder.NEWEST,
         query: String = "",
-        force: Boolean = false
+        force: Boolean = false,
+        includeArchived: Boolean = false
     ): PocketPodcastDetail {
         val safeOffset = offset.coerceAtLeast(0)
         val safeLimit = limit.coerceIn(1, 500)
@@ -1176,6 +1196,7 @@ class LyrionRpcClient(
         val trimmedQuery = query.trim()
         if (trimmedQuery.isNotEmpty()) cmd.add("q:$trimmedQuery")
         if (force) cmd.add("force:1")
+        if (includeArchived) cmd.add("include_archived:1")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 15_000)
 
@@ -1210,7 +1231,8 @@ class LyrionRpcClient(
                         episodeNumber = o.optInt("number", 0),
                         episodeType = o.optString("episode_type", ""),
                         starred = o.optInt("starred", 0) == 1,
-                        archived = o.optInt("archived", 0) == 1
+                        archived = o.optInt("archived", 0) == 1,
+                        status = o.optInt("status", 0)
                     )
                 )
             }
@@ -1326,10 +1348,21 @@ class LyrionRpcClient(
         )
     }
 
+    fun defaultPocketDiscoverLang(): String {
+        val lang = java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)
+        return if (lang == "nb" || lang == "nn" || lang == "no") "NO" else "EN"
+    }
+
+    private fun normalizePocketDiscoverLang(raw: String): String {
+        val low = raw.trim().lowercase(java.util.Locale.ROOT)
+        return if (low == "no" || low == "nb" || low == "nn") "NO" else "EN"
+    }
+
     fun fetchPocketDiscover(
         mac: String,
         region: String? = null,
-        saveRegion: Boolean = false
+        saveRegion: Boolean = false,
+        lang: String = defaultPocketDiscoverLang()
     ): PocketDiscoverIndex {
         val acc = resolvePocketAccount(mac)
         if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
@@ -1345,6 +1378,7 @@ class LyrionRpcClient(
         val cleanRegion = region?.trim()?.lowercase().orEmpty()
         if (cleanRegion.isNotEmpty()) cmd.add("region:$cleanRegion")
         if (saveRegion) cmd.add("save_region:1")
+        cmd.add("lang:${normalizePocketDiscoverLang(lang)}")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 15_000)
 
@@ -1414,7 +1448,8 @@ class LyrionRpcClient(
         sourceId: String,
         region: String? = null,
         offset: Int = 0,
-        limit: Int = 40
+        limit: Int = 40,
+        lang: String = defaultPocketDiscoverLang()
     ): PocketDiscoverListPage {
         val safeOffset = offset.coerceAtLeast(0)
         val safeLimit = limit.coerceIn(1, 100)
@@ -1438,6 +1473,7 @@ class LyrionRpcClient(
         )
         val cleanRegion = region?.trim()?.lowercase().orEmpty()
         if (cleanRegion.isNotEmpty()) cmd.add("region:$cleanRegion")
+        cmd.add("lang:${normalizePocketDiscoverLang(lang)}")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 15_000)
 
@@ -1493,6 +1529,145 @@ class LyrionRpcClient(
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
         val res = call(mac, cmd, readTimeoutMs = 15_000)
         return res.optInt("ok", 0) == 1
+    }
+
+    /** Fetches Pocket Casts episode details, readable show notes, and chapters via `trm pc_episode_info`. */
+    fun fetchPocketEpisodeDetails(
+        mac: String,
+        podcastUuid: String,
+        episodeUuid: String
+    ): PocketEpisodeDetails {
+        val cleanPod = podcastUuid.trim()
+        val cleanEp = episodeUuid.trim()
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return PocketEpisodeDetails(
+                uuid = cleanEp,
+                podcastUuid = cleanPod,
+                title = "",
+                podcastTitle = "",
+                published = "",
+                durationSec = 0,
+                posSec = 0,
+                status = 0,
+                starred = false,
+                archived = false,
+                imagePath = "",
+                showNotes = "",
+                hasShowNotes = false,
+                chapters = emptyList()
+            )
+        }
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_episode_info",
+            "uuid:$cleanEp",
+            "podcast:$cleanPod"
+        )
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+
+        val resolvedUuid = res.optString("uuid").ifBlank { cleanEp }
+        val resolvedPodUuid = res.optString("podcast_uuid").ifBlank { cleanPod }
+        val rawCover = res.optString("image").ifBlank {
+            if (resolvedPodUuid.isNotBlank()) "https://static.pocketcasts.com/discover/images/200/$resolvedPodUuid.jpg" else ""
+        }
+        val showNotes = res.optString("show_notes", "")
+        val hasShowNotes = if (res.has("has_show_notes")) {
+            res.optInt("has_show_notes", 0) == 1
+        } else {
+            showNotes.isNotBlank()
+        }
+        return PocketEpisodeDetails(
+            uuid = resolvedUuid,
+            podcastUuid = resolvedPodUuid,
+            title = res.optString("title", ""),
+            podcastTitle = res.optString("podcast_title", ""),
+            published = res.optString("published", ""),
+            durationSec = res.optInt("duration", 0),
+            posSec = res.optInt("pos", 0),
+            status = res.optInt("status", 0),
+            starred = res.optInt("starred", 0) == 1,
+            archived = res.optInt("archived", 0) == 1,
+            imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover).orEmpty(),
+            showNotes = showNotes,
+            hasShowNotes = hasShowNotes,
+            chapters = parseChapters(res.optJSONArray("chapters_loop"))
+        )
+    }
+
+    /** Mutates the Pocket Casts Up Next queue via `trm pc_upnext`. */
+    fun mutatePocketUpNext(
+        mac: String,
+        op: PocketUpNextOp,
+        ep: PocketEpisode? = null,
+        episodeUuid: String = ep?.uuid.orEmpty(),
+        toIndex: Int? = null,
+        dir: String? = null,
+        uuids: List<String>? = null,
+        confirm: Boolean = false
+    ): Boolean {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cmd = mutableListOf<Any>("trm", "pc_upnext", "op:${op.rpcValue}")
+        val cleanUuid = episodeUuid.trim()
+        if (cleanUuid.isNotEmpty()) cmd.add("uuid:$cleanUuid")
+        if (ep != null) {
+            if (ep.podcastUuid.isNotBlank()) cmd.add("podcast:${ep.podcastUuid.trim()}")
+            if (ep.title.isNotBlank()) cmd.add("title:${ep.title}")
+            if (ep.url.isNotBlank()) cmd.add("url:${ep.url}")
+            if (ep.published.isNotBlank()) cmd.add("published:${ep.published}")
+        }
+        if (toIndex != null) cmd.add("to_index:${toIndex.coerceAtLeast(0)}")
+        val cleanDir = dir?.trim()?.lowercase().orEmpty()
+        if (cleanDir.isNotEmpty()) cmd.add("dir:$cleanDir")
+        if (!uuids.isNullOrEmpty()) {
+            val joined = uuids.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+            if (joined.isNotEmpty()) cmd.add("uuids:$joined")
+        }
+        if (confirm) cmd.add("confirm:1")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return res.optInt("ok", 0) == 1
+    }
+
+    /** Updates played, starred, or archived state for a Pocket Casts episode via `trm pc_ep_state`. */
+    fun setPocketEpisodeState(
+        mac: String,
+        podcastUuid: String,
+        episodeUuid: String,
+        played: Boolean? = null,
+        starred: Boolean? = null,
+        archived: Boolean? = null,
+        durationSec: Int = 0
+    ): PocketEpisodeStateResult {
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
+        }
+        val cleanPod = podcastUuid.trim()
+        val cleanEp = episodeUuid.trim()
+        val cmd = mutableListOf<Any>(
+            "trm", "pc_ep_state",
+            "uuid:$cleanEp",
+            "podcast:$cleanPod"
+        )
+        if (played != null) cmd.add("played:${if (played) 1 else 0}")
+        if (starred != null) cmd.add("starred:${if (starred) 1 else 0}")
+        if (archived != null) cmd.add("archived:${if (archived) 1 else 0}")
+        if (durationSec > 0) cmd.add("duration:$durationSec")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = call(mac, cmd, readTimeoutMs = 15_000)
+        return PocketEpisodeStateResult(
+            ok = res.optInt("ok", 0) == 1,
+            uuid = res.optString("uuid").ifBlank { cleanEp },
+            podcastUuid = res.optString("podcast_uuid").ifBlank { cleanPod },
+            status = res.optInt("status", 0),
+            posSec = res.optInt("pos", 0),
+            starred = res.optInt("starred", 0) == 1,
+            archived = res.optInt("archived", 0) == 1
+        )
     }
 
     fun markPocketEpisodeDone(mac: String) {

@@ -138,6 +138,7 @@ data class StorytelBook(
     val imagePath: String?
 )
 
+/** Pocket Casts episode. [status]: 1=unplayed, 2=in_progress, 3=played, 0=unknown. */
 data class PocketEpisode(
     val uuid: String,
     val podcastUuid: String,
@@ -152,7 +153,44 @@ data class PocketEpisode(
     val episodeNumber: Int = 0,
     val episodeType: String = "",
     val starred: Boolean = false,
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    val status: Int = 0
+)
+
+enum class PocketUpNextOp(val rpcValue: String) {
+    PLAY_NEXT("play_next"),
+    PLAY_LAST("play_last"),
+    REMOVE("remove"),
+    MOVE("move"),
+    REORDER("reorder"),
+    CLEAR("clear")
+}
+
+data class PocketEpisodeDetails(
+    val uuid: String,
+    val podcastUuid: String,
+    val title: String,
+    val podcastTitle: String,
+    val published: String,
+    val durationSec: Int,
+    val posSec: Int,
+    val status: Int,
+    val starred: Boolean,
+    val archived: Boolean,
+    val imagePath: String,
+    val showNotes: String,
+    val hasShowNotes: Boolean,
+    val chapters: List<ChapterItem>
+)
+
+data class PocketEpisodeStateResult(
+    val ok: Boolean,
+    val uuid: String,
+    val podcastUuid: String,
+    val status: Int,
+    val posSec: Int,
+    val starred: Boolean,
+    val archived: Boolean
 )
 
 data class PocketSubscription(
@@ -261,6 +299,207 @@ data class PocketDiscoverListPage(
     val offset: Int,
     val hasMore: Boolean
 )
+
+/**
+ * Localizes fixed Pocket Casts Discover headings, parameterized patterns, categories, and regions
+ * into Norwegian bokmål when [isNorwegian] is true. Unknown headings are always returned unchanged.
+ */
+object PocketDiscoverLocalizer {
+    private val TOP_OF_YEAR_RE = Regex("""^top\s+(\d+)\s+of\s+(\d{4})$""", RegexOption.IGNORE_CASE)
+    private val TOP_N_RE = Regex("""^top\s+(\d+)$""", RegexOption.IGNORE_CASE)
+    private val BEST_OF_YEAR_RE = Regex("""^best\s+of\s+(\d{4})$""", RegexOption.IGNORE_CASE)
+    private val POPULAR_IN_RE = Regex("""^popular\s+in\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val MOST_POPULAR_IN_RE = Regex("""^most\s+popular\s+in\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val LOVED_BY_RE = Regex("""^loved\s+by\s+listeners\s+of\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val BECAUSE_YOU_LIKE_RE = Regex("""^because\s+you\s+like\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+    private val FIXED_HEADINGS_NO = mapOf(
+        "featured" to "Utvalgte",
+        "trending" to "Trender",
+        "popular" to "Populært",
+        "staff picks" to "Redaksjonens utvalgte",
+        "you might like" to "Du vil kanskje like",
+        "loved by listeners of" to "Likt av lyttere på",
+        "because you like" to "Fordi du liker",
+        "browse by category" to "Kategorier",
+        "categories" to "Kategorier",
+        "networks" to "Podkastnettverk",
+        "podcast networks" to "Podkastnettverk",
+        "new & noteworthy" to "Nytt og verdt å høre",
+        "featured episodes" to "Utvalgte episoder",
+        "fresh episodes" to "Utvalgte episoder"
+    )
+
+    private val CATEGORIES_NO = mapOf(
+        "arts" to "Kunst",
+        "business" to "Næringsliv",
+        "comedy" to "Humor",
+        "education" to "Utdanning",
+        "leisure" to "Fritid",
+        "government" to "Myndigheter",
+        "health & fitness" to "Helse og trening",
+        "health" to "Helse og trening",
+        "kids & family" to "Barn og familie",
+        "family" to "Barn og familie",
+        "music" to "Musikk",
+        "news" to "Nyheter",
+        "religion & spirituality" to "Religion og livssyn",
+        "spirituality" to "Religion og livssyn",
+        "science" to "Vitenskap",
+        "society & culture" to "Samfunn og kultur",
+        "culture" to "Samfunn og kultur",
+        "sports" to "Sport",
+        "technology" to "Teknologi",
+        "tv & film" to "TV og film",
+        "fiction" to "Fiksjon",
+        "history" to "Historie",
+        "true crime" to "Krim"
+    )
+
+    private val REGIONS_BY_CODE_NO = mapOf(
+        "at" to "Østerrike",
+        "au" to "Australia",
+        "be" to "Belgia",
+        "br" to "Brasil",
+        "ca" to "Canada",
+        "ch" to "Sveits",
+        "cn" to "Kina",
+        "cz" to "Tsjekkia",
+        "de" to "Tyskland",
+        "dk" to "Danmark",
+        "es" to "Spania",
+        "fi" to "Finland",
+        "fr" to "Frankrike",
+        "gb" to "Storbritannia",
+        "global" to "Hele verden",
+        "hk" to "Hongkong",
+        "ie" to "Irland",
+        "il" to "Israel",
+        "in" to "India",
+        "it" to "Italia",
+        "jp" to "Japan",
+        "kr" to "Sør-Korea",
+        "mx" to "Mexico",
+        "nl" to "Nederland",
+        "no" to "Norge",
+        "nz" to "New Zealand",
+        "ph" to "Filippinene",
+        "pl" to "Polen",
+        "pt" to "Portugal",
+        "ru" to "Russland",
+        "sa" to "Saudi-Arabia",
+        "se" to "Sverige",
+        "sg" to "Singapore",
+        "tr" to "Tyrkia",
+        "tw" to "Taiwan",
+        "ua" to "Ukraina",
+        "us" to "USA",
+        "za" to "Sør-Afrika"
+    )
+
+    private val REGIONS_BY_NAME_NO = mapOf(
+        "austria" to "Østerrike",
+        "australia" to "Australia",
+        "belgium" to "Belgia",
+        "brazil" to "Brasil",
+        "canada" to "Canada",
+        "switzerland" to "Sveits",
+        "china" to "Kina",
+        "czech republic" to "Tsjekkia",
+        "czechia" to "Tsjekkia",
+        "germany" to "Tyskland",
+        "denmark" to "Danmark",
+        "spain" to "Spania",
+        "finland" to "Finland",
+        "france" to "Frankrike",
+        "united kingdom" to "Storbritannia",
+        "uk" to "Storbritannia",
+        "great britain" to "Storbritannia",
+        "worldwide" to "Hele verden",
+        "global" to "Hele verden",
+        "hong kong" to "Hongkong",
+        "ireland" to "Irland",
+        "israel" to "Israel",
+        "india" to "India",
+        "italy" to "Italia",
+        "japan" to "Japan",
+        "south korea" to "Sør-Korea",
+        "korea" to "Sør-Korea",
+        "mexico" to "Mexico",
+        "netherlands" to "Nederland",
+        "the netherlands" to "Nederland",
+        "norway" to "Norge",
+        "new zealand" to "New Zealand",
+        "philippines" to "Filippinene",
+        "poland" to "Polen",
+        "portugal" to "Portugal",
+        "russia" to "Russland",
+        "saudi arabia" to "Saudi-Arabia",
+        "sweden" to "Sverige",
+        "singapore" to "Singapore",
+        "turkey" to "Tyrkia",
+        "türkiye" to "Tyrkia",
+        "taiwan" to "Taiwan",
+        "ukraine" to "Ukraina",
+        "united states" to "USA",
+        "united states of america" to "USA",
+        "usa" to "USA",
+        "us" to "USA",
+        "south africa" to "Sør-Afrika"
+    )
+
+    fun localizeHeading(rawTitle: String, isNorwegian: Boolean): String {
+        if (!isNorwegian) return rawTitle
+        val trimmed = rawTitle.trim()
+        if (trimmed.isEmpty()) return rawTitle
+        val low = trimmed.lowercase(java.util.Locale.ROOT)
+        FIXED_HEADINGS_NO[low]?.let { return it }
+
+        TOP_OF_YEAR_RE.matchEntire(trimmed)?.let { m ->
+            return "Topp ${m.groupValues[1]} i ${m.groupValues[2]}"
+        }
+        TOP_N_RE.matchEntire(trimmed)?.let { m ->
+            return "Topp ${m.groupValues[1]}"
+        }
+        BEST_OF_YEAR_RE.matchEntire(trimmed)?.let { m ->
+            return "Det beste fra ${m.groupValues[1]}"
+        }
+        MOST_POPULAR_IN_RE.matchEntire(trimmed)?.let { m ->
+            return "Mest populært i ${localizeCategory(m.groupValues[1].trim(), true)}"
+        }
+        POPULAR_IN_RE.matchEntire(trimmed)?.let { m ->
+            return "Populært i ${localizeRegion("", m.groupValues[1].trim(), true)}"
+        }
+        LOVED_BY_RE.matchEntire(trimmed)?.let { m ->
+            return "Likt av lyttere på ${m.groupValues[1].trim()}"
+        }
+        BECAUSE_YOU_LIKE_RE.matchEntire(trimmed)?.let { m ->
+            return "Fordi du liker ${m.groupValues[1].trim()}"
+        }
+        CATEGORIES_NO[low]?.let { return it }
+        return rawTitle
+    }
+
+    fun localizeCategory(rawName: String, isNorwegian: Boolean): String {
+        if (!isNorwegian) return rawName
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return rawName
+        return CATEGORIES_NO[trimmed.lowercase(java.util.Locale.ROOT)] ?: rawName
+    }
+
+    fun localizeRegion(code: String, rawName: String, isNorwegian: Boolean): String {
+        if (!isNorwegian) return rawName
+        val cleanCode = code.trim().lowercase(java.util.Locale.ROOT)
+        if (cleanCode.isNotEmpty()) {
+            REGIONS_BY_CODE_NO[cleanCode]?.let { return it }
+        }
+        val trimmedName = rawName.trim()
+        if (trimmedName.isNotEmpty()) {
+            REGIONS_BY_NAME_NO[trimmedName.lowercase(java.util.Locale.ROOT)]?.let { return it }
+        }
+        return rawName
+    }
+}
 
 data class PocketListPage<T>(
     val items: List<T>,

@@ -35,13 +35,16 @@ import no.trm.mobil.lyrion.RoonListenLaterState
 import no.trm.mobil.lyrion.SignalPathNode
 import no.trm.mobil.lyrion.ListenLaterSupport
 import no.trm.mobil.lyrion.PocketAccountInfo
+import no.trm.mobil.lyrion.PocketCastsActionsSupport
 import no.trm.mobil.lyrion.PocketCastsExploreSupport
 import no.trm.mobil.lyrion.PocketDiscoverIndex
 import no.trm.mobil.lyrion.PocketDiscoverItem
 import no.trm.mobil.lyrion.PocketDiscoverListPage
+import no.trm.mobil.lyrion.PocketEpisodeDetails
 import no.trm.mobil.lyrion.PocketPodcastDetail
 import no.trm.mobil.lyrion.PocketSearchResults
 import no.trm.mobil.lyrion.PocketSortOrder
+import no.trm.mobil.lyrion.PocketUpNextOp
 import no.trm.mobil.lyrion.StorytelBook
 import no.trm.mobil.lyrion.StorytelSupport
 import no.trm.mobil.lyrion.TidalLibrarySupport
@@ -114,6 +117,7 @@ data class RoonUiState(
     val isPocketAccountBoardLocked: Boolean = false,
     val needsPocketAccountSelection: Boolean = false,
     val pocketExploreSupported: Boolean = false,
+    val pocketActionsSupported: Boolean = false,
     val pocketRightsAllowed: Boolean = false,
     val players: List<LyrionPlayer> = emptyList(),
     val selectedMac: String = "",
@@ -160,24 +164,35 @@ data class RoonUiState(
     val pocketSubEpisodes: List<PocketEpisode> = emptyList(),
     val pocketEpisodes: List<PocketEpisode> = emptyList(),
     val isPocketLoading: Boolean = false,
+    val pocketError: String? = null,
     val pocketSearchActive: Boolean = false,
     val pocketSearchQuery: String = "",
     val pocketSearchFilter: String = "all",
     val pocketSearchResults: PocketSearchResults? = null,
     val isPocketSearchLoading: Boolean = false,
+    val pocketSearchError: String? = null,
     val pocketDiscoverIndex: PocketDiscoverIndex? = null,
     val isPocketDiscoverLoading: Boolean = false,
+    val pocketDiscoverError: String? = null,
     val pocketDiscoverListSourceId: String? = null,
     val pocketDiscoverListTitle: String = "",
     val pocketDiscoverListPage: PocketDiscoverListPage? = null,
     val isPocketDiscoverListLoading: Boolean = false,
     val isPocketDiscoverListLoadingMore: Boolean = false,
+    val pocketDiscoverListError: String? = null,
     val pocketPodcastDetail: PocketPodcastDetail? = null,
     val pocketPodcastQuery: String = "",
     val pocketPodcastSort: PocketSortOrder = PocketSortOrder.NEWEST,
+    val pocketPodcastIncludeArchived: Boolean = false,
     val isPocketPodcastLoading: Boolean = false,
     val isPocketPodcastLoadingMore: Boolean = false,
+    val pocketPodcastError: String? = null,
     val isPocketSubscriptionUpdating: Boolean = false,
+    val selectedPocketEpisode: PocketEpisode? = null,
+    val pocketEpisodeDetails: PocketEpisodeDetails? = null,
+    val isPocketEpisodeDetailLoading: Boolean = false,
+    val pocketEpisodeDetailError: String? = null,
+    val isPocketActionBusy: Boolean = false,
     val nrkSubTab: NrkSubTab = NrkSubTab.FOR_YOU,
     val nrkChannels: List<NrkChannel> = emptyList(),
     val nrkFavorites: List<BoardTile> = emptyList(),
@@ -212,6 +227,12 @@ data class RoonUiState(
             pocketRightsAllowed &&
             !needsPocketAccountSelection &&
             activePocketAccountId.isNotBlank()
+
+    val canManagePocketEpisodes: Boolean
+        get() = pocketActionsSupported &&
+            pocketRightsAllowed &&
+            !needsPocketAccountSelection &&
+            activePocketAccountId.isNotBlank()
 }
 
 class RoonController(
@@ -238,6 +259,7 @@ class RoonController(
     private val listenLaterSupport = ListenLaterSupport(context)
     private val tidalSupport = TidalLibrarySupport(context)
     private val pocketExploreSupport = PocketCastsExploreSupport(context)
+    private val pocketActionsSupport = PocketCastsActionsSupport(context)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newFixedThreadPool(2)
     private val transportExecutor = Executors.newSingleThreadExecutor { r ->
@@ -255,6 +277,7 @@ class RoonController(
             hasListenLater = listenLaterSupport.isAvailable,
             hasTidal = tidalSupport.isAvailable,
             pocketExploreSupported = pocketExploreSupport.isAvailable,
+            pocketActionsSupported = pocketActionsSupport.isAvailable,
             libraryScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
         )
     )
@@ -357,6 +380,7 @@ class RoonController(
         listenLaterSupport.clear()
         tidalSupport.clear()
         pocketExploreSupport.clear()
+        pocketActionsSupport.clear()
         LyrionRpcClient.clearSharedPocketAccountState()
         ArtworkCache.clear()
         val editor = prefs.edit().remove("selected_mac")
@@ -415,6 +439,7 @@ class RoonController(
         val hadTidalInit = tidalSupport.hasInitializedValue
         val tidalAvail = tidalSupport.refresh(rpc)
         val pcExploreAvail = pocketExploreSupport.refresh(rpc)
+        val pcActionsAvail = pocketActionsSupport.refresh(rpc)
         updateOnMain { cur ->
             val nextScope = when {
                 !hadTidalInit && tidalAvail && !userChangedLibraryScope -> LibrarySourceScope.TIDAL_ONLY
@@ -431,6 +456,7 @@ class RoonController(
                 cur.hasListenLater == llAvail &&
                 cur.hasTidal == tidalAvail &&
                 cur.pocketExploreSupported == pcExploreAvail &&
+                cur.pocketActionsSupported == pcActionsAvail &&
                 cur.pocketTab == nextPocketTab &&
                 cur.libraryScope == nextScope &&
                 cur.activeMusicAppCmd == nextCmd
@@ -442,6 +468,7 @@ class RoonController(
                     hasListenLater = llAvail,
                     hasTidal = tidalAvail,
                     pocketExploreSupported = pcExploreAvail,
+                    pocketActionsSupported = pcActionsAvail,
                     pocketTab = nextPocketTab,
                     libraryScope = nextScope,
                     activeMusicAppCmd = nextCmd,
@@ -1278,6 +1305,9 @@ class RoonController(
 
     // ---------- Pocket Casts ----------
 
+    private fun pocketErrorMessage(e: Throwable): String =
+        e.message?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.ctrl_unknown_error)
+
     fun switchPocketTab(tab: String) {
         if (tab == "discover" && !uiState.canExplorePocketCasts) return
         updateOnMain {
@@ -1288,17 +1318,23 @@ class RoonController(
                 pocketPodcastDetail = null,
                 pocketPodcastQuery = "",
                 pocketPodcastSort = PocketSortOrder.NEWEST,
+                pocketPodcastIncludeArchived = false,
                 isPocketPodcastLoading = false,
                 isPocketPodcastLoadingMore = false,
+                pocketPodcastError = null,
                 pocketDiscoverListSourceId = null,
                 pocketDiscoverListTitle = "",
                 pocketDiscoverListPage = null,
                 isPocketDiscoverListLoading = false,
                 isPocketDiscoverListLoadingMore = false,
+                pocketDiscoverListError = null,
                 pocketSearchActive = false,
                 pocketSearchQuery = "",
                 pocketSearchResults = null,
                 isPocketSearchLoading = false,
+                pocketSearchError = null,
+                pocketError = null,
+                pocketDiscoverError = if (tab == "discover") null else it.pocketDiscoverError,
                 isPocketLoading = tab != "discover",
                 isPocketDiscoverLoading = tab == "discover" && it.pocketDiscoverIndex == null
             )
@@ -1316,11 +1352,11 @@ class RoonController(
     fun reloadPocketNow() {
         if (!lastTunnelConnected) return
         if (uiState.pocketTab == "discover") {
-            updateOnMain { it.copy(isPocketDiscoverLoading = true) }
+            updateOnMain { it.copy(isPocketDiscoverLoading = true, pocketDiscoverError = null) }
             ioExecutor.execute { loadPocketDiscoverInternal(region = uiState.pocketDiscoverIndex?.region?.ifBlank { null }, saveRegion = false) }
             return
         }
-        updateOnMain { it.copy(isPocketLoading = true) }
+        updateOnMain { it.copy(isPocketLoading = true, pocketError = null) }
         ioExecutor.execute { ensurePocketLoaded(force = true) }
     }
 
@@ -1338,22 +1374,36 @@ class RoonController(
                 pocketSearchActive = true,
                 pocketSearchQuery = clean,
                 pocketSearchFilter = cleanType,
-                isPocketSearchLoading = true
+                isPocketSearchLoading = true,
+                pocketSearchError = null
             )
         }
         if (!lastTunnelConnected) return
         ioExecutor.execute {
-            val res = runCatching {
-                rpc.searchPocketCasts(mac = mac, query = clean, type = cleanType, offset = 0, limit = 40)
-            }.getOrNull()
-            updateOnMain { cur ->
-                if (cur.pocketSearchQuery != clean || cur.pocketSearchFilter != cleanType) {
-                    return@updateOnMain cur
+            try {
+                val res = rpc.searchPocketCasts(mac = mac, query = clean, type = cleanType, offset = 0, limit = 40)
+                updateOnMain { cur ->
+                    if (cur.pocketSearchQuery != clean || cur.pocketSearchFilter != cleanType) {
+                        return@updateOnMain cur
+                    }
+                    cur.copy(
+                        pocketSearchResults = res,
+                        isPocketSearchLoading = false,
+                        pocketSearchError = null
+                    )
                 }
-                cur.copy(
-                    pocketSearchResults = res ?: PocketSearchResults(clean, emptyList(), emptyList()),
-                    isPocketSearchLoading = false
-                )
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketSearchQuery != clean || cur.pocketSearchFilter != cleanType) {
+                        return@updateOnMain cur
+                    }
+                    cur.copy(
+                        pocketSearchResults = null,
+                        isPocketSearchLoading = false,
+                        pocketSearchError = errMsg
+                    )
+                }
             }
         }
     }
@@ -1372,7 +1422,8 @@ class RoonController(
                 pocketSearchActive = false,
                 pocketSearchQuery = "",
                 pocketSearchResults = null,
-                isPocketSearchLoading = false
+                isPocketSearchLoading = false,
+                pocketSearchError = null
             )
         }
     }
@@ -1385,6 +1436,8 @@ class RoonController(
                 pocketDiscoverListSourceId = null,
                 pocketDiscoverListTitle = "",
                 pocketDiscoverListPage = null,
+                pocketDiscoverListError = null,
+                pocketDiscoverError = null,
                 isPocketDiscoverLoading = true
             )
         }
@@ -1405,28 +1458,32 @@ class RoonController(
                 pocketDiscoverListTitle = title,
                 pocketDiscoverListPage = null,
                 isPocketDiscoverListLoading = true,
-                isPocketDiscoverListLoadingMore = false
+                isPocketDiscoverListLoadingMore = false,
+                pocketDiscoverListError = null
             )
         }
         if (!lastTunnelConnected) return
         ioExecutor.execute {
-            val page = runCatching {
-                rpc.fetchPocketDiscoverList(mac = mac, sourceId = cleanId, region = region, offset = 0, limit = 40)
-            }.getOrNull()
-            updateOnMain { cur ->
-                if (cur.pocketDiscoverListSourceId != cleanId) return@updateOnMain cur
-                cur.copy(
-                    pocketDiscoverListPage = page ?: PocketDiscoverListPage(
-                        title = title,
-                        subtitle = "",
-                        description = "",
-                        items = emptyList(),
-                        total = 0,
-                        offset = 0,
-                        hasMore = false
-                    ),
-                    isPocketDiscoverListLoading = false
-                )
+            try {
+                val page = rpc.fetchPocketDiscoverList(mac = mac, sourceId = cleanId, region = region, offset = 0, limit = 40)
+                updateOnMain { cur ->
+                    if (cur.pocketDiscoverListSourceId != cleanId) return@updateOnMain cur
+                    cur.copy(
+                        pocketDiscoverListPage = page,
+                        isPocketDiscoverListLoading = false,
+                        pocketDiscoverListError = null
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketDiscoverListSourceId != cleanId) return@updateOnMain cur
+                    cur.copy(
+                        pocketDiscoverListPage = null,
+                        isPocketDiscoverListLoading = false,
+                        pocketDiscoverListError = errMsg
+                    )
+                }
             }
         }
     }
@@ -1439,30 +1496,40 @@ class RoonController(
         val mac = st.selectedMac.ifBlank { return }
         val region = st.pocketDiscoverIndex?.region?.ifBlank { null }
         val nextOffset = page.items.size
-        updateOnMain { it.copy(isPocketDiscoverListLoadingMore = true) }
+        updateOnMain { it.copy(isPocketDiscoverListLoadingMore = true, pocketDiscoverListError = null) }
         ioExecutor.execute {
-            val nextPage = runCatching {
-                rpc.fetchPocketDiscoverList(mac = mac, sourceId = sourceId, region = region, offset = nextOffset, limit = 40)
-            }.getOrNull()
-            updateOnMain { cur ->
-                if (cur.pocketDiscoverListSourceId != sourceId) {
-                    return@updateOnMain cur.copy(isPocketDiscoverListLoadingMore = false)
+            try {
+                val nextPage = rpc.fetchPocketDiscoverList(mac = mac, sourceId = sourceId, region = region, offset = nextOffset, limit = 40)
+                updateOnMain { cur ->
+                    if (cur.pocketDiscoverListSourceId != sourceId) {
+                        return@updateOnMain cur.copy(isPocketDiscoverListLoadingMore = false)
+                    }
+                    val curPage = cur.pocketDiscoverListPage
+                        ?: return@updateOnMain cur.copy(isPocketDiscoverListLoadingMore = false)
+                    val seen = curPage.items.mapTo(HashSet()) { "${it.itemType}:${it.uuid}:${it.title}" }
+                    val appended = nextPage.items.filter { seen.add("${it.itemType}:${it.uuid}:${it.title}") }
+                    cur.copy(
+                        pocketDiscoverListPage = curPage.copy(
+                            items = curPage.items + appended,
+                            total = nextPage.total.coerceAtLeast(curPage.items.size + appended.size),
+                            offset = nextPage.offset,
+                            hasMore = nextPage.hasMore && appended.isNotEmpty()
+                        ),
+                        isPocketDiscoverListLoadingMore = false,
+                        pocketDiscoverListError = null
+                    )
                 }
-                val curPage = cur.pocketDiscoverListPage
-                if (curPage == null || nextPage == null) {
-                    return@updateOnMain cur.copy(isPocketDiscoverListLoadingMore = false)
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketDiscoverListSourceId != sourceId) {
+                        return@updateOnMain cur.copy(isPocketDiscoverListLoadingMore = false)
+                    }
+                    cur.copy(
+                        isPocketDiscoverListLoadingMore = false,
+                        pocketDiscoverListError = errMsg
+                    )
                 }
-                val seen = curPage.items.mapTo(HashSet()) { "${it.itemType}:${it.uuid}:${it.title}" }
-                val appended = nextPage.items.filter { seen.add("${it.itemType}:${it.uuid}:${it.title}") }
-                cur.copy(
-                    pocketDiscoverListPage = curPage.copy(
-                        items = curPage.items + appended,
-                        total = nextPage.total.coerceAtLeast(curPage.items.size + appended.size),
-                        offset = nextPage.offset,
-                        hasMore = nextPage.hasMore && appended.isNotEmpty()
-                    ),
-                    isPocketDiscoverListLoadingMore = false
-                )
             }
         }
     }
@@ -1532,33 +1599,49 @@ class RoonController(
                 pocketPodcastDetail = placeholder,
                 pocketPodcastQuery = "",
                 pocketPodcastSort = PocketSortOrder.NEWEST,
+                pocketPodcastIncludeArchived = false,
                 isPocketPodcastLoading = true,
                 isPocketPodcastLoadingMore = false,
-                isPocketLoading = false
+                pocketPodcastError = null,
+                isPocketLoading = false,
+                selectedPocketEpisode = null,
+                pocketEpisodeDetails = null,
+                pocketEpisodeDetailError = null,
+                isPocketEpisodeDetailLoading = false
             )
         }
         if (!lastTunnelConnected) return
         ioExecutor.execute {
-            val detail = runCatching {
-                rpc.fetchPocketPodcastDetail(
+            try {
+                val detail = rpc.fetchPocketPodcastDetail(
                     mac = mac,
                     podcastUuid = cleanUuid,
                     fallbackPodcastTitle = title,
                     offset = 0,
                     limit = 50,
                     sort = PocketSortOrder.NEWEST,
-                    query = ""
+                    query = "",
+                    includeArchived = false
                 )
-            }.getOrNull()
-            updateOnMain { cur ->
-                if (cur.pocketPodcastDetail?.uuid != cleanUuid) return@updateOnMain cur
-                val resolved = detail ?: cur.pocketPodcastDetail
-                cur.copy(
-                    pocketPodcastDetail = resolved,
-                    pocketPodcastSort = resolved.sort,
-                    pocketSubEpisodes = resolved.episodes,
-                    isPocketPodcastLoading = false
-                )
+                updateOnMain { cur ->
+                    if (cur.pocketPodcastDetail?.uuid != cleanUuid) return@updateOnMain cur
+                    cur.copy(
+                        pocketPodcastDetail = detail,
+                        pocketPodcastSort = detail.sort,
+                        pocketSubEpisodes = detail.episodes,
+                        isPocketPodcastLoading = false,
+                        pocketPodcastError = null
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketPodcastDetail?.uuid != cleanUuid) return@updateOnMain cur
+                    cur.copy(
+                        isPocketPodcastLoading = false,
+                        pocketPodcastError = errMsg
+                    )
+                }
             }
         }
     }
@@ -1566,57 +1649,113 @@ class RoonController(
     fun setPocketPodcastSort(sort: PocketSortOrder) {
         val detail = uiState.pocketPodcastDetail ?: return
         if (uiState.pocketPodcastSort == sort && !uiState.isPocketPodcastLoading) return
-        reloadPocketPodcastDetail(detail.uuid, detail.title, sort, uiState.pocketPodcastQuery)
+        reloadPocketPodcastDetail(
+            uuid = detail.uuid,
+            fallbackTitle = detail.title,
+            sort = sort,
+            query = uiState.pocketPodcastQuery,
+            includeArchived = uiState.pocketPodcastIncludeArchived
+        )
     }
 
     fun searchPocketPodcastEpisodes(query: String) {
         val detail = uiState.pocketPodcastDetail ?: return
         if (!uiState.canExplorePocketCasts && query.isNotBlank()) return
         val clean = query.trim()
-        reloadPocketPodcastDetail(detail.uuid, detail.title, uiState.pocketPodcastSort, clean)
+        reloadPocketPodcastDetail(
+            uuid = detail.uuid,
+            fallbackTitle = detail.title,
+            sort = uiState.pocketPodcastSort,
+            query = clean,
+            includeArchived = uiState.pocketPodcastIncludeArchived
+        )
+    }
+
+    fun togglePocketPodcastIncludeArchived() {
+        if (!uiState.canManagePocketEpisodes) return
+        val detail = uiState.pocketPodcastDetail ?: return
+        val next = !uiState.pocketPodcastIncludeArchived
+        reloadPocketPodcastDetail(
+            uuid = detail.uuid,
+            fallbackTitle = detail.title,
+            sort = uiState.pocketPodcastSort,
+            query = uiState.pocketPodcastQuery,
+            includeArchived = next
+        )
+    }
+
+    fun retryPocketPodcastDetail() {
+        val detail = uiState.pocketPodcastDetail ?: return
+        reloadPocketPodcastDetail(
+            uuid = detail.uuid,
+            fallbackTitle = detail.title,
+            sort = uiState.pocketPodcastSort,
+            query = uiState.pocketPodcastQuery,
+            includeArchived = uiState.pocketPodcastIncludeArchived
+        )
     }
 
     private fun reloadPocketPodcastDetail(
         uuid: String,
         fallbackTitle: String,
         sort: PocketSortOrder,
-        query: String
+        query: String,
+        includeArchived: Boolean = uiState.pocketPodcastIncludeArchived
     ) {
         val mac = uiState.selectedMac.ifBlank { return }
         updateOnMain {
             it.copy(
                 pocketPodcastSort = sort,
                 pocketPodcastQuery = query,
+                pocketPodcastIncludeArchived = includeArchived,
                 isPocketPodcastLoading = true,
-                isPocketPodcastLoadingMore = false
+                isPocketPodcastLoadingMore = false,
+                pocketPodcastError = null
             )
         }
         if (!lastTunnelConnected) return
         ioExecutor.execute {
-            val detail = runCatching {
-                rpc.fetchPocketPodcastDetail(
+            try {
+                val detail = rpc.fetchPocketPodcastDetail(
                     mac = mac,
                     podcastUuid = uuid,
                     fallbackPodcastTitle = fallbackTitle,
                     offset = 0,
                     limit = 50,
                     sort = sort,
-                    query = query
+                    query = query,
+                    includeArchived = includeArchived
                 )
-            }.getOrNull()
-            updateOnMain { cur ->
-                if (cur.pocketPodcastDetail?.uuid != uuid ||
-                    cur.pocketPodcastSort != sort ||
-                    cur.pocketPodcastQuery != query
-                ) {
-                    return@updateOnMain cur
+                updateOnMain { cur ->
+                    if (cur.pocketPodcastDetail?.uuid != uuid ||
+                        cur.pocketPodcastSort != sort ||
+                        cur.pocketPodcastQuery != query ||
+                        cur.pocketPodcastIncludeArchived != includeArchived
+                    ) {
+                        return@updateOnMain cur
+                    }
+                    cur.copy(
+                        pocketPodcastDetail = detail,
+                        pocketSubEpisodes = detail.episodes,
+                        isPocketPodcastLoading = false,
+                        pocketPodcastError = null
+                    )
                 }
-                val resolved = detail ?: cur.pocketPodcastDetail
-                cur.copy(
-                    pocketPodcastDetail = resolved,
-                    pocketSubEpisodes = resolved.episodes,
-                    isPocketPodcastLoading = false
-                )
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketPodcastDetail?.uuid != uuid ||
+                        cur.pocketPodcastSort != sort ||
+                        cur.pocketPodcastQuery != query ||
+                        cur.pocketPodcastIncludeArchived != includeArchived
+                    ) {
+                        return@updateOnMain cur
+                    }
+                    cur.copy(
+                        isPocketPodcastLoading = false,
+                        pocketPodcastError = errMsg
+                    )
+                }
             }
         }
     }
@@ -1628,44 +1767,58 @@ class RoonController(
         val mac = st.selectedMac.ifBlank { return }
         val sort = st.pocketPodcastSort
         val query = st.pocketPodcastQuery
+        val includeArchived = st.pocketPodcastIncludeArchived
         val nextOffset = detail.episodes.size
-        updateOnMain { it.copy(isPocketPodcastLoadingMore = true) }
+        updateOnMain { it.copy(isPocketPodcastLoadingMore = true, pocketPodcastError = null) }
         ioExecutor.execute {
-            val next = runCatching {
-                rpc.fetchPocketPodcastDetail(
+            try {
+                val next = rpc.fetchPocketPodcastDetail(
                     mac = mac,
                     podcastUuid = detail.uuid,
                     fallbackPodcastTitle = detail.title,
                     offset = nextOffset,
                     limit = 50,
                     sort = sort,
-                    query = query
+                    query = query,
+                    includeArchived = includeArchived
                 )
-            }.getOrNull()
-            updateOnMain { cur ->
-                val curDetail = cur.pocketPodcastDetail
-                if (curDetail == null ||
-                    curDetail.uuid != detail.uuid ||
-                    cur.pocketPodcastSort != sort ||
-                    cur.pocketPodcastQuery != query ||
-                    next == null
-                ) {
-                    return@updateOnMain cur.copy(isPocketPodcastLoadingMore = false)
+                updateOnMain { cur ->
+                    val curDetail = cur.pocketPodcastDetail
+                    if (curDetail == null ||
+                        curDetail.uuid != detail.uuid ||
+                        cur.pocketPodcastSort != sort ||
+                        cur.pocketPodcastQuery != query ||
+                        cur.pocketPodcastIncludeArchived != includeArchived
+                    ) {
+                        return@updateOnMain cur.copy(isPocketPodcastLoadingMore = false)
+                    }
+                    val seen = curDetail.episodes.mapTo(HashSet()) { it.uuid.ifBlank { "${it.title}:${it.published}" } }
+                    val appended = next.episodes.filter { seen.add(it.uuid.ifBlank { "${it.title}:${it.published}" }) }
+                    val merged = curDetail.episodes + appended
+                    cur.copy(
+                        pocketPodcastDetail = curDetail.copy(
+                            episodes = merged,
+                            totalEpisodes = next.totalEpisodes.coerceAtLeast(merged.size),
+                            unfilteredTotal = next.unfilteredTotal.coerceAtLeast(merged.size),
+                            offset = next.offset,
+                            hasMore = next.hasMore && appended.isNotEmpty()
+                        ),
+                        pocketSubEpisodes = merged,
+                        isPocketPodcastLoadingMore = false,
+                        pocketPodcastError = null
+                    )
                 }
-                val seen = curDetail.episodes.mapTo(HashSet()) { it.uuid.ifBlank { "${it.title}:${it.published}" } }
-                val appended = next.episodes.filter { seen.add(it.uuid.ifBlank { "${it.title}:${it.published}" }) }
-                val merged = curDetail.episodes + appended
-                cur.copy(
-                    pocketPodcastDetail = curDetail.copy(
-                        episodes = merged,
-                        totalEpisodes = next.totalEpisodes.coerceAtLeast(merged.size),
-                        unfilteredTotal = next.unfilteredTotal.coerceAtLeast(merged.size),
-                        offset = next.offset,
-                        hasMore = next.hasMore && appended.isNotEmpty()
-                    ),
-                    pocketSubEpisodes = merged,
-                    isPocketPodcastLoadingMore = false
-                )
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.pocketPodcastDetail?.uuid != detail.uuid) {
+                        return@updateOnMain cur.copy(isPocketPodcastLoadingMore = false)
+                    }
+                    cur.copy(
+                        isPocketPodcastLoadingMore = false,
+                        pocketPodcastError = errMsg
+                    )
+                }
             }
         }
     }
@@ -1703,24 +1856,279 @@ class RoonController(
             return
         }
         ioExecutor.execute {
-            val ok = runCatching { rpc.setPocketSubscription(mac, cleanUuid, subscribe) }.getOrDefault(false)
-            if (ok) {
-                val toast = if (subscribe) {
-                    appContext.getString(R.string.ctrl_toast_subscribed, podcastTitle)
+            try {
+                val ok = rpc.setPocketSubscription(mac, cleanUuid, subscribe)
+                if (ok) {
+                    val toast = if (subscribe) {
+                        appContext.getString(R.string.ctrl_toast_subscribed, podcastTitle)
+                    } else {
+                        appContext.getString(R.string.ctrl_toast_unsubscribed, podcastTitle)
+                    }
+                    val refreshedSubs = runCatching { rpc.fetchPocketSubscriptions(mac) }.getOrNull()
+                    updateOnMain { cur ->
+                        applySubscribedState(cur, subscribe, updating = false).copy(
+                            pocketSubscriptions = refreshedSubs ?: cur.pocketSubscriptions,
+                            toastMessage = toast
+                        )
+                    }
                 } else {
-                    appContext.getString(R.string.ctrl_toast_unsubscribed, podcastTitle)
+                    updateOnMain { cur ->
+                        applySubscribedState(cur, prevSubscribed, updating = false).copy(
+                            toastMessage = appContext.getString(R.string.ctrl_toast_subscription_failed)
+                        )
+                    }
                 }
-                val refreshedSubs = runCatching { rpc.fetchPocketSubscriptions(mac) }.getOrNull()
-                updateOnMain { cur ->
-                    applySubscribedState(cur, subscribe, updating = false).copy(
-                        pocketSubscriptions = refreshedSubs ?: cur.pocketSubscriptions,
-                        toastMessage = toast
-                    )
-                }
-            } else {
+            } catch (e: Throwable) {
+                val errMsg = e.message?.takeIf { it.isNotBlank() }
+                    ?: appContext.getString(R.string.ctrl_toast_subscription_failed)
                 updateOnMain { cur ->
                     applySubscribedState(cur, prevSubscribed, updating = false).copy(
-                        toastMessage = appContext.getString(R.string.ctrl_toast_subscription_failed)
+                        toastMessage = errMsg
+                    )
+                }
+            }
+        }
+    }
+
+    fun openPocketEpisodeDetail(ep: PocketEpisode) {
+        if (!uiState.canManagePocketEpisodes) {
+            playPocketEpisode(ep)
+            return
+        }
+        val mac = uiState.selectedMac.ifBlank { return }
+        updateOnMain {
+            it.copy(
+                selectedPocketEpisode = ep,
+                pocketEpisodeDetails = null,
+                isPocketEpisodeDetailLoading = true,
+                pocketEpisodeDetailError = null
+            )
+        }
+        if (!lastTunnelConnected) {
+            updateOnMain { it.copy(isPocketEpisodeDetailLoading = false) }
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val details = rpc.fetchPocketEpisodeDetails(
+                    mac = mac,
+                    podcastUuid = ep.podcastUuid,
+                    episodeUuid = ep.uuid
+                )
+                updateOnMain { cur ->
+                    if (cur.selectedPocketEpisode?.uuid != ep.uuid) return@updateOnMain cur
+                    val updatedEp = (cur.selectedPocketEpisode ?: ep).copy(
+                        podcastUuid = details.podcastUuid.ifBlank { ep.podcastUuid },
+                        title = details.title.ifBlank { ep.title },
+                        podcastTitle = details.podcastTitle.ifBlank { ep.podcastTitle },
+                        published = details.published.ifBlank { ep.published },
+                        durationSec = if (details.durationSec > 0) details.durationSec else ep.durationSec,
+                        posSec = if (details.posSec >= 0) details.posSec else ep.posSec,
+                        status = if (details.status > 0) details.status else ep.status,
+                        starred = details.starred,
+                        archived = details.archived,
+                        imagePath = details.imagePath.ifBlank { ep.imagePath.orEmpty() }.ifBlank { null }
+                    )
+                    cur.copy(
+                        selectedPocketEpisode = updatedEp,
+                        pocketEpisodeDetails = details,
+                        isPocketEpisodeDetailLoading = false,
+                        pocketEpisodeDetailError = null
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    if (cur.selectedPocketEpisode?.uuid != ep.uuid) return@updateOnMain cur
+                    cur.copy(
+                        isPocketEpisodeDetailLoading = false,
+                        pocketEpisodeDetailError = errMsg
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryPocketEpisodeDetail() {
+        val ep = uiState.selectedPocketEpisode ?: return
+        openPocketEpisodeDetail(ep)
+    }
+
+    fun closePocketEpisodeDetail() {
+        updateOnMain {
+            it.copy(
+                selectedPocketEpisode = null,
+                pocketEpisodeDetails = null,
+                isPocketEpisodeDetailLoading = false,
+                pocketEpisodeDetailError = null
+            )
+        }
+    }
+
+    fun playPocketEpisodeAt(ep: PocketEpisode, posSec: Int) {
+        val np = uiState.nowPlaying
+        val isSamePlaying = np.source == "pocket" &&
+            np.mode != "stop" &&
+            (np.title == ep.title || (ep.url.isNotBlank() && np.trackUrl == ep.url))
+        if (isSamePlaying) {
+            seekTo(posSec)
+            updateOnMain { it.copy(showNowPlaying = true) }
+        } else {
+            playPocketEpisode(ep.copy(posSec = posSec))
+        }
+    }
+
+    fun mutatePocketUpNext(
+        op: PocketUpNextOp,
+        ep: PocketEpisode? = null,
+        dir: String? = null,
+        confirm: Boolean = false
+    ) {
+        if (!uiState.canManagePocketEpisodes || uiState.isPocketActionBusy) return
+        val mac = uiState.selectedMac.ifBlank { return }
+        if (!lastTunnelConnected) return
+        updateOnMain { it.copy(isPocketActionBusy = true) }
+        ioExecutor.execute {
+            try {
+                rpc.mutatePocketUpNext(
+                    mac = mac,
+                    op = op,
+                    ep = ep,
+                    dir = dir,
+                    confirm = confirm
+                )
+                val toast = when (op) {
+                    PocketUpNextOp.PLAY_NEXT -> appContext.getString(R.string.ctrl_toast_pocket_play_next)
+                    PocketUpNextOp.PLAY_LAST -> appContext.getString(R.string.ctrl_toast_pocket_play_last)
+                    PocketUpNextOp.REMOVE -> appContext.getString(R.string.ctrl_toast_pocket_removed_queue)
+                    PocketUpNextOp.CLEAR -> appContext.getString(R.string.ctrl_toast_pocket_cleared_queue)
+                    else -> null
+                }
+                val refreshedUpNext = if (uiState.pocketTab == "up_next") {
+                    runCatching { rpc.fetchPocketEpisodes(mac, "up_next") }.getOrNull()
+                } else {
+                    null
+                }
+                updateOnMain { cur ->
+                    cur.copy(
+                        pocketEpisodes = if (cur.pocketTab == "up_next" && refreshedUpNext != null) {
+                            refreshedUpNext
+                        } else if (cur.pocketTab == "up_next" && op == PocketUpNextOp.CLEAR) {
+                            emptyList()
+                        } else {
+                            cur.pocketEpisodes
+                        },
+                        isPocketActionBusy = false,
+                        toastMessage = toast ?: cur.toastMessage
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    cur.copy(
+                        isPocketActionBusy = false,
+                        toastMessage = errMsg
+                    )
+                }
+            }
+        }
+    }
+
+    fun setPocketEpisodeState(
+        ep: PocketEpisode,
+        played: Boolean? = null,
+        starred: Boolean? = null,
+        archived: Boolean? = null
+    ) {
+        if (!uiState.canManagePocketEpisodes || uiState.isPocketActionBusy) return
+        val mac = uiState.selectedMac.ifBlank { return }
+        if (!lastTunnelConnected) return
+        updateOnMain { it.copy(isPocketActionBusy = true) }
+        ioExecutor.execute {
+            try {
+                val res = rpc.setPocketEpisodeState(
+                    mac = mac,
+                    podcastUuid = ep.podcastUuid,
+                    episodeUuid = ep.uuid,
+                    played = played,
+                    starred = starred,
+                    archived = archived,
+                    durationSec = ep.durationSec
+                )
+                val toast = when {
+                    played == true -> appContext.getString(R.string.ctrl_toast_pocket_marked_played)
+                    played == false -> appContext.getString(R.string.ctrl_toast_pocket_marked_unplayed)
+                    starred == true -> appContext.getString(R.string.ctrl_toast_pocket_starred)
+                    starred == false -> appContext.getString(R.string.ctrl_toast_pocket_unstarred)
+                    archived == true -> appContext.getString(R.string.ctrl_toast_pocket_archived)
+                    archived == false -> appContext.getString(R.string.ctrl_toast_pocket_unarchived)
+                    else -> null
+                }
+                fun patchEpisode(item: PocketEpisode): PocketEpisode =
+                    if (item.uuid == ep.uuid) {
+                        item.copy(
+                            status = if (res.status > 0) res.status else item.status,
+                            posSec = res.posSec,
+                            starred = res.starred,
+                            archived = res.archived
+                        )
+                    } else {
+                        item
+                    }
+
+                updateOnMain { cur ->
+                    val nextSelected = cur.selectedPocketEpisode?.let(::patchEpisode)
+                    val nextDetails = cur.pocketEpisodeDetails?.let { d ->
+                        if (d.uuid == ep.uuid) {
+                            d.copy(
+                                status = if (res.status > 0) res.status else d.status,
+                                posSec = res.posSec,
+                                starred = res.starred,
+                                archived = res.archived
+                            )
+                        } else {
+                            d
+                        }
+                    }
+                    val nextPodcastDetail = cur.pocketPodcastDetail?.let { d ->
+                        val patchedEps = d.episodes.map(::patchEpisode).let { list ->
+                            if (!cur.pocketPodcastIncludeArchived && archived == true) {
+                                list.filterNot { it.uuid == ep.uuid }
+                            } else {
+                                list
+                            }
+                        }
+                        d.copy(episodes = patchedEps)
+                    }
+                    val nextTabEps = cur.pocketEpisodes.map(::patchEpisode).let { list ->
+                        if ((cur.pocketTab == "up_next" || cur.pocketTab == "in_progress") &&
+                            (played == true || archived == true)
+                        ) {
+                            list.filterNot { it.uuid == ep.uuid }
+                        } else {
+                            list
+                        }
+                    }
+                    val nextSearch = cur.pocketSearchResults?.let { s ->
+                        s.copy(episodes = s.episodes.map(::patchEpisode))
+                    }
+                    cur.copy(
+                        selectedPocketEpisode = nextSelected,
+                        pocketEpisodeDetails = nextDetails,
+                        pocketPodcastDetail = nextPodcastDetail,
+                        pocketSubEpisodes = nextPodcastDetail?.episodes ?: cur.pocketSubEpisodes.map(::patchEpisode),
+                        pocketEpisodes = nextTabEps,
+                        pocketSearchResults = nextSearch,
+                        isPocketActionBusy = false,
+                        toastMessage = toast ?: cur.toastMessage
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain { cur ->
+                    cur.copy(
+                        isPocketActionBusy = false,
+                        toastMessage = errMsg
                     )
                 }
             }
@@ -1729,14 +2137,24 @@ class RoonController(
 
     private fun loadPocketDiscoverInternal(region: String?, saveRegion: Boolean) {
         val mac = uiState.selectedMac.ifBlank { return }
-        val index = runCatching {
-            rpc.fetchPocketDiscover(mac = mac, region = region, saveRegion = saveRegion)
-        }.getOrNull()
-        updateOnMain { cur ->
-            cur.copy(
-                pocketDiscoverIndex = index ?: cur.pocketDiscoverIndex,
-                isPocketDiscoverLoading = false
-            )
+        updateOnMain { it.copy(pocketDiscoverError = null) }
+        try {
+            val index = rpc.fetchPocketDiscover(mac = mac, region = region, saveRegion = saveRegion)
+            updateOnMain { cur ->
+                cur.copy(
+                    pocketDiscoverIndex = index,
+                    isPocketDiscoverLoading = false,
+                    pocketDiscoverError = null
+                )
+            }
+        } catch (e: Throwable) {
+            val errMsg = pocketErrorMessage(e)
+            updateOnMain { cur ->
+                cur.copy(
+                    isPocketDiscoverLoading = false,
+                    pocketDiscoverError = errMsg
+                )
+            }
         }
     }
 
@@ -1757,8 +2175,10 @@ class RoonController(
                     pocketPodcastDetail = null,
                     pocketPodcastQuery = "",
                     pocketPodcastSort = PocketSortOrder.NEWEST,
+                    pocketPodcastIncludeArchived = false,
                     isPocketPodcastLoading = false,
-                    isPocketPodcastLoadingMore = false
+                    isPocketPodcastLoadingMore = false,
+                    pocketPodcastError = null
                 )
             }
             return true
@@ -1770,7 +2190,8 @@ class RoonController(
                     pocketDiscoverListTitle = "",
                     pocketDiscoverListPage = null,
                     isPocketDiscoverListLoading = false,
-                    isPocketDiscoverListLoadingMore = false
+                    isPocketDiscoverListLoadingMore = false,
+                    pocketDiscoverListError = null
                 )
             }
             return true
@@ -3009,15 +3430,25 @@ class RoonController(
                 activePocketAccountId = cleanAcc,
                 needsPocketAccountSelection = cleanAcc.isEmpty(),
                 pocketRightsAllowed = false,
+                pocketError = null,
                 pocketSearchActive = false,
                 pocketSearchQuery = "",
                 pocketSearchResults = null,
+                pocketSearchError = null,
                 pocketDiscoverIndex = null,
+                pocketDiscoverError = null,
                 pocketDiscoverListSourceId = null,
                 pocketDiscoverListTitle = "",
                 pocketDiscoverListPage = null,
+                pocketDiscoverListError = null,
                 pocketPodcastDetail = null,
-                pocketPodcastQuery = ""
+                pocketPodcastQuery = "",
+                pocketPodcastIncludeArchived = false,
+                pocketPodcastError = null,
+                selectedPocketEpisode = null,
+                pocketEpisodeDetails = null,
+                pocketEpisodeDetailError = null,
+                isPocketEpisodeDetailLoading = false
             )
         }
         if (!lastTunnelConnected) return
@@ -3078,40 +3509,60 @@ class RoonController(
         }
         if (effectiveTab == "discover") {
             if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketDiscoverIndex != null) return
-            updateOnMain { it.copy(isPocketDiscoverLoading = true, isPocketLoading = false) }
-            val index = runCatching { rpc.fetchPocketDiscover(mac = mac) }.getOrNull()
-            if (index != null) {
+            updateOnMain { it.copy(isPocketDiscoverLoading = true, isPocketLoading = false, pocketDiscoverError = null) }
+            try {
+                val index = rpc.fetchPocketDiscover(mac = mac)
                 pocketLoadedForMac = mac
-            }
-            updateOnMain {
-                it.copy(
-                    pocketDiscoverIndex = index ?: it.pocketDiscoverIndex,
-                    isPocketDiscoverLoading = false,
-                    isPocketLoading = false
-                )
+                updateOnMain {
+                    it.copy(
+                        pocketDiscoverIndex = index,
+                        isPocketDiscoverLoading = false,
+                        isPocketLoading = false,
+                        pocketDiscoverError = null
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain {
+                    it.copy(
+                        isPocketDiscoverLoading = false,
+                        isPocketLoading = false,
+                        pocketDiscoverError = errMsg
+                    )
+                }
             }
             return
         }
         if (effectiveTab == "subs") {
             if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketSubscriptions.isNotEmpty()) return
-            updateOnMain { it.copy(isPocketLoading = true) }
-            val subs = runCatching { rpc.fetchPocketSubscriptions(mac) }.getOrNull()
-            if (subs != null) {
+            updateOnMain { it.copy(isPocketLoading = true, pocketError = null) }
+            try {
+                val subs = rpc.fetchPocketSubscriptions(mac)
                 pocketLoadedForMac = mac
-            }
-            updateOnMain {
-                it.copy(pocketSubscriptions = subs ?: it.pocketSubscriptions, isPocketLoading = false)
+                updateOnMain {
+                    it.copy(pocketSubscriptions = subs, isPocketLoading = false, pocketError = null)
+                }
+            } catch (e: Throwable) {
+                val errMsg = pocketErrorMessage(e)
+                updateOnMain {
+                    it.copy(isPocketLoading = false, pocketError = errMsg)
+                }
             }
             return
         }
         if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketEpisodes.isNotEmpty()) return
-        updateOnMain { it.copy(isPocketLoading = true) }
-        val eps = runCatching { rpc.fetchPocketEpisodes(mac, effectiveTab) }.getOrNull()
-        if (eps != null) {
+        updateOnMain { it.copy(isPocketLoading = true, pocketError = null) }
+        try {
+            val eps = rpc.fetchPocketEpisodes(mac, effectiveTab)
             pocketLoadedForMac = mac
-        }
-        updateOnMain {
-            it.copy(pocketEpisodes = eps ?: it.pocketEpisodes, isPocketLoading = false)
+            updateOnMain {
+                it.copy(pocketEpisodes = eps, isPocketLoading = false, pocketError = null)
+            }
+        } catch (e: Throwable) {
+            val errMsg = pocketErrorMessage(e)
+            updateOnMain {
+                it.copy(isPocketLoading = false, pocketError = errMsg)
+            }
         }
     }
 
