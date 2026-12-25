@@ -47,7 +47,7 @@ class KeyManager(
 
         if (existingEnc != null || existingPub != null) {
             if (existingEnc == null || existingPub == null) {
-                throw IllegalStateException("Ufullstendig nøkkellager: både kryptert privatnøkkel og offentlig nøkkel må finnes.")
+                throw IllegalStateException(CoreStrings.provider.keyStoreIncomplete())
             }
             // Verifiser integritet / dekryptering ved lasting (kaster exception ved manipulering)
             val decrypted = cipher.decrypt(existingEnc)
@@ -87,7 +87,7 @@ class KeyManager(
     @Synchronized
     fun loadDecryptedPrivateKey(): ByteArray {
         val enc = storage.readEncryptedPrivateKey()
-            ?: throw IllegalStateException("Ingen lagret Ed25519-privatnøkkel funnet.")
+            ?: throw IllegalStateException(CoreStrings.provider.noSavedPrivateKey())
         return cipher.decrypt(enc)
     }
 
@@ -149,7 +149,7 @@ class KeyManager(
 
         private fun readSshString(dis: DataInputStream): ByteArray {
             val len = dis.readInt()
-            require(len in 0..65536) { "Ugyldig SSH-strenglengde: $len" }
+            require(len in 0..65536) { CoreStrings.provider.invalidSshStringLength(len) }
             return ByteArray(len).also { dis.readFully(it) }
         }
 
@@ -171,11 +171,11 @@ class KeyManager(
         fun normalizeOpenSshEd25519(rawPublicKey: String): String {
             val tokens = rawPublicKey.trim().split(Regex("\\s+"))
             require(tokens.size >= 2 && tokens[0] == "ssh-ed25519") {
-                "Ugyldig OpenSSH Ed25519 offentlig nøkkel"
+                CoreStrings.provider.invalidOpenSshEd25519PublicKey()
             }
             val normalized = "${tokens[0]} ${tokens[1]}"
             require(OPENSSH_ED25519_REGEX.matches(normalized)) {
-                "Offentlig Ed25519-nøkkel oppfyller ikke strengt format"
+                CoreStrings.provider.ed25519PublicKeyFormatInvalid()
             }
             decodeKeyBlob(normalized)
             return normalized
@@ -183,14 +183,14 @@ class KeyManager(
 
         fun decodeKeyBlob(openSshPublicKey: String): Pair<String, ByteArray> {
             val tokens = openSshPublicKey.trim().split(Regex("\\s+"))
-            require(tokens.size >= 2) { "Mangler nøkkeltype eller Base64-blob" }
+            require(tokens.size >= 2) { CoreStrings.provider.missingKeyTypeOrBase64Blob() }
             val keyType = tokens[0]
             val blob = try {
                 Base64.getDecoder().decode(tokens[1])
             } catch (e: IllegalArgumentException) {
-                throw IllegalArgumentException("Ugyldig Base64 i offentlig nøkkel", e)
+                throw IllegalArgumentException(CoreStrings.provider.invalidBase64InPublicKey(), e)
             }
-            require(blob.isNotEmpty()) { "Tom nøkkel-blob" }
+            require(blob.isNotEmpty()) { CoreStrings.provider.emptyKeyBlob() }
             return keyType to blob
         }
 
@@ -200,7 +200,7 @@ class KeyManager(
          */
         fun deriveVirtualMac(openSshPublicKey: String): String {
             val (keyType, blob) = decodeKeyBlob(openSshPublicKey)
-            require(keyType == "ssh-ed25519") { "Forventet ssh-ed25519, fikk $keyType" }
+            require(keyType == "ssh-ed25519") { CoreStrings.provider.expectedSshEd25519KeyType(keyType) }
             val hash = MessageDigest.getInstance("SHA-256").digest(blob)
             return String.format(
                 Locale.US,

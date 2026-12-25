@@ -186,17 +186,17 @@ class DefaultJschSessionFactory : SshSessionFactory {
             val msg = e.message?.lowercase().orEmpty()
             if (msg.contains("auth fail") || msg.contains("userauth")) {
                 throw SshAuthFailedException(
-                    "SSH-autentisering avvist (Auth fail). Nøkkelen kan være sperret eller slettet på serveren.",
+                    CoreStrings.provider.sshAuthFailed(),
                     e
                 )
             }
             if (msg.contains("hostkey") || msg.contains("unknownhostkey") || msg.contains("reject hostkey")) {
                 throw HostKeyMismatchException(
-                    "Serverens SSH-vertsnøkkel stemmer ikke med pinned serverKey for ${endpoint}.",
+                    CoreStrings.provider.hostKeyMismatch(endpoint.toString()),
                     e
                 )
             }
-            throw IOException("SSH-tilkobling mot $endpoint feilet: ${e.message}", e)
+            throw IOException(CoreStrings.provider.sshConnectFailed(endpoint.toString(), e.message.orEmpty()), e)
         }
 
         val monitorStop = AtomicBoolean(false)
@@ -638,10 +638,10 @@ class SshTunnelManager(
                 router.setMode(RouteMode.Connecting())
             }
         } catch (e: RouterBindException) {
-            updateState(TunnelState.PortConflict(e.port, e.message ?: "Port ${e.port} er opptatt"))
+            updateState(TunnelState.PortConflict(e.port, e.message ?: CoreStrings.provider.portBusy(e.port)))
             return
         } catch (e: Throwable) {
-            updateState(TunnelState.Error("Klarte ikke starte lokal ruter: ${e.message}"))
+            updateState(TunnelState.Error(CoreStrings.provider.localRouterStartFailed(e.message.orEmpty())))
             return
         }
 
@@ -659,7 +659,7 @@ class SshTunnelManager(
             profile.sshUser.isNullOrBlank() || profile.serverKey.isNullOrBlank()
         ) {
             router.setMode(RouteMode.Disconnected)
-            scheduleBackoff(epoch, "Fikk ikke kontakt med Lyrion på LAN (${profile.lanHost}:${profile.lanHttpPort})")
+            scheduleBackoff(epoch, CoreStrings.provider.lanUnreachable(profile.lanHost, profile.lanHttpPort))
             return
         }
 
@@ -669,12 +669,12 @@ class SshTunnelManager(
             identity = keyManager.getOrCreateIdentity()
             privBytes = keyManager.loadDecryptedPrivateKey()
         } catch (e: Throwable) {
-            updateState(TunnelState.Error("Krypto/nøkkelfeil: ${e.message}"))
+            updateState(TunnelState.Error(CoreStrings.provider.cryptoKeyError(e.message.orEmpty())))
             return
         }
 
         val attemptNumber = backoffAttempt.get() + 1
-        var lastError = "Ingen SSH-endepunkter svarte"
+        var lastError = CoreStrings.provider.noSshEndpointsResponded()
         try {
             for (endpoint in profile.ute) {
                 if (epoch != connectingEpoch.get()) return
@@ -731,7 +731,7 @@ class SshTunnelManager(
                     updateState(TunnelState.HostKeyMismatch(endpointStr, e.message ?: "Host key mismatch"))
                     return
                 } catch (e: Throwable) {
-                    lastError = e.message ?: "Tilkobling mot $endpointStr feilet"
+                    lastError = e.message ?: CoreStrings.provider.endpointConnectFailed(endpointStr)
                 }
             }
         } finally {
@@ -801,7 +801,7 @@ class SshTunnelManager(
                 triggerConnectAttempt()
             } else {
                 router.setMode(RouteMode.Disconnected)
-                scheduleBackoff(epoch, "SSH-forbindelse brutt")
+                scheduleBackoff(epoch, CoreStrings.provider.sshConnectionDropped())
             }
         } else {
             router.setMode(RouteMode.Disconnected)

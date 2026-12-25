@@ -1,5 +1,8 @@
 package no.trm.mobil.lyrion
 
+import android.content.Context
+import androidx.annotation.StringRes
+import no.trm.mobil.R
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -29,10 +32,10 @@ data class QueueTrackItem(
 )
 
 /** Spill nå, spill neste (etter låten som spiller) eller legg sist i køen. */
-enum class QueueMode(val label: String, val playlistControlCmd: String, val xmlCmd: String) {
-    PLAY("Spill", "load", "play"),
-    NEXT("Spill neste", "insert", "insert"),
-    END("Legg i kø", "add", "add")
+enum class QueueMode(@StringRes val labelRes: Int, val playlistControlCmd: String, val xmlCmd: String) {
+    PLAY(R.string.models_queue_play, "load", "play"),
+    NEXT(R.string.models_queue_play_next, "insert", "insert"),
+    END(R.string.models_queue_add, "add", "add")
 }
 
 data class AlbumTrack(
@@ -51,7 +54,7 @@ data class NowPlayingState(
     val power: Boolean = true,
     val volume: Int = 50,
     val maxVol: Int = 100,
-    val title: String = "Ingenting spilles",
+    val title: String = IDLE_TITLE_SENTINEL,
     val subtitle: String = "",
     val artist: String = "",
     val album: String = "",
@@ -78,7 +81,16 @@ data class NowPlayingState(
     val trackUrl: String = "",
     val bitrateLabel: String = "",
     val sampleRateLabel: String = ""
-)
+) {
+    companion object {
+        const val IDLE_TITLE_SENTINEL = "Ingenting spilles"
+
+        fun isIdleTitle(raw: String?): Boolean {
+            val clean = raw?.trim().orEmpty()
+            return clean.isEmpty() || clean == IDLE_TITLE_SENTINEL
+        }
+    }
+}
 
 data class TrackTechMeta(
     val bitrateLabel: String = "",
@@ -190,10 +202,10 @@ data class NrkSearchHit(
     val imagePath: String? = null
 )
 
-enum class LibrarySourceScope(val label: String, val searchHintLabel: String) {
-    TIDAL_ONLY("Kun TIDAL", "TIDAL"),
-    LOCAL_ONLY("Kun lokalt", "lokalt"),
-    ALL("Alle", "TIDAL + lokalt")
+enum class LibrarySourceScope(@StringRes val labelRes: Int, @StringRes val searchHintRes: Int) {
+    TIDAL_ONLY(R.string.models_scope_tidal_only, R.string.models_scope_hint_tidal),
+    LOCAL_ONLY(R.string.models_scope_local_only, R.string.models_scope_hint_local),
+    ALL(R.string.models_scope_all, R.string.models_scope_hint_all)
 }
 
 data class AlbumSummary(
@@ -310,7 +322,7 @@ object RoonListenLaterMatcher {
         for (c in candidates) {
             if (c.id.isBlank()) continue
             val cName = c.name.trim()
-            if (cName.startsWith("Alle ", ignoreCase = true) && cName.endsWith("→")) continue
+            if ((cName.startsWith("Alle ", ignoreCase = true) || cName.startsWith("All ", ignoreCase = true)) && cName.endsWith("→")) continue
             val cSub = c.subtitle.trim()
             if (LyrionFormatters.isProtectedAlarmMedia(title = cName, album = cSub)) continue
 
@@ -364,6 +376,28 @@ object RoonListenLaterMatcher {
             }
         }
         return bestItem
+    }
+}
+
+object LyrionModelStrings {
+    @Volatile
+    var remainingFormatter: (hours: Int, minutes: Int, underOneMin: Boolean) -> String = { h, m, under ->
+        when {
+            under -> "< 1m left"
+            h > 0 -> "${h}h ${m}m left"
+            else -> "${m}m left"
+        }
+    }
+
+    fun install(context: Context) {
+        val app = context.applicationContext
+        remainingFormatter = { h, m, under ->
+            when {
+                under -> app.getString(R.string.models_remaining_under_min)
+                h > 0 -> app.getString(R.string.models_remaining_hm, h, m)
+                else -> app.getString(R.string.models_remaining_m, m)
+            }
+        }
     }
 }
 
@@ -454,7 +488,14 @@ object LyrionFormatters {
         if ((k == "app" || k == "lms_app") && r in setOf("alarm", "roon", "sleep", "sovetimer")) {
             return true
         }
-        if (k == "app" && (n.startsWith("vekkerklokke") || n.startsWith("sovetimer") || n.startsWith("roon"))) {
+        if (k == "app" && (
+                n.startsWith("vekkerklokke") ||
+                n.startsWith("alarm clock") ||
+                n.startsWith("sovetimer") ||
+                n.startsWith("sleep timer") ||
+                n.startsWith("roon")
+            )
+        ) {
             return true
         }
         return false
@@ -470,7 +511,9 @@ object LyrionFormatters {
         val al = album.trim().lowercase()
         val ar = artist.trim().lowercase()
         val u = url.trim().lowercase()
-        if (t.contains("vekkerklokke") || al.contains("vekkerklokke") || u.contains("vekkerklokke")) {
+        if (t.contains("vekkerklokke") || al.contains("vekkerklokke") || u.contains("vekkerklokke") ||
+            t.contains("alarm clock") || al.contains("alarm clock") || u.contains("alarm clock")
+        ) {
             return true
         }
         if (u.contains("/vekkerklokkelyder/")) {
@@ -484,7 +527,7 @@ object LyrionFormatters {
 
     fun isEmptyOrPlaceholderAlbumTitle(title: String?): Boolean {
         val clean = title?.trim()?.lowercase().orEmpty()
-        return clean.isEmpty() || clean in setOf("ukjent album", "no album", "ingen album", "-")
+        return clean.isEmpty() || clean in setOf("ukjent album", "unknown album", "no album", "ingen album", "-")
     }
 
     val NORWEGIAN_INDEX_LETTERS = listOf(
@@ -708,11 +751,7 @@ object LyrionFormatters {
         val remMin = ((durationSec - posSec).coerceAtLeast(0)) / 60
         val h = remMin / 60
         val m = remMin % 60
-        return when {
-            h > 0 -> "${h}t ${m}m igjen"
-            m > 0 -> "${m}m igjen"
-            else -> "< 1m igjen"
-        }
+        return LyrionModelStrings.remainingFormatter(h, m, remMin <= 0)
     }
 
     fun findCurrentChapter(chapters: List<ChapterItem>, posSec: Int): ChapterItem? {

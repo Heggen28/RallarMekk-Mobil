@@ -10,10 +10,10 @@ data class SshEndpoint(
 ) {
     init {
         require(host.isNotBlank() && !host.any { it.isWhitespace() }) {
-            "Ugyldig vert i endepunkt: $host"
+            CoreStrings.provider.invalidEndpointHost(host)
         }
         require(port in 1..65535) {
-            "Ugyldig port i endepunkt: $port"
+            CoreStrings.provider.invalidEndpointPort(port)
         }
     }
 
@@ -31,7 +31,7 @@ enum class GrantedMode(val wireValue: String) {
         fun fromWire(value: String): GrantedMode = when (value.trim()) {
             "9000" -> MODE_9000
             "3483+9000" -> MODE_3483_9000
-            else -> throw IllegalArgumentException("Ukjent tilgangsmodus: $value")
+            else -> throw IllegalArgumentException(CoreStrings.provider.unknownGrantedMode(value))
         }
     }
 }
@@ -116,11 +116,11 @@ object QrContract {
         val obj = try {
             JSONObject(rawJson.trim())
         } catch (e: JSONException) {
-            throw IllegalArgumentException("Ugyldig QR-JSON-format", e)
+            throw IllegalArgumentException(CoreStrings.provider.invalidQrJsonFormat(), e)
         }
 
         val version = obj.optInt("v", -1)
-        require(version == 1) { "Ikke-støttet QR-versjon: $version (forventet 1)" }
+        require(version == 1) { CoreStrings.provider.unsupportedQrVersion(version) }
 
         val lanHost = validateHost(obj.optString("lanHost", ""))
         val lanHttpPort = validatePort(obj.optInt("lanHttpPort", -1), "lanHttpPort")
@@ -128,7 +128,7 @@ object QrContract {
         val lanSshPort = validatePort(obj.optInt("lanSshPort", -1), "lanSshPort")
 
         val uteJson = obj.optJSONArray("ute")
-            ?: throw IllegalArgumentException("Mangler 'ute'-liste i QR-data")
+            ?: throw IllegalArgumentException(CoreStrings.provider.missingUteListInQr())
         val uteList = ArrayList<SshEndpoint>(uteJson.length())
         for (i in 0 until uteJson.length()) {
             val item = uteJson.optString(i, "")
@@ -136,15 +136,15 @@ object QrContract {
                 uteList.add(parseEndpoint(item))
             }
         }
-        require(uteList.isNotEmpty()) { "Minst én gyldig SSH-adresse i 'ute' kreves" }
+        require(uteList.isNotEmpty()) { CoreStrings.provider.minOneValidSshAddressRequired() }
 
         val serverKey = KeyManager.normalizeOpenSshEd25519(obj.optString("serverKey", ""))
         val serverUuid = obj.optString("serverUuid", "").trim()
-        require(serverUuid.isNotEmpty()) { "Mangler 'serverUuid' i QR-data" }
+        require(serverUuid.isNotEmpty()) { CoreStrings.provider.missingServerUuidInQr() }
 
         val token = obj.optString("token", "").trim()
         require(token.length >= 8 && !token.any { it.isWhitespace() }) {
-            "Ugyldig eller manglende engangstoken i QR-data"
+            CoreStrings.provider.invalidOrMissingOneTimeToken()
         }
 
         return QrPayload(
@@ -163,7 +163,7 @@ object QrContract {
     fun validateIpv6Host(rawHost: String): String {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]")
         require(host.isNotEmpty() && host.count { it == ':' } >= 2 && IPV6_REGEX.matches(host) && !host.contains(":::")) {
-            "Ugyldig IPv6-adresse: '$rawHost'"
+            CoreStrings.provider.invalidIpv6Address(rawHost)
         }
         return host
     }
@@ -172,45 +172,45 @@ object QrContract {
         val trimmed = rawHost.trim()
         if (trimmed.contains(':')) {
             require(allowIpv6) {
-                "Ugyldig vertsnavn eller IPv4-adresse: '$rawHost'"
+                CoreStrings.provider.invalidHostOrIpv4(rawHost)
             }
             return validateIpv6Host(trimmed)
         }
         require(trimmed.isNotEmpty() && HOST_REGEX.matches(trimmed)) {
-            "Ugyldig vertsnavn eller IP-adresse: '$rawHost'"
+            CoreStrings.provider.invalidHostOrIp(rawHost)
         }
         return trimmed
     }
 
     fun validatePort(port: Int, fieldName: String): Int {
-        require(port in 1..65535) { "Ugyldig port for $fieldName: $port" }
+        require(port in 1..65535) { CoreStrings.provider.invalidPortForField(fieldName, port) }
         return port
     }
 
     fun parseEndpoint(raw: String): SshEndpoint {
         val trimmed = raw.trim()
-        require(trimmed.isNotEmpty()) { "Tomt SSH-endepunkt" }
+        require(trimmed.isNotEmpty()) { CoreStrings.provider.emptySshEndpoint() }
         val host: String
         val portStr: String
         val validatedHost: String
         if (trimmed.startsWith("[")) {
             val closeIdx = trimmed.indexOf("]:")
-            require(closeIdx > 1) { "Ugyldig IPv6-endepunkt: '$raw'" }
+            require(closeIdx > 1) { CoreStrings.provider.invalidIpv6Endpoint(raw) }
             host = trimmed.substring(1, closeIdx)
             portStr = trimmed.substring(closeIdx + 2)
             validatedHost = validateIpv6Host(host)
         } else {
             val colonIdx = trimmed.lastIndexOf(':')
             require(colonIdx > 0 && colonIdx < trimmed.length - 1) {
-                "Endepunkt må være på formen vert:port ('$raw')"
+                CoreStrings.provider.endpointFormatHostPort(raw)
             }
             host = trimmed.substring(0, colonIdx)
             portStr = trimmed.substring(colonIdx + 1)
-            require(!host.contains(':')) { "IPv6-adresse må stå i hakeparentes: '$raw'" }
+            require(!host.contains(':')) { CoreStrings.provider.ipv6MustUseBrackets(raw) }
             validatedHost = validateHost(host, allowIpv6 = false)
         }
         val port = portStr.toIntOrNull()
-            ?: throw IllegalArgumentException("Ugyldig porttall i endepunkt: '$raw'")
+            ?: throw IllegalArgumentException(CoreStrings.provider.invalidPortNumberInEndpoint(raw))
         return SshEndpoint(validatedHost, validatePort(port, "ute.port"))
     }
 
@@ -242,25 +242,30 @@ object QrContract {
         val root = try {
             JSONObject(rawJson)
         } catch (e: JSONException) {
-            return RegistrationResponse(false, null, null, "Ugyldig JSON-svar fra server: ${e.message}")
+            return RegistrationResponse(
+                false,
+                null,
+                null,
+                CoreStrings.provider.invalidJsonResponseFromServer(e.message.orEmpty())
+            )
         }
         if (root.has("error") && !root.isNull("error")) {
             val errObj = root.opt("error")
-            return RegistrationResponse(false, null, null, "JSON-RPC feil: $errObj")
+            return RegistrationResponse(false, null, null, CoreStrings.provider.jsonRpcError(errObj.toString()))
         }
         val result = root.optJSONObject("result")
-            ?: return RegistrationResponse(false, null, null, "Mangler 'result' i registreringssvar")
+            ?: return RegistrationResponse(false, null, null, CoreStrings.provider.missingResultInRegisterResponse())
 
         val okVal = result.optInt("ok", 0) == 1 || result.optBoolean("ok", false)
         if (!okVal) {
-            val err = result.optString("error", "Registrering avvist av server")
+            val err = result.optString("error", CoreStrings.provider.registrationRejectedByServer())
             return RegistrationResponse(false, null, null, err)
         }
 
         val sshUser = result.optString("sshUser", "").trim()
         val modeStr = result.optString("grantedMode", "").trim()
         if (sshUser.isEmpty() || modeStr.isEmpty()) {
-            return RegistrationResponse(false, null, null, "Ufullstendig registreringssvar fra server")
+            return RegistrationResponse(false, null, null, CoreStrings.provider.incompleteRegisterResponse())
         }
         val grantedMode = try {
             GrantedMode.fromWire(modeStr)

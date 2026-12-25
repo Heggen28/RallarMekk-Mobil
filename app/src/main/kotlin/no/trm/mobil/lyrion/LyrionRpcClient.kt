@@ -1,6 +1,8 @@
 package no.trm.mobil.lyrion
 
+import android.content.Context
 import android.content.SharedPreferences
+import no.trm.mobil.R
 import no.trm.mobil.core.LocalRouter
 import no.trm.mobil.player.PersistedPhonePlayback
 import org.json.JSONArray
@@ -11,6 +13,100 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+
+/** Localized user-visible strings used by [LyrionRpcClient] and [LyrionResumePlanner]. */
+interface LyrionRpcMessages {
+    fun fallbackPodcast(): String
+    fun fallbackResumePlayback(): String
+    fun errorJsonRpc(): String
+    fun fallbackTile(): String
+    fun viaLocalLibrary(): String
+    fun viaLibrary(): String
+    fun errorNotFoundInTidal(title: String): String
+    fun fallbackPlayback(): String
+    fun nrkPodcasts(): String
+    fun fallbackAudiobook(): String
+    fun fallbackEpisode(): String
+    fun fallbackTrackNumbered(number: Int): String
+    fun fallbackTrack(): String
+    fun errorAlarmBlocked(): String
+    fun errorEmptyAlbum(): String
+    fun errorAlarmBlockedAlbum(): String
+    fun fallbackItem(): String
+    fun searchCategoryArtist(): String
+    fun searchCategoryAlbum(): String
+    fun searchCategoryTrack(): String
+    fun searchAllInCategory(categoryLower: String): String
+    fun searchShowAllInCategory(): String
+    fun errorTouchOnlyUnsupported(): String
+    fun errorChoosePocketAccount(): String
+    fun fallbackChapterNumbered(number: Int): String
+}
+
+object DefaultEnglishLyrionRpcMessages : LyrionRpcMessages {
+    override fun fallbackPodcast(): String = "Podcast"
+    override fun fallbackResumePlayback(): String = "Resume playback"
+    override fun errorJsonRpc(): String = "JSON-RPC error"
+    override fun fallbackTile(): String = "Tile"
+    override fun viaLocalLibrary(): String = "local library"
+    override fun viaLibrary(): String = "the library"
+    override fun errorNotFoundInTidal(title: String): String = "Could not find \"$title\" directly in TIDAL"
+    override fun fallbackPlayback(): String = "Playback"
+    override fun nrkPodcasts(): String = "NRK Podcasts"
+    override fun fallbackAudiobook(): String = "Audiobook"
+    override fun fallbackEpisode(): String = "Episode"
+    override fun fallbackTrackNumbered(number: Int): String = "Track $number"
+    override fun fallbackTrack(): String = "Track"
+    override fun errorAlarmBlocked(): String = "Blocked: alarm clock audio cannot be played from the app"
+    override fun errorEmptyAlbum(): String = "Cannot play an empty or unavailable album"
+    override fun errorAlarmBlockedAlbum(): String = "Blocked: alarm clock audio can never be played from the app"
+    override fun fallbackItem(): String = "Item"
+    override fun searchCategoryArtist(): String = "Artist"
+    override fun searchCategoryAlbum(): String = "Album"
+    override fun searchCategoryTrack(): String = "Track"
+    override fun searchAllInCategory(categoryLower: String): String = "All $categoryLower →"
+    override fun searchShowAllInCategory(): String = "Show all results in this category"
+    override fun errorTouchOnlyUnsupported(): String = "This Touch feature is not supported on mobile"
+    override fun errorChoosePocketAccount(): String = "Choose a Pocket Casts account for this player in the RallarMekk app first"
+    override fun fallbackChapterNumbered(number: Int): String = "Part $number"
+}
+
+private class AndroidLyrionRpcMessages(private val appContext: Context) : LyrionRpcMessages {
+    override fun fallbackPodcast(): String = appContext.getString(R.string.rpc_fallback_podcast)
+    override fun fallbackResumePlayback(): String = appContext.getString(R.string.rpc_fallback_resume_playback)
+    override fun errorJsonRpc(): String = appContext.getString(R.string.rpc_error_json_rpc)
+    override fun fallbackTile(): String = appContext.getString(R.string.rpc_fallback_tile)
+    override fun viaLocalLibrary(): String = appContext.getString(R.string.rpc_via_local_library)
+    override fun viaLibrary(): String = appContext.getString(R.string.rpc_via_library)
+    override fun errorNotFoundInTidal(title: String): String = appContext.getString(R.string.rpc_error_not_found_in_tidal, title)
+    override fun fallbackPlayback(): String = appContext.getString(R.string.rpc_fallback_playback)
+    override fun nrkPodcasts(): String = appContext.getString(R.string.rpc_nrk_podcasts)
+    override fun fallbackAudiobook(): String = appContext.getString(R.string.rpc_fallback_audiobook)
+    override fun fallbackEpisode(): String = appContext.getString(R.string.rpc_fallback_episode)
+    override fun fallbackTrackNumbered(number: Int): String = appContext.getString(R.string.rpc_fallback_track_numbered, number)
+    override fun fallbackTrack(): String = appContext.getString(R.string.rpc_fallback_track)
+    override fun errorAlarmBlocked(): String = appContext.getString(R.string.rpc_error_alarm_blocked)
+    override fun errorEmptyAlbum(): String = appContext.getString(R.string.rpc_error_empty_album)
+    override fun errorAlarmBlockedAlbum(): String = appContext.getString(R.string.rpc_error_alarm_blocked_album)
+    override fun fallbackItem(): String = appContext.getString(R.string.rpc_fallback_item)
+    override fun searchCategoryArtist(): String = appContext.getString(R.string.rpc_search_cat_artist)
+    override fun searchCategoryAlbum(): String = appContext.getString(R.string.rpc_search_cat_album)
+    override fun searchCategoryTrack(): String = appContext.getString(R.string.rpc_search_cat_track)
+    override fun searchAllInCategory(categoryLower: String): String = appContext.getString(R.string.rpc_search_all_in_category, categoryLower)
+    override fun searchShowAllInCategory(): String = appContext.getString(R.string.rpc_search_show_all_category)
+    override fun errorTouchOnlyUnsupported(): String = appContext.getString(R.string.rpc_error_touch_only_unsupported)
+    override fun errorChoosePocketAccount(): String = appContext.getString(R.string.rpc_error_choose_pocket_account)
+    override fun fallbackChapterNumbered(number: Int): String = appContext.getString(R.string.rpc_fallback_chapter_numbered, number)
+}
+
+object LyrionRpcStrings {
+    @Volatile
+    var provider: LyrionRpcMessages = DefaultEnglishLyrionRpcMessages
+
+    fun install(context: Context) {
+        provider = AndroidLyrionRpcMessages(context.applicationContext ?: context)
+    }
+}
 
 sealed interface LyrionResumePlan {
     data object AlreadyPlaying : LyrionResumePlan
@@ -72,7 +168,7 @@ object LyrionResumePlanner {
                     PocketEpisode(
                         uuid = sessEpUuid.ifBlank { persistedPocketUuid },
                         podcastUuid = "",
-                        title = sessTitle.ifBlank { persistedTitle.ifBlank { "Podkast" } },
+                        title = sessTitle.ifBlank { persistedTitle.ifBlank { LyrionRpcStrings.provider.fallbackPodcast() } },
                         podcastTitle = sessSubtitle.ifBlank { persistedSubtitle.ifBlank { "Pocket Casts" } },
                         url = sessStreamUrl.ifBlank { persistedTrackUrl },
                         posSec = maxOf(sessPosSec, persistedPosSec).takeIf { it > 0 } ?: (fallbackSnapshot?.posSec ?: 0),
@@ -94,7 +190,7 @@ object LyrionResumePlanner {
                     PocketEpisode(
                         uuid = persistedPocketUuid,
                         podcastUuid = "",
-                        title = persistedTitle.ifBlank { "Podkast" },
+                        title = persistedTitle.ifBlank { LyrionRpcStrings.provider.fallbackPodcast() },
                         podcastTitle = persistedSubtitle.ifBlank { "Pocket Casts" },
                         url = persistedTrackUrl,
                         posSec = persistedPosSec.coerceAtLeast(0),
@@ -121,7 +217,7 @@ object LyrionResumePlanner {
             persistedTrackUrl.isNotBlank() ->
                 LyrionResumePlan.ReplayDirectUrl(
                     url = persistedTrackUrl,
-                    title = persistedTitle.ifBlank { "Fortsett avspilling" },
+                    title = persistedTitle.ifBlank { LyrionRpcStrings.provider.fallbackResumePlayback() },
                     restorePosSec = if (bestSavedPos > 3) bestSavedPos else 0
                 )
             else -> {
@@ -258,7 +354,7 @@ class LyrionRpcClient(
             }
             val root = JSONObject(text)
             if (root.has("error") && !root.isNull("error")) {
-                throw IOException(root.opt("error")?.toString() ?: "JSON-RPC feil")
+                throw IOException(root.opt("error")?.toString() ?: LyrionRpcStrings.provider.errorJsonRpc())
             }
             return root.optJSONObject("result") ?: JSONObject()
         } finally {
@@ -355,7 +451,7 @@ class LyrionRpcClient(
             val o = arr.optJSONObject(i) ?: continue
             val kind = o.optString("kind", "lms_fav")
             val ref = o.optString("ref", "")
-            val name = o.optString("name", "Flis")
+            val name = o.optString("name", LyrionRpcStrings.provider.fallbackTile())
             val url = o.optString("url", "")
             if (LyrionFormatters.isTouchOnlyUnsupportedTile(kind, ref, name)) continue
             if (LyrionFormatters.isProtectedAlarmMedia(title = name, url = url)) continue
@@ -483,7 +579,7 @@ class LyrionRpcClient(
             val localMatch = runCatching { findLibraryAlbum("", item.title, item.artist) }.getOrNull()
             if (localMatch != null) {
                 playAlbum(mac, localMatch.id)
-                return "lokalt bibliotek"
+                return LyrionRpcStrings.provider.viaLocalLibrary()
             }
         }
 
@@ -523,10 +619,10 @@ class LyrionRpcClient(
             val fallbackLocal = runCatching { findLibraryAlbum("", item.title, item.artist) }.getOrNull()
             if (fallbackLocal != null) {
                 playAlbum(mac, fallbackLocal.id)
-                return "biblioteket"
+                return LyrionRpcStrings.provider.viaLibrary()
             }
         }
-        throw IOException("Fant ikke «${item.title}» direkte i TIDAL")
+        throw IOException(LyrionRpcStrings.provider.errorNotFoundInTidal(item.title))
     }
 
     fun fetchPlayerSnapshot(mac: String, maxVol: Int): NowPlayingState {
@@ -646,7 +742,7 @@ class LyrionRpcClient(
                 ?: stArtwork
                 ?: fallbackLogo
                 ?: liveCoverFallback
-            val sessTitle = sess.optString("title").ifBlank { stTitle }.ifBlank { "Avspilling" }
+            val sessTitle = sess.optString("title").ifBlank { stTitle }.ifBlank { LyrionRpcStrings.provider.fallbackPlayback() }
             val sessSub = sess.optString("subtitle").ifBlank { stArtist }.ifBlank { stAlbum }
             return NowPlayingState(
                 mode = mode,
@@ -694,11 +790,11 @@ class LyrionRpcClient(
                 power = power,
                 volume = volume,
                 maxVol = maxVol,
-                title = stTitle.ifBlank { "NRK Podkast" },
+                title = stTitle.ifBlank { LyrionRpcStrings.provider.nrkPodcasts() },
                 subtitle = stArtist.ifBlank { nrkSlug.replace('_', ' ').replaceFirstChar { it.uppercase() } },
                 artist = stArtist.ifBlank { nrkSlug },
                 album = stAlbum.ifBlank { "NRK Radio" },
-                badge = "NRK Podkast",
+                badge = LyrionRpcStrings.provider.nrkPodcasts(),
                 source = "nrk_prog",
                 isLive = false,
                 channel = nrkSlug,
@@ -706,7 +802,7 @@ class LyrionRpcClient(
                 durationSec = st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt(),
                 artworkPath = primaryNrkArt,
                 fallbackArtworkPath = nrkLogo ?: liveCoverFallback,
-                audioFormatLabel = audioFormat.ifBlank { "NRK Podkast" },
+                audioFormatLabel = audioFormat.ifBlank { LyrionRpcStrings.provider.nrkPodcasts() },
                 queueIndex = if (queueTotal > 0) curIndex + 1 else 0,
                 queueTotal = queueTotal,
                 queueTracks = queueTracks,
@@ -723,7 +819,7 @@ class LyrionRpcClient(
             power = power,
             volume = volume,
             maxVol = maxVol,
-            title = stTitle.ifBlank { "Ingenting spilles" },
+            title = stTitle.ifBlank { NowPlayingState.IDLE_TITLE_SENTINEL },
             subtitle = subtitle,
             artist = stArtist,
             album = stAlbum,
@@ -764,7 +860,7 @@ class LyrionRpcClient(
             out.add(
                 StorytelBook(
                     id = o.opt("id")?.toString().orEmpty(),
-                    title = o.optString("title", "Lydbok"),
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackAudiobook()),
                     author = o.optString("author").ifBlank { o.optString("narrator", "Storytel") },
                     posSec = o.optInt("pos", 0),
                     durationSec = o.optInt("duration", 0),
@@ -880,7 +976,7 @@ class LyrionRpcClient(
                 PocketEpisode(
                     uuid = o.optString("uuid", ""),
                     podcastUuid = podUuid,
-                    title = o.optString("title", "Episode"),
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
                     podcastTitle = o.optString("podcast_title", "Pocket Casts"),
                     url = o.optString("url", ""),
                     posSec = o.optInt("pos", 0),
@@ -910,7 +1006,7 @@ class LyrionRpcClient(
             out.add(
                 PocketSubscription(
                     uuid = uuid,
-                    title = o.optString("title", "Podkast"),
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
                     author = o.optString("author", ""),
                     imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
                 )
@@ -938,7 +1034,7 @@ class LyrionRpcClient(
                 PocketEpisode(
                     uuid = o.optString("uuid", ""),
                     podcastUuid = puuid,
-                    title = o.optString("title", "Episode"),
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
                     podcastTitle = o.optString("podcast_title").ifBlank { podTitle },
                     url = o.optString("url", ""),
                     posSec = o.optInt("pos", 0),
@@ -1071,7 +1167,7 @@ class LyrionRpcClient(
                     NrkEpisode(
                         id = o.optString("id", ""),
                         podRef = o.optString("pod").ifBlank { seriesId },
-                        title = o.optString("title", "Episode"),
+                        title = o.optString("title", LyrionRpcStrings.provider.fallbackEpisode()),
                         subtitle = o.optString("subtitle", ""),
                         durationSec = o.optInt("duration", 0),
                         date = o.optString("date", ""),
@@ -1402,7 +1498,7 @@ class LyrionRpcClient(
         val out = mutableListOf<AlbumTrack>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val title = o.optString("title", "Spor ${i + 1}")
+            val title = o.optString("title", LyrionRpcStrings.provider.fallbackTrackNumbered(i + 1))
             val artist = o.optString("artist", "")
             val album = o.optString("album", "")
             val url = o.optString("url", "")
@@ -1533,7 +1629,7 @@ class LyrionRpcClient(
             }
         }
         if (LyrionFormatters.isProtectedAlarmMedia(tTitle, tAlbum, tArtist, tUrl)) {
-            throw IOException("Blokkert: vekkerklokkelyd kan ikke spilles fra appen")
+            throw IOException(LyrionRpcStrings.provider.errorAlarmBlocked())
         }
         call(mac, listOf("playlistcontrol", "cmd:load", "track_id:$trackId"))
     }
@@ -1542,7 +1638,7 @@ class LyrionRpcClient(
         val res = call("", listOf("titles", 0, 50, "album_id:$albumId", "tags:altdu"))
         val arr = res.optJSONArray("titles_loop")
         if (arr == null || arr.length() == 0) {
-            throw IOException("Kan ikke spille tomt eller utilgjengelig album")
+            throw IOException(LyrionRpcStrings.provider.errorEmptyAlbum())
         }
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -1551,7 +1647,7 @@ class LyrionRpcClient(
             val ar = o.optString("artist", "")
             val u = o.optString("url", "")
             if (LyrionFormatters.isProtectedAlarmMedia(title = t, album = al, artist = ar, url = u)) {
-                throw IOException("Blokkert: vekkerklokkelyd kan aldri spilles fra appen")
+                throw IOException(LyrionRpcStrings.provider.errorAlarmBlockedAlbum())
             }
         }
     }
@@ -1634,7 +1730,7 @@ class LyrionRpcClient(
         val out = mutableListOf<BrowserItem>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val rawName = o.optString("name").ifBlank { o.optString("title", "Element") }
+            val rawName = o.optString("name").ifBlank { o.optString("title", LyrionRpcStrings.provider.fallbackItem()) }
             val lines = rawName.split("\n")
             val title = lines.firstOrNull().orEmpty().trim().ifBlank { rawName }
             val sub = if (lines.size > 1) lines.drop(1).joinToString(" · ").trim() else o.optString("line2", "")
@@ -1717,9 +1813,9 @@ class LyrionRpcClient(
             }
         }
 
-        fetchCat(artistBucket, 3, "Artist")
-        fetchCat(albumBucket, 6, "Album")
-        fetchCat(trackBucket, 12, "Låt")
+        fetchCat(artistBucket, 3, LyrionRpcStrings.provider.searchCategoryArtist())
+        fetchCat(albumBucket, 6, LyrionRpcStrings.provider.searchCategoryAlbum())
+        fetchCat(trackBucket, 12, LyrionRpcStrings.provider.searchCategoryTrack())
 
         if (combined.isEmpty()) {
             val first = buckets.first()
@@ -1734,8 +1830,8 @@ class LyrionRpcClient(
         for (cat in footerBuckets) {
             combined.add(
                 cat.copy(
-                    name = "Alle ${cat.name.lowercase()} →",
-                    subtitle = "Vis alle treff i denne kategorien"
+                    name = LyrionRpcStrings.provider.searchAllInCategory(cat.name.lowercase()),
+                    subtitle = LyrionRpcStrings.provider.searchShowAllInCategory()
                 )
             )
         }
@@ -1748,10 +1844,10 @@ class LyrionRpcClient(
 
     fun playTile(mac: String, tile: BoardTile) {
         if (LyrionFormatters.isTouchOnlyUnsupportedTile(tile.kind, tile.ref, tile.name)) {
-            throw IOException("Denne Touch-funksjonen støttes ikke på mobil")
+            throw IOException(LyrionRpcStrings.provider.errorTouchOnlyUnsupported())
         }
         if (LyrionFormatters.isProtectedAlarmMedia(title = tile.name, album = tile.sub, url = tile.url)) {
-            throw IOException("Blokkert: vekkerklokkelyd kan ikke spilles fra appen")
+            throw IOException(LyrionRpcStrings.provider.errorAlarmBlocked())
         }
         when (tile.kind) {
             "resume_st" -> call(mac, listOf("trm", "st_play", "resume:1", "mac:$mac"), readTimeoutMs = 15_000)
@@ -1763,7 +1859,7 @@ class LyrionRpcClient(
             "resume_pc" -> {
                 val effAcc = tile.acc.ifBlank { resolvePocketAccount(mac) }
                 if (effAcc.isEmpty() && lastKnownPocketAccountCount > 1) {
-                    throw IOException("Velg Pocket Casts-konto for denne spilleren i RallarMekk-appen først")
+                    throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
                 }
                 val cmd = mutableListOf<Any>("trm", "pc_play", "resume:1")
                 if (effAcc.isNotEmpty()) cmd.add("acc:$effAcc")
@@ -1786,7 +1882,7 @@ class LyrionRpcClient(
     fun playPocketEpisode(mac: String, ep: PocketEpisode) {
         val acc = resolvePocketAccount(mac)
         if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
-            throw IOException("Velg Pocket Casts-konto for denne spilleren i RallarMekk-appen først")
+            throw IOException(LyrionRpcStrings.provider.errorChoosePocketAccount())
         }
         val cmd = mutableListOf<Any>(
             "trm", "pc_play",
@@ -1868,7 +1964,7 @@ class LyrionRpcClient(
                 PocketEpisode(
                     uuid = sess.optString("ep_uuid", ""),
                     podcastUuid = "",
-                    title = sess.optString("title", "Podkast"),
+                    title = sess.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
                     podcastTitle = sess.optString("subtitle", "Pocket Casts"),
                     url = curUrl,
                     posSec = pos,
@@ -1901,7 +1997,7 @@ class LyrionRpcClient(
                 val origIdx = o.optInt("playlist index", i)
                 val tId = o.optString("id", "").trim()
                 val tUrl = o.optString("url", "").trim()
-                val tTitle = o.optString("title", "Spor")
+                val tTitle = o.optString("title", LyrionRpcStrings.provider.fallbackTrack())
                 val tArtist = o.optString("artist", "")
                 val tAlbum = o.optString("album", "")
                 if (LyrionFormatters.isProtectedAlarmMedia(tTitle, tAlbum, tArtist, tUrl)) {
@@ -2102,7 +2198,7 @@ class LyrionRpcClient(
         for (i in 0 until loop.length()) {
             val o = loop.optJSONObject(i) ?: continue
             val idx = o.optInt("playlist index", i)
-            val title = o.optString("title", "Spor ${idx + 1}")
+            val title = o.optString("title", LyrionRpcStrings.provider.fallbackTrackNumbered(idx + 1))
             val artist = o.optString("artist").ifBlank { o.optString("albumartist", "") }
             val album = o.optString("album", "")
             val url = o.optString("url", "")
@@ -2205,7 +2301,7 @@ class LyrionRpcClient(
             val o = arr.optJSONObject(i) ?: continue
             list.add(
                 ChapterItem(
-                    title = o.optString("title", "Del ${i + 1}"),
+                    title = o.optString("title", LyrionRpcStrings.provider.fallbackChapterNumbered(i + 1)),
                     startSec = o.optInt("start", 0)
                 )
             )

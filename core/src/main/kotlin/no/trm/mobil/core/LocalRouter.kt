@@ -121,9 +121,12 @@ class JschChannelOpener(private val session: Session) : SshChannelOpener {
             } catch (_: Throwable) {
             }
             if (targetPort == LocalRouter.SLIM_PORT && isExplicitlyProhibited(e)) {
-                throw SlimPortBlockedException("Port 3483 er sperret på SSH-serveren", e)
+                throw SlimPortBlockedException(CoreStrings.provider.slimPortBlockedOnSshServer(), e)
             }
-            throw IOException("Klarte ikke åpne SSH direct-tcpip mot $targetHost:$targetPort: ${e.message}", e)
+            throw IOException(
+                CoreStrings.provider.sshDirectTcpIpFailed(targetHost, targetPort, e.message.orEmpty()),
+                e
+            )
         }
     }
 
@@ -267,7 +270,7 @@ class LocalRouter(
             }
             throw RouterBindException(
                 port = port,
-                message = "Port $port på $LOOPBACK_HOST er allerede i bruk (f.eks. av ConnectBot eller en annen tunnelapp). Lukk den andre appen og prøv igjen.",
+                message = CoreStrings.provider.portAlreadyInUse(port, LOOPBACK_HOST),
                 cause = e
             )
         } catch (e: IOException) {
@@ -693,7 +696,7 @@ class LocalRouter(
 
     private fun openUpstream(mode: RouteMode, isSlimPort: Boolean, originPort: Int): TunnelStream {
         return when (mode) {
-            is RouteMode.Disconnected, is RouteMode.Connecting -> throw IOException("Router er frakoblet")
+            is RouteMode.Disconnected, is RouteMode.Connecting -> throw IOException(CoreStrings.provider.routerDisconnected())
             is RouteMode.DirectLan -> {
                 val targetPort = if (isSlimPort) mode.slimPort else mode.httpPort
                 val sock = Socket()
