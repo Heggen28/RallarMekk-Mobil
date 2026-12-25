@@ -2138,9 +2138,14 @@ class RoonController(
                 val resetQueuedFinished = (op == PocketUpNextOp.PLAY_NEXT || op == PocketUpNextOp.PLAY_LAST) &&
                     ep != null &&
                     (ep.status == 3 || ep.archived)
+                // Only a finished episode starts over; one in progress keeps its position when it leaves the archive.
                 fun patchResetUnplayed(item: PocketEpisode): PocketEpisode =
                     if (resetQueuedFinished && ep != null && item.uuid == ep.uuid) {
-                        item.copy(status = 1, posSec = 0, archived = false)
+                        if (item.status == 3) {
+                            item.copy(status = 1, posSec = 0, archived = false)
+                        } else {
+                            item.copy(archived = false)
+                        }
                     } else {
                         item
                     }
@@ -2175,7 +2180,11 @@ class RoonController(
                     }
                     val nextDetails = if (resetQueuedFinished && ep != null) {
                         cur.pocketEpisodeDetails?.let { d ->
-                            if (d.uuid == ep.uuid) d.copy(status = 1, posSec = 0, archived = false) else d
+                            when {
+                                d.uuid != ep.uuid -> d
+                                ep.status == 3 -> d.copy(status = 1, posSec = 0, archived = false)
+                                else -> d.copy(archived = false)
+                            }
                         }
                     } else {
                         cur.pocketEpisodeDetails
