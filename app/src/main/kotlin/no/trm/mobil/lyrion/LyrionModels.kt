@@ -447,7 +447,7 @@ object PocketDiscoverLocalizer {
     )
 
     private val INCOMPLETE_REC_HEADING_RE = Regex(
-        """^(?:loved\s+by\s+listeners\s+of|because\s+you\s+like)$""",
+        """^(?:loved\s+by\s+listeners\s+of|because\s+you\s+like|likt\s+av\s+lyttere\s+(?:av|på)|fordi\s+du\s+liker)$""",
         RegexOption.IGNORE_CASE
     )
 

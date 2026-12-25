@@ -353,6 +353,9 @@ class PocketCastsDel3Test {
         assertTrue(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("  loved by listeners of  "))
         assertTrue(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Because you like"))
         assertTrue(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("BECAUSE YOU LIKE"))
+        assertTrue(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Likt av lyttere på"))
+        assertTrue(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Fordi du liker"))
+        assertFalse(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Fordi du liker Syntax"))
 
         assertFalse(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Loved by listeners of Syntax"))
         assertFalse(PocketDiscoverLocalizer.isIncompleteRecommendationHeading("Because you like Syntax"))

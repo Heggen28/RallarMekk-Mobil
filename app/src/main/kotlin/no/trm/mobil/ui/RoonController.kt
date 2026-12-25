@@ -1364,6 +1364,7 @@ class RoonController(
         updateOnMain {
             it.copy(
                 pocketTab = tab,
+                pocketEpisodes = if (tab == it.pocketTab) it.pocketEpisodes else emptyList(),
                 selectedPocketSub = null,
                 pocketSubEpisodes = emptyList(),
                 pocketPodcastDetail = null,
