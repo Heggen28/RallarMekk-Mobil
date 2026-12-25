@@ -511,9 +511,7 @@ object LyrionFormatters {
         val al = album.trim().lowercase()
         val ar = artist.trim().lowercase()
         val u = url.trim().lowercase()
-        if (t.contains("vekkerklokke") || al.contains("vekkerklokke") || u.contains("vekkerklokke") ||
-            t.contains("alarm clock") || al.contains("alarm clock") || u.contains("alarm clock")
-        ) {
+        if (t.contains("vekkerklokke") || al.contains("vekkerklokke") || u.contains("vekkerklokke")) {
             return true
         }
         if (u.contains("/vekkerklokkelyder/")) {

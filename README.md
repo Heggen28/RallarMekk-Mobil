@@ -33,7 +33,7 @@ RallarMekk Mobil is independent open source software. It is not affiliated with,
 | TIDAL, Spotify (Spotty), Radio Paradise | The Lyrion plugin for the service, and your own account where the service requires it |
 | NRK Radio, Pocket Casts | The [RallarMekk plugins](https://github.com/Heggen28/RallarMekk). Seeking back in live NRK also needs the PlayHLS plugin |
 
-**Language:** the app is in Norwegian.
+**Language:** English and Norwegian. The app follows the language of the phone. On Android 13 or newer you can also choose the language for this app in the phone settings.
 
 ### Kort på norsk
 

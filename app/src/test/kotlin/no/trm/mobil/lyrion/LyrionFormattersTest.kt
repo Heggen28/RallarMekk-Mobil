@@ -60,7 +60,7 @@ class LyrionFormattersTest {
     fun alarmMediaPlaceholderAlbumsAndTouchOnlyTilesAreFiltered() {
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(album = "Vekkerklokkelyder", artist = "mmcblk0p2"))
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(title = "Digital vekkerklokke"))
-        assertTrue(LyrionFormatters.isProtectedAlarmMedia(title = "Digital alarm clock"))
+        assertFalse("songs named Alarm Clock must be playable", LyrionFormatters.isProtectedAlarmMedia(title = "Alarm Clock", album = "Alarm Clock"))
         assertTrue(LyrionFormatters.isProtectedAlarmMedia(url = "file:///mnt/mmcblk0p2/Vekkerklokkelyder/01.mp3"))
         assertFalse(LyrionFormatters.isProtectedAlarmMedia(title = "Kind Of Blue", album = "Kind Of Blue", artist = "Miles Davis", url = "tidal://2178486.flc"))
 

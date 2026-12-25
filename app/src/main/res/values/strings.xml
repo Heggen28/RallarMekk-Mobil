@@ -383,13 +383,13 @@
     <string name="tabs_albums_shown_of_total">%1$d of %2$d</string>
     <string name="tabs_albums_count_more">%1$d+ albums</string>
     <string name="tabs_empty_albums">No albums found</string>
-    <string name="tabs_empty_local_albums">No local albums scanned on Pi yet</string>
+    <string name="tabs_empty_local_albums">No local albums scanned on the server yet</string>
     <string name="tabs_empty_tidal_albums">No TIDAL albums in Lyrion library yet</string>
     <string name="tabs_switch_to_tidal_only">Switch to TIDAL only</string>
     <string name="tabs_show_all">Show All</string>
     <string name="tabs_badge_local">LOCAL</string>
     <string name="tabs_empty_artists">No artists found</string>
-    <string name="tabs_empty_local_artists">No local artists scanned on Pi yet</string>
+    <string name="tabs_empty_local_artists">No local artists scanned on the server yet</string>
     <string name="tabs_empty_tidal_artists">No TIDAL artists found</string>
     <string name="tabs_back_to_albums">Back to albums</string>
     <string name="tabs_play_album">Play album</string>
@@ -477,7 +477,7 @@
     <string name="sheets_zones_volume">Zones &amp; Volume</string>
     <string name="sheets_power_toggle">Power on/off</string>
     <string name="sheets_active_zone">Active zone</string>
-    <string name="sheets_percent_value">%1$d %%</string>
+    <string name="sheets_percent_value">%1$d%%</string>
     <string name="sheets_volume_down">Volume down</string>
     <string name="sheets_volume_up">Volume up</string>
     <string name="sheets_phone_playing">Playing audio on this phone</string>
