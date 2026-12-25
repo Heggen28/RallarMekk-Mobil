@@ -4326,6 +4326,67 @@ private fun PocketPlaylistDetailView(
             )
             return
         }
+        if (playlist != null && playlist.downloadOnly) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RoonColors.SurfaceElevated)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = TrmIcons.FilterList,
+                        contentDescription = null,
+                        tint = RoonColors.PocketCoral,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.pocket_filter_downloaded_unsupported),
+                        color = RoonColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+            return
+        }
+        if (playlist != null && playlist.limited) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RoonColors.SurfaceElevated)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = TrmIcons.FilterList,
+                    contentDescription = null,
+                    tint = RoonColors.PocketCoral,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(
+                        R.string.pocket_filter_limited_notice,
+                        playlist.scannedPodcasts,
+                        playlist.totalPodcasts
+                    ),
+                    color = RoonColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
         if (playlist == null || playlist.episodes.isEmpty()) {
             PocketEmptyState(
                 messageRes = R.string.tabs_pocket_no_episodes,

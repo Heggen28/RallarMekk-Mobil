@@ -595,7 +595,8 @@ data class PocketPlaylistSummary(
     val filterHours: Int = 0,
     val filterDuration: Boolean = false,
     val longerThan: Int = 20,
-    val shorterThan: Int = 40
+    val shorterThan: Int = 40,
+    val downloadOnly: Boolean = false
 )
 
 data class PocketPlaylistDetail(
@@ -604,7 +605,11 @@ data class PocketPlaylistDetail(
     val manual: Boolean,
     val episodes: List<PocketEpisode>,
     val total: Int,
-    val hasMore: Boolean
+    val hasMore: Boolean,
+    val limited: Boolean = false,
+    val scannedPodcasts: Int = 0,
+    val totalPodcasts: Int = 0,
+    val downloadOnly: Boolean = false
 )
 
 data class NrkChannel(

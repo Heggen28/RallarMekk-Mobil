@@ -439,7 +439,6 @@
     <string name="tabs_pocket_search_empty">Ingen treff</string>
     <string name="tabs_pocket_search_section_podcasts">Podkaster</string>
     <string name="tabs_pocket_search_section_episodes">Episoder</string>
-    <string name="tabs_pocket_subscribed">Abonnerer</string>
     <string name="tabs_pocket_discover_region_title">Velg land eller region</string>
     <string name="tabs_pocket_discover_categories">Kategorier</string>
     <string name="tabs_pocket_discover_empty">Ingenting å vise her ennå</string>
@@ -471,7 +470,6 @@
     <string name="tabs_pocket_badge_played">Spilt</string>
     <string name="tabs_pocket_badge_archived">Arkivert</string>
     <string name="tabs_pocket_cd_starred">Stjernemerket</string>
-    <string name="tabs_pocket_cd_episode_actions">Episodevalg</string>
     <string name="tabs_pocket_play">Spill</string>
     <string name="tabs_pocket_play_next">Spill neste</string>
     <string name="tabs_pocket_play_last">Spill sist</string>
@@ -501,6 +499,8 @@
     <string name="tabs_pocket_history_empty">Ingen lyttehistorikk ennå</string>
     <string name="tabs_pocket_playlist_smart">Smart</string>
     <string name="tabs_pocket_playlist_manual">Manuell</string>
+    <string name="pocket_filter_downloaded_unsupported">Filterregelen «Nedlastet» gjelder telefonen og finnes ikke i Lyrion.</string>
+    <string name="pocket_filter_limited_notice">Begrenset liste (%1$d av %2$d podkaster sjekket)</string>
     <string name="tabs_pocket_new_folder">Ny mappe</string>
     <string name="tabs_pocket_folder">Mappe</string>
     <string name="tabs_pocket_no_folder">Ingen mappe</string>

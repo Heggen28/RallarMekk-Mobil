@@ -1947,7 +1947,8 @@ class LyrionRpcClient(
                     filterHours = o.optInt("filter_hours", 0),
                     filterDuration = o.optInt("filter_duration", 0) == 1,
                     longerThan = o.optInt("longer_than", 20),
-                    shorterThan = o.optInt("shorter_than", 40)
+                    shorterThan = o.optInt("shorter_than", 40),
+                    downloadOnly = o.optInt("download_only", 0) == 1
                 )
             )
         }
@@ -1992,7 +1993,11 @@ class LyrionRpcClient(
             manual = res.optInt("manual", 0) == 1,
             episodes = episodes,
             total = res.optInt("total", episodes.size),
-            hasMore = res.optInt("has_more", 0) == 1
+            hasMore = res.optInt("has_more", 0) == 1,
+            limited = res.optInt("limited", 0) == 1,
+            scannedPodcasts = res.optInt("scanned_podcasts", 0),
+            totalPodcasts = res.optInt("total_podcasts", 0),
+            downloadOnly = res.optInt("download_only", 0) == 1
         )
     }
 

@@ -2140,15 +2140,7 @@ class RoonController(
                     (ep.status == 3 || ep.archived)
                 // Only a finished episode starts over; one in progress keeps its position when it leaves the archive.
                 fun patchResetUnplayed(item: PocketEpisode): PocketEpisode =
-                    if (resetQueuedFinished && ep != null && item.uuid == ep.uuid) {
-                        if (item.status == 3) {
-                            item.copy(status = 1, posSec = 0, archived = false)
-                        } else {
-                            item.copy(archived = false)
-                        }
-                    } else {
-                        item
-                    }
+                    patchQueuedPocketEpisode(op, ep, item)
                 updateOnMain { cur ->
                     val baseTabEps = if (cur.pocketTab == "up_next" && refreshedUpNext != null) {
                         refreshedUpNext.items
@@ -2180,11 +2172,7 @@ class RoonController(
                     }
                     val nextDetails = if (resetQueuedFinished && ep != null) {
                         cur.pocketEpisodeDetails?.let { d ->
-                            when {
-                                d.uuid != ep.uuid -> d
-                                ep.status == 3 -> d.copy(status = 1, posSec = 0, archived = false)
-                                else -> d.copy(archived = false)
-                            }
+                            patchQueuedPocketEpisodeDetails(op, ep, d)
                         }
                     } else {
                         cur.pocketEpisodeDetails
@@ -2619,7 +2607,8 @@ class RoonController(
                     manual = playlist.manual,
                     episodes = emptyList(),
                     total = 0,
-                    hasMore = false
+                    hasMore = false,
+                    downloadOnly = playlist.downloadOnly
                 ),
                 pocketPlaylistLoading = true,
                 pocketPlaylistError = null
@@ -2659,7 +2648,8 @@ class RoonController(
             PocketPlaylistSummary(
                 uuid = active.uuid,
                 title = active.title,
-                manual = active.manual
+                manual = active.manual,
+                downloadOnly = active.downloadOnly
             )
         )
     }
@@ -2693,7 +2683,11 @@ class RoonController(
                             manual = next.manual,
                             episodes = merged,
                             total = next.total.coerceAtLeast(merged.size),
-                            hasMore = next.hasMore && appended.isNotEmpty()
+                            hasMore = next.hasMore && appended.isNotEmpty(),
+                            limited = next.limited,
+                            scannedPodcasts = next.scannedPodcasts,
+                            totalPodcasts = next.totalPodcasts,
+                            downloadOnly = next.downloadOnly
                         ),
                         pocketPlaylistLoading = false,
                         pocketPlaylistError = null
@@ -4268,6 +4262,43 @@ class RoonController(
         private const val STORYTEL_CHECK_TICKS = 86
         private const val PREF_TILE_ARCHIVED = "mobile_archived_tiles"
         private const val PREF_RECENT_ZONES = "mobile_recent_zone_macs"
+
+        /**
+         * Updates a queued Pocket Casts episode's local state after play_next / play_last.
+         * Only a finished episode (status == 3) resets to unplayed at posSec = 0;
+         * an archived in-progress episode keeps its status and posSec when unarchived.
+         */
+        internal fun patchQueuedPocketEpisode(
+            op: PocketUpNextOp,
+            target: PocketEpisode?,
+            item: PocketEpisode
+        ): PocketEpisode {
+            val shouldReset = (op == PocketUpNextOp.PLAY_NEXT || op == PocketUpNextOp.PLAY_LAST) &&
+                target != null &&
+                (target.status == 3 || target.archived)
+            if (!shouldReset || target == null || item.uuid != target.uuid) return item
+            return if (item.status == 3) {
+                item.copy(status = 1, posSec = 0, archived = false)
+            } else {
+                item.copy(archived = false)
+            }
+        }
+
+        internal fun patchQueuedPocketEpisodeDetails(
+            op: PocketUpNextOp,
+            target: PocketEpisode?,
+            details: PocketEpisodeDetails
+        ): PocketEpisodeDetails {
+            val shouldReset = (op == PocketUpNextOp.PLAY_NEXT || op == PocketUpNextOp.PLAY_LAST) &&
+                target != null &&
+                (target.status == 3 || target.archived)
+            if (!shouldReset || target == null || details.uuid != target.uuid) return details
+            return if (target.status == 3) {
+                details.copy(status = 1, posSec = 0, archived = false)
+            } else {
+                details.copy(archived = false)
+            }
+        }
 
         fun sortPlayersByRecency(
             players: List<LyrionPlayer>,

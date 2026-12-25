@@ -1,6 +1,8 @@
 package no.trm.mobil.lyrion
 
+import no.trm.mobil.ui.RoonController
 import no.trm.mobil.ui.RoonUiState
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1096,5 +1098,223 @@ class PocketCastsDel3Test {
                 recorded.none { it.cmd.getOrNull(1) in forbidden }
             )
         }
+    }
+
+    // 10. Smart Filter notices: download_only & limited (scanned_podcasts / total_podcasts)
+
+    @Test
+    fun fetchPocketPlaylistsAndDetailParseDownloadOnlyAndLimitedNoticeFields() {
+        val mac = "aa:bb:cc:dd:ee:41"
+
+        MiniJsonRpcServer { body ->
+            val rpc = parseRpc(body)
+            when (rpc.cmd.getOrNull(1)) {
+                "board" -> """{"result":{"pocket_acc":"alice","tiles_loop":[]}}"""
+                "pc_playlists" -> {
+                    val plUuid = rpc.cmd.firstOrNull { it.startsWith("uuid:") }?.substringAfter(":")
+                    when (plUuid) {
+                        null ->
+                            """{
+                                "result": {
+                                    "playlists_loop": [
+                                        {
+                                            "uuid": "pl-dl-only",
+                                            "title": "Downloaded",
+                                            "manual": 0,
+                                            "download_only": 1
+                                        },
+                                        {
+                                            "uuid": "pl-limited",
+                                            "title": "All Unplayed",
+                                            "manual": 0,
+                                            "download_only": 0
+                                        }
+                                    ]
+                                }
+                            }"""
+                        "pl-dl-only" ->
+                            """{
+                                "result": {
+                                    "uuid": "pl-dl-only",
+                                    "title": "Downloaded",
+                                    "manual": 0,
+                                    "download_only": 1,
+                                    "total": 0,
+                                    "has_more": 0,
+                                    "episodes_loop": []
+                                }
+                            }"""
+                        "pl-limited" ->
+                            """{
+                                "result": {
+                                    "uuid": "pl-limited",
+                                    "title": "All Unplayed",
+                                    "manual": 0,
+                                    "download_only": 0,
+                                    "limited": 1,
+                                    "scanned_podcasts": 25,
+                                    "total_podcasts": 82,
+                                    "total": 1,
+                                    "has_more": 0,
+                                    "episodes_loop": [
+                                        {
+                                            "uuid": "ep-lim-1",
+                                            "podcast_uuid": "pod-1",
+                                            "title": "Episode One",
+                                            "podcast_title": "Syntax",
+                                            "url": "https://cdn.example.com/lim-1.mp3",
+                                            "pos": 0,
+                                            "duration": 1200,
+                                            "status": 1,
+                                            "starred": 0,
+                                            "archived": 0
+                                        }
+                                    ]
+                                }
+                            }"""
+                        else -> """{"result":{"episodes_loop":[]}}"""
+                    }
+                }
+                else -> """{"result":{}}"""
+            }
+        }.use { srv ->
+            val client = LyrionRpcClient("http://127.0.0.1:${srv.port}/jsonrpc.js")
+
+            val summaries = client.fetchPocketPlaylists(mac)
+            assertEquals(2, summaries.size)
+            assertTrue(summaries[0].downloadOnly)
+            assertFalse(summaries[1].downloadOnly)
+
+            val dlDetail = client.fetchPocketPlaylistEpisodes(mac, "pl-dl-only")
+            assertTrue(dlDetail.downloadOnly)
+            assertFalse(dlDetail.limited)
+            assertEquals(0, dlDetail.scannedPodcasts)
+            assertEquals(0, dlDetail.totalPodcasts)
+            assertTrue(dlDetail.episodes.isEmpty())
+
+            val limitedDetail = client.fetchPocketPlaylistEpisodes(mac, "pl-limited")
+            assertFalse(limitedDetail.downloadOnly)
+            assertTrue(limitedDetail.limited)
+            assertEquals(25, limitedDetail.scannedPodcasts)
+            assertEquals(82, limitedDetail.totalPodcasts)
+            assertEquals(1, limitedDetail.episodes.size)
+            assertEquals("ep-lim-1", limitedDetail.episodes[0].uuid)
+        }
+    }
+
+    // 11. Partial / truncated JSON and HTTP errors surface explicit errors rather than empty lists
+
+    @Test
+    fun partialJsonAndHttpErrorsSurfaceExplicitExceptionsInsteadOfEmptyLists() {
+        val mac = "aa:bb:cc:dd:ee:42"
+
+        MiniJsonRpcServer { body ->
+            val rpc = parseRpc(body)
+            when (rpc.cmd.getOrNull(1)) {
+                "board" -> """{"result":{"pocket_acc":"alice","tiles_loop":[]}}"""
+                "pc_playlists" ->
+                    if (rpc.cmd.any { it.startsWith("uuid:") }) """{"result":{"uuid":"pl-1","episodes_loop":[{"uuid":"ep"""
+                    else """{"result":{"playlists_loop":["""
+                "pc_folders" -> null // HTTP 503
+                else -> """{"result":{}}"""
+            }
+        }.use { srv ->
+            val client = LyrionRpcClient("http://127.0.0.1:${srv.port}/jsonrpc.js")
+
+            try {
+                client.fetchPocketPlaylists(mac)
+                fail("Expected exception on truncated pc_playlists JSON")
+            } catch (e: Throwable) {
+                assertTrue("Expected JSONException or IOException, got ${e.javaClass.name}", e is JSONException || e is IOException)
+            }
+
+            try {
+                client.fetchPocketPlaylistEpisodes(mac, "pl-1")
+                fail("Expected exception on truncated pc_playlists detail JSON")
+            } catch (e: Throwable) {
+                assertTrue("Expected JSONException or IOException, got ${e.javaClass.name}", e is JSONException || e is IOException)
+            }
+
+            try {
+                client.fetchPocketFolders(mac)
+                fail("Expected IOException on HTTP 503 from pc_folders")
+            } catch (e: IOException) {
+                assertTrue(e.message.orEmpty().contains("503"))
+            }
+        }
+    }
+
+    // 12. e2b1e21 regression: keep posSec when unarchiving an in-progress episode on playNext / playLast
+
+    @Test
+    fun queuingArchivedInProgressEpisodeKeepsPositionWhileFinishedEpisodeResets() {
+        val archivedInProgress = PocketEpisode(
+            uuid = "ep-in-prog",
+            podcastUuid = "pod-1",
+            title = "Halfway Done",
+            podcastTitle = "Syntax",
+            url = "https://cdn.example.com/in-prog.mp3",
+            posSec = 642,
+            durationSec = 1800,
+            imagePath = null,
+            status = 2,
+            archived = true
+        )
+        val finishedEp = archivedInProgress.copy(
+            uuid = "ep-finished",
+            title = "All Done",
+            posSec = 1800,
+            status = 3,
+            archived = true
+        )
+        val otherEp = archivedInProgress.copy(
+            uuid = "ep-other",
+            title = "Untouched",
+            posSec = 300,
+            status = 2,
+            archived = true
+        )
+
+        for (op in listOf(PocketUpNextOp.PLAY_NEXT, PocketUpNextOp.PLAY_LAST)) {
+            val patchedInProg = RoonController.patchQueuedPocketEpisode(op, archivedInProgress, archivedInProgress)
+            assertFalse("Archived in-progress episode should be unarchived on $op", patchedInProg.archived)
+            assertEquals("Status must stay in-progress (2) on $op", 2, patchedInProg.status)
+            assertEquals("posSec must be preserved on $op", 642, patchedInProg.posSec)
+
+            val patchedFinished = RoonController.patchQueuedPocketEpisode(op, finishedEp, finishedEp)
+            assertFalse("Finished episode should be unarchived on $op", patchedFinished.archived)
+            assertEquals("Finished episode should reset to unplayed (1) on $op", 1, patchedFinished.status)
+            assertEquals("Finished episode posSec should reset to 0 on $op", 0, patchedFinished.posSec)
+
+            val untouchedOther = RoonController.patchQueuedPocketEpisode(op, archivedInProgress, otherEp)
+            assertEquals(otherEp, untouchedOther)
+
+            val detailsInProg = PocketEpisodeDetails(
+                uuid = archivedInProgress.uuid,
+                podcastUuid = archivedInProgress.podcastUuid,
+                title = archivedInProgress.title,
+                podcastTitle = archivedInProgress.podcastTitle,
+                published = "",
+                durationSec = 1800,
+                posSec = 642,
+                status = 2,
+                starred = false,
+                archived = true
+            )
+            val patchedDetailsInProg = RoonController.patchQueuedPocketEpisodeDetails(op, archivedInProgress, detailsInProg)
+            assertEquals(false, patchedDetailsInProg.archived)
+            assertEquals(2, patchedDetailsInProg.status)
+            assertEquals(642, patchedDetailsInProg.posSec)
+
+            val detailsFinished = detailsInProg.copy(uuid = finishedEp.uuid, posSec = 1800, status = 3, archived = true)
+            val patchedDetailsFinished = RoonController.patchQueuedPocketEpisodeDetails(op, finishedEp, detailsFinished)
+            assertEquals(false, patchedDetailsFinished.archived)
+            assertEquals(1, patchedDetailsFinished.status)
+            assertEquals(0, patchedDetailsFinished.posSec)
+        }
+
+        // Non-queue operations (e.g., REMOVE) must never mutate episode state
+        val afterRemove = RoonController.patchQueuedPocketEpisode(PocketUpNextOp.REMOVE, archivedInProgress, archivedInProgress)
+        assertEquals(archivedInProgress, afterRemove)
     }
 }

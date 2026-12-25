@@ -439,7 +439,6 @@
     <string name="tabs_pocket_search_empty">No results found</string>
     <string name="tabs_pocket_search_section_podcasts">Podcasts</string>
     <string name="tabs_pocket_search_section_episodes">Episodes</string>
-    <string name="tabs_pocket_subscribed">Subscribed</string>
     <string name="tabs_pocket_discover_region_title">Choose country or region</string>
     <string name="tabs_pocket_discover_categories">Categories</string>
     <string name="tabs_pocket_discover_empty">Nothing to show here yet</string>
@@ -471,7 +470,6 @@
     <string name="tabs_pocket_badge_played">Played</string>
     <string name="tabs_pocket_badge_archived">Archived</string>
     <string name="tabs_pocket_cd_starred">Starred</string>
-    <string name="tabs_pocket_cd_episode_actions">Episode options</string>
     <string name="tabs_pocket_play">Play</string>
     <string name="tabs_pocket_play_next">Play next</string>
     <string name="tabs_pocket_play_last">Play last</string>
@@ -501,6 +499,8 @@
     <string name="tabs_pocket_history_empty">No listening history yet</string>
     <string name="tabs_pocket_playlist_smart">Smart</string>
     <string name="tabs_pocket_playlist_manual">Manual</string>
+    <string name="pocket_filter_downloaded_unsupported">The “Downloaded” filter rule applies to the phone and is not available in Lyrion.</string>
+    <string name="pocket_filter_limited_notice">Limited list (%1$d of %2$d podcasts checked)</string>
     <string name="tabs_pocket_new_folder">New folder</string>
     <string name="tabs_pocket_folder">Folder</string>
     <string name="tabs_pocket_no_folder">No folder</string>
