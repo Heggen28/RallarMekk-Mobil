@@ -188,6 +188,7 @@ class RoonController(
     private val onLocalPhoneSetPause: (pause: Boolean) -> Unit = {},
     private val onLocalPhoneStop: () -> Unit = {},
     private val onEnablePhonePlayerForPlay: () -> Unit = {},
+    private val onPhonePlayRequested: () -> Unit = {},
     private val onPhoneSnapshotUpdated: (String, NowPlayingState, Int) -> Unit = { _, _, _ -> },
     private val onRemoteSnapshotUpdated: (String, String, NowPlayingState, Int) -> Unit = { _, _, _, _ -> },
     private val onMaxVolUpdated: (Int) -> Unit = {},
@@ -1391,7 +1392,7 @@ class RoonController(
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
             runAction(queueToast(mode, album.title)) {
-                ensurePhonePlayerReadyIfSelected(mac)
+                ensurePhonePlayerReadyIfSelected(mac, forPlay = false)
                 rpc.queueAlbum(mac, album.id, mode)
                 refreshStatusOnly(mac)
             }
@@ -1403,7 +1404,7 @@ class RoonController(
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
             runAction(queueToast(mode, track.title)) {
-                ensurePhonePlayerReadyIfSelected(mac)
+                ensurePhonePlayerReadyIfSelected(mac, forPlay = false)
                 rpc.queueTrack(mac, album.id, track.id, mode)
                 refreshStatusOnly(mac)
             }
@@ -1416,7 +1417,7 @@ class RoonController(
         val cmd = uiState.activeMusicAppCmd.ifBlank { return }
         ioExecutor.execute {
             runAction(queueToast(mode, item.name)) {
-                ensurePhonePlayerReadyIfSelected(mac)
+                ensurePhonePlayerReadyIfSelected(mac, forPlay = false)
                 rpc.queueXmlItem(mac, cmd, item.id, mode)
                 refreshStatusOnly(mac)
             }
@@ -2511,9 +2512,10 @@ class RoonController(
         }
     }
 
-    private fun ensurePhonePlayerReadyIfSelected(mac: String) {
+    private fun ensurePhonePlayerReadyIfSelected(mac: String, forPlay: Boolean = true) {
         val phoneMac = phoneVirtualMacProvider()
         if (phoneMac.isBlank() || !mac.equals(phoneMac, ignoreCase = true)) return
+        if (forPlay) onPhonePlayRequested()
         if (isPhonePlayerEnabledProvider() &&
             uiState.players.any { it.id.equals(mac, ignoreCase = true) && it.connected }
         ) {

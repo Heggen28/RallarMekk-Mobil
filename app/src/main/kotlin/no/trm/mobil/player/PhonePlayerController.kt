@@ -534,6 +534,11 @@ class PhonePlayerController(
         }
     }
 
+    /** Brukeren har valgt noe å spille på telefonen, så en eldre pause som ikke kom fram, gjelder ikke lenger. */
+    fun notePlayRequested() {
+        unconfirmedPause.clear()
+    }
+
     fun enablePhonePlayer(transferFromMac: String? = null, selectOnConnect: Boolean = true) {
         val profile = profileStore.load()
         if (profile == null) {
@@ -552,7 +557,8 @@ class PhonePlayerController(
         }
 
         cancelIdleHibernate()
-        unconfirmedPause.clear()
+        // Slås spilleren på uten at noen ba om lyd (f.eks. Bluetooth), må en pause som aldri kom fram, fortsatt gjelde
+        if (!transferFromMac.isNullOrBlank()) unconfirmedPause.clear()
         desiredEnabled = true
         localPlayerActivatedCallback?.invoke()
         pendingTransferFromMac = transferFromMac?.takeIf { it.isNotBlank() && it != virtualMac }
@@ -595,10 +601,12 @@ class PhonePlayerController(
 
         val mac = virtualMac
         if (stopLyrionPlayback) {
+            val pauseToken = unconfirmedPause.request()
             transportExecutor.execute {
-                runCatching {
-                    rpc.call(mac, listOf("trm", "sync_now"))
-                    rpc.call(mac, listOf("pause", "1"))
+                runCatching { rpc.call(mac, listOf("trm", "sync_now")) }
+                // Et nytt trykk på «spill» kan ha opphevet pausen mens den lå i kø
+                if (unconfirmedPause.pendingToken() == pauseToken) {
+                    runCatching { pauseAndConfirm(mac, pauseToken) }
                 }
             }
         }
@@ -953,14 +961,16 @@ class PhonePlayerController(
         }
     }
 
+    private fun isReadyForPlayer(state: TunnelState): Boolean =
+        state is TunnelState.ConnectedLan || (state is TunnelState.ConnectedSsh && !state.slimPortBlocked)
+
     private fun onTunnelStateChanged(state: TunnelState) {
-        if (!desiredEnabled) return
-        val reconnected = state is TunnelState.ConnectedLan ||
-            (state is TunnelState.ConnectedSsh && !state.slimPortBlocked)
-        if (reconnected && unconfirmedPause.isPending) {
+        // Gjelder også når spilleren er slått av (dvale etter pause), ellers spiller Lyrion videre ved neste tilkobling
+        if (isReadyForPlayer(state) && unconfirmedPause.isPending) {
             val mac = virtualMac
             transportExecutor.execute { resendUnconfirmedPause(mac) }
         }
+        if (!desiredEnabled) return
         when (state) {
             is TunnelState.ConnectedLan -> {
                 if (!isBoundToSqueezelite && !engineStartSent) {
@@ -1192,12 +1202,11 @@ class PhonePlayerController(
             // Vent til LocalRouter er tilbake online etter evt. Wi-Fi <-> 5G-bytte
             for (i in 0 until 60) {
                 if (!desiredEnabled) return@execute
-                val st = tunnelManager.currentState()
-                val ok = st is TunnelState.ConnectedLan || (st is TunnelState.ConnectedSsh && !st.slimPortBlocked)
-                if (ok) break
+                if (isReadyForPlayer(tunnelManager.currentState())) break
                 runCatching { Thread.sleep(250L) }
             }
-            if (!desiredEnabled) return@execute
+            // Kom ikke forbindelsen tilbake, starter Lyrion strømmen selv når spilleren kobler til igjen
+            if (!desiredEnabled || !isReadyForPlayer(tunnelManager.currentState())) return@execute
             runCatching { Thread.sleep(250L) }
             // «time +0» starter strømmen på nytt hvis Lyrion tror at det spilles. En pause som ikke kom fram
             // under bruddet, må derfor sendes først. På en pauset spiller tar «time +0» bare vare på posisjonen.

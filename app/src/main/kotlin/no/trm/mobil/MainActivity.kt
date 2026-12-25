@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
             },
             onLocalPhoneStop = { app.phonePlayerController.stopLocalPlayback() },
             onEnablePhonePlayerForPlay = { startPhonePlayerWithNotificationPermission() },
+            onPhonePlayRequested = { app.phonePlayerController.notePlayRequested() },
             onPhoneSnapshotUpdated = { mac, snap, maxVol ->
                 app.phonePlayerController.notifySnapshotFromUi(mac, snap, maxVol)
             },
