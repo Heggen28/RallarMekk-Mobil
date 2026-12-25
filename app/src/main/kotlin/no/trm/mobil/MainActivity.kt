@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(
                 this,
-                "Kameratillatelse kreves for QR-skanning. Du kan også lime inn QR-JSON manuelt.",
+                getString(R.string.act_camera_permission_required),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -148,7 +148,7 @@ class MainActivity : AppCompatActivity() {
                     phonePlayerStatus = app.phonePlayerController.status,
                     onRetryConnection = {
                         if (app.profileStore.load() != null) {
-                            Toast.makeText(this, "Kobler til på nytt…", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, getString(R.string.act_reconnecting), Toast.LENGTH_SHORT).show()
                             app.tunnelManager.retryNow()
                         }
                     },
@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
         val options = ScanOptions().apply {
             setCaptureActivity(QrScanActivity::class.java)
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Skann QR-kode fra RallarMekk Mobilserver i Lyrion")
+            setPrompt(getString(R.string.act_qr_scan_prompt))
             setBeepEnabled(false)
             setOrientationLocked(true)
         }
@@ -251,26 +251,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun performQrRegistration(rawQrJson: String) {
-        Toast.makeText(this, "Registrerer på hjemme-LAN…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.act_qr_registering), Toast.LENGTH_SHORT).show()
         bgExecutor.execute {
             try {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-                val profile = app.onboardingClient.registerWithQr(rawQrJson, deviceName)
+                val profile = app.onboardingClient.registerWithQr(rawQrJson, deviceName, applicationContext)
                 runOnUiThread {
                     roonController.resetForServerChange()
                     hasProfile = true
                     Toast.makeText(
                         this,
-                        "Registrert som ${profile.sshUser} (modus: ${profile.grantedMode.wireValue})",
+                        getString(R.string.act_qr_registered, profile.sshUser.orEmpty(), profile.grantedMode.wireValue),
                         Toast.LENGTH_LONG
                     ).show()
                 }
             } catch (e: Throwable) {
                 runOnUiThread {
                     AlertDialog.Builder(this)
-                        .setTitle("QR-registrering feilet")
-                        .setMessage(e.message ?: "Ukjent feil under registrering på hjemme-LAN")
-                        .setPositiveButton("OK", null)
+                        .setTitle(getString(R.string.act_qr_failed_title))
+                        .setMessage(e.message ?: getString(R.string.act_qr_failed_unknown))
+                        .setPositiveButton(getString(R.string.act_ok), null)
                         .show()
                 }
             }
@@ -306,7 +306,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun probeAndUpgradeSlimPort(autoEnableAfterSuccess: Boolean) {
         val profile = app.profileStore.load() ?: return
-        Toast.makeText(this, "Tester port 3483…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.act_slim_probe_testing), Toast.LENGTH_SHORT).show()
         bgExecutor.execute {
             val curState = app.tunnelManager.currentState()
             val st = if (curState is TunnelState.ConnectedLan) {
@@ -322,14 +322,14 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (reachable) {
                     app.phonePlayerController.clearBlockedHintIfCleared()
-                    Toast.makeText(this, "Port 127.0.0.1:3483 svarte!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.act_slim_probe_success), Toast.LENGTH_SHORT).show()
                     if (autoEnableAfterSuccess) {
                         startPhonePlayerWithNotificationPermission()
                     }
                 } else {
                     Toast.makeText(
                         this,
-                        "Port 3483 er fortsatt ikke tilgjengelig eller sperret på serveren.",
+                        getString(R.string.act_slim_probe_blocked),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -340,60 +340,62 @@ class MainActivity : AppCompatActivity() {
     private fun showPlayerSwitchDialog() {
         val profile = app.profileStore.load()
         val phoneStatus = app.phonePlayerController.status
-        val modeLabel = profile?.grantedMode?.wireValue ?: "ikke konfigurert"
+        val modeLabel = profile?.grantedMode?.wireValue ?: getString(R.string.act_not_configured)
         val isSlimBlocked = (app.tunnelManager.currentState() as? TunnelState.ConnectedSsh)?.slimPortBlocked == true ||
             phoneStatus.phase == PhonePlayerPhase.BLOCKED_SLIM_PORT ||
             (profile != null && !profile.isManualLanOnly && profile.grantedMode == GrantedMode.MODE_9000)
 
         if (profile == null) {
             AlertDialog.Builder(this)
-                .setTitle("Telefonspiller")
-                .setMessage("Konfigurer en Lyrion-server først under Oppsett.")
-                .setPositiveButton("OK", null)
+                .setTitle(getString(R.string.act_phone_player_title))
+                .setMessage(getString(R.string.act_phone_player_no_server))
+                .setPositiveButton(getString(R.string.act_ok), null)
                 .show()
             return
         }
 
         if (isSlimBlocked) {
             AlertDialog.Builder(this)
-                .setTitle("Kun fjernkontroll (:9000)")
-                .setMessage(
-                    "Lokal spiller (port 3483) er sperret på serveren for denne enheten (gjeldende modus: $modeLabel).\n\n" +
-                        "Hvis du oppgraderer enheten til «3483+9000» i Lyrion-innstillingene (RallarMekk Mobilserver), kan du trykke «Prøv port 3483 på nytt» nedenfor."
-                )
-                .setPositiveButton("Prøv port 3483 på nytt") { _, _ ->
+                .setTitle(getString(R.string.act_slim_blocked_title))
+                .setMessage(getString(R.string.act_slim_blocked_message, modeLabel))
+                .setPositiveButton(getString(R.string.act_retry_port_3483)) { _, _ ->
                     probeAndUpgradeSlimPort(autoEnableAfterSuccess = true)
                 }
-                .setNegativeButton("Lukk", null)
+                .setNegativeButton(getString(R.string.act_close), null)
                 .show()
             return
         }
 
         val statusLine = when (phoneStatus.phase) {
-            PhonePlayerPhase.PLAYING -> "Spiller lyd nå"
-            PhonePlayerPhase.CONNECTED -> "På · Klar i Lyrion (:3483)"
-            PhonePlayerPhase.STARTING -> phoneStatus.statusMessage ?: "Kobler til :3483…"
-            PhonePlayerPhase.ERROR -> phoneStatus.statusMessage ?: "Feil ved oppstart"
-            PhonePlayerPhase.BLOCKED_SLIM_PORT -> "Port 3483 sperret"
-            PhonePlayerPhase.OFF -> "Av"
+            PhonePlayerPhase.PLAYING -> getString(R.string.act_phone_status_playing)
+            PhonePlayerPhase.CONNECTED -> getString(R.string.act_phone_status_connected)
+            PhonePlayerPhase.STARTING -> phoneStatus.statusMessage ?: getString(R.string.act_phone_status_starting)
+            PhonePlayerPhase.ERROR -> phoneStatus.statusMessage ?: getString(R.string.act_phone_status_error)
+            PhonePlayerPhase.BLOCKED_SLIM_PORT -> getString(R.string.act_phone_status_blocked)
+            PhonePlayerPhase.OFF -> getString(R.string.act_phone_status_off)
         }
-        val msg = "Enhet: ${phoneStatus.playerName}\nMAC: ${phoneStatus.virtualMac}\nStatus: $statusLine"
+        val msg = getString(
+            R.string.act_phone_player_status_details,
+            phoneStatus.playerName,
+            phoneStatus.virtualMac,
+            statusLine
+        )
 
         val builder = AlertDialog.Builder(this)
-            .setTitle("Telefonspiller (Squeezelite)")
+            .setTitle(getString(R.string.act_phone_player_squeezelite_title))
             .setMessage(msg)
-            .setNegativeButton("Lukk", null)
+            .setNegativeButton(getString(R.string.act_close), null)
 
         if (phoneStatus.isEnabled) {
-            builder.setPositiveButton("Slå av") { _, _ ->
+            builder.setPositiveButton(getString(R.string.act_turn_off)) { _, _ ->
                 turnOffPhonePlayerAndReturnToRemote()
             }
             if (roonController.uiState.selectedMac != phoneStatus.virtualMac) {
-                builder.setNeutralButton("Velg sone") { _, _ ->
+                builder.setNeutralButton(getString(R.string.act_choose_zone)) { _, _ ->
                     roonController.selectZone(phoneStatus.virtualMac)
                 }
             } else {
-                builder.setNeutralButton("Bluetooth…") { _, _ ->
+                builder.setNeutralButton(getString(R.string.act_bluetooth_ellipsis)) { _, _ ->
                     openSystemBluetoothOrVolumePanel()
                 }
             }
@@ -403,14 +405,14 @@ class MainActivity : AppCompatActivity() {
                 !curMac.equals(phoneStatus.virtualMac, ignoreCase = true) &&
                 roonController.uiState.nowPlaying.mode == "play"
             if (remotePlaying) {
-                builder.setPositiveButton("Flytt avspilling hit") { _, _ ->
+                builder.setPositiveButton(getString(R.string.act_transfer_playback_here)) { _, _ ->
                     startPhonePlayerWithNotificationPermission(transferFromMac = curMac)
                 }
-                builder.setNeutralButton("Start tom") { _, _ ->
+                builder.setNeutralButton(getString(R.string.act_start_empty)) { _, _ ->
                     startPhonePlayerWithNotificationPermission(transferFromMac = null)
                 }
             } else {
-                builder.setPositiveButton("Slå på") { _, _ ->
+                builder.setPositiveButton(getString(R.string.act_turn_on)) { _, _ ->
                     startPhonePlayerWithNotificationPermission()
                 }
             }
@@ -426,7 +428,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!opened) {
             runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.onFailure {
-                Toast.makeText(this, "Fant ikke Bluetooth-panelet på telefonen.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.act_bluetooth_panel_not_found), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -434,20 +436,23 @@ class MainActivity : AppCompatActivity() {
     private fun showSetupMenuDialog() {
         val profile = app.profileStore.load()
         val currentSummary = if (profile != null) {
-            "Tilkoblet: RallarMekk (${profile.sshUser ?: "kun LAN"})"
+            getString(
+                R.string.act_setup_connected_summary,
+                profile.sshUser ?: getString(R.string.act_lan_only)
+            )
         } else {
-            "Ingen server konfigurert"
+            getString(R.string.act_setup_no_server)
         }
 
         val options = arrayOf(
-            "Koble til på nytt nå",
-            "Skann QR-kode",
-            "Legg til hurtigflis i nedtrekksmenyen",
-            "Avansert…"
+            getString(R.string.act_setup_reconnect_now),
+            getString(R.string.act_setup_scan_qr),
+            getString(R.string.act_setup_add_qs_tile),
+            getString(R.string.act_setup_advanced)
         )
 
         AlertDialog.Builder(this)
-            .setTitle("Oppsett\n$currentSummary")
+            .setTitle(getString(R.string.act_setup_title, currentSummary))
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> app.tunnelManager.retryNow()
@@ -456,7 +461,7 @@ class MainActivity : AppCompatActivity() {
                     3 -> showAdvancedSetupDialog()
                 }
             }
-            .setNegativeButton("Lukk", null)
+            .setNegativeButton(getString(R.string.act_close), null)
             .show()
     }
 
@@ -473,9 +478,9 @@ class MainActivity : AppCompatActivity() {
                 ) { resultCode ->
                     val msg = when (resultCode) {
                         StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                            "RallarMekk-hurtigflisen er lagt til i nedtrekksmenyen."
+                            getString(R.string.act_qs_tile_added)
                         StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                            "RallarMekk-hurtigflisen ligger allerede i nedtrekksmenyen."
+                            getString(R.string.act_qs_tile_already_added)
                         else -> null
                     }
                     if (msg != null) {
@@ -486,43 +491,41 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Hurtigflis i nedtrekksmenyen")
-            .setMessage(
-                "Trekk ned hurtiginnstillinger fra toppen av skjermen, trykk på blyantikonet (Rediger) og dra «RallarMekk» opp blant flisene dine."
-            )
-            .setPositiveButton("OK", null)
+            .setTitle(getString(R.string.act_qs_tile_help_title))
+            .setMessage(getString(R.string.act_qs_tile_help_message))
+            .setPositiveButton(getString(R.string.act_ok), null)
             .show()
     }
 
     private fun showAdvancedSetupDialog() {
         val options = arrayOf(
-            "Manuell Lyrion-server (kun LAN)",
-            "Lim inn QR-JSON manuelt",
-            "Nullstill serverprofil"
+            getString(R.string.act_adv_manual_server),
+            getString(R.string.act_adv_paste_qr),
+            getString(R.string.act_adv_reset_profile)
         )
 
         AlertDialog.Builder(this)
-            .setTitle("Avansert oppsett")
+            .setTitle(getString(R.string.act_adv_title))
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showManualServerDialog()
                     1 -> showPasteQrDialog()
                     2 -> {
                         AlertDialog.Builder(this)
-                            .setTitle("Nullstille serverprofil?")
-                            .setMessage("Appen mister serveradressen og må skanne QR-koden på nytt neste gang.")
-                            .setPositiveButton("Nullstill") { _, _ ->
+                            .setTitle(getString(R.string.act_reset_confirm_title))
+                            .setMessage(getString(R.string.act_reset_confirm_message))
+                            .setPositiveButton(getString(R.string.act_reset)) { _, _ ->
                                 app.profileStore.clear()
                                 app.tunnelManager.setProfile(null)
                                 roonController.resetForServerChange()
                                 hasProfile = false
                             }
-                            .setNegativeButton("Avbryt", null)
+                            .setNegativeButton(getString(R.string.act_cancel), null)
                             .show()
                     }
                 }
             }
-            .setNegativeButton("Avbryt", null)
+            .setNegativeButton(getString(R.string.act_cancel), null)
             .show()
     }
 
@@ -533,15 +536,15 @@ class MainActivity : AppCompatActivity() {
             maxLines = 8
         }
         AlertDialog.Builder(this)
-            .setTitle("Lim inn QR-JSON")
+            .setTitle(getString(R.string.act_paste_qr_title))
             .setView(input)
-            .setPositiveButton("Registrer") { _, _ ->
+            .setPositiveButton(getString(R.string.act_register)) { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isNotEmpty()) {
                     performQrRegistration(text)
                 }
             }
-            .setNegativeButton("Avbryt", null)
+            .setNegativeButton(getString(R.string.act_cancel), null)
             .show()
     }
 
@@ -552,16 +555,16 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 8)
         }
         val hostEdit = EditText(this).apply {
-            hint = "Lyrion IP / vertsnavn (f.eks. lyrion.lan)"
+            hint = getString(R.string.act_manual_host_hint)
             setText(existing?.lanHost.orEmpty())
         }
         val httpPortEdit = EditText(this).apply {
-            hint = "HTTP-port (standard 9000)"
+            hint = getString(R.string.act_manual_http_port_hint)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText((existing?.lanHttpPort ?: LocalRouter.HTTP_PORT).toString())
         }
         val slimPortEdit = EditText(this).apply {
-            hint = "SlimProto-port (standard 3483)"
+            hint = getString(R.string.act_manual_slim_port_hint)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText((existing?.lanSlimPort ?: LocalRouter.SLIM_PORT).toString())
         }
@@ -570,9 +573,9 @@ class MainActivity : AppCompatActivity() {
         container.addView(slimPortEdit)
 
         AlertDialog.Builder(this)
-            .setTitle("Manuell Lyrion-server")
+            .setTitle(getString(R.string.act_manual_server_title))
             .setView(container)
-            .setPositiveButton("Lagre") { _, _ ->
+            .setPositiveButton(getString(R.string.act_save)) { _, _ ->
                 try {
                     val host = hostEdit.text.toString().trim()
                     val httpPort = httpPortEdit.text.toString().trim().toIntOrNull() ?: 9000
@@ -581,10 +584,14 @@ class MainActivity : AppCompatActivity() {
                     roonController.resetForServerChange()
                     hasProfile = true
                 } catch (e: Throwable) {
-                    Toast.makeText(this, e.message ?: "Ugyldig serveradresse", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        e.message ?: getString(R.string.act_invalid_server_address),
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
-            .setNegativeButton("Avbryt", null)
+            .setNegativeButton(getString(R.string.act_cancel), null)
             .show()
     }
 }

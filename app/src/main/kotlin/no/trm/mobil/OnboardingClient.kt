@@ -1,5 +1,6 @@
 package no.trm.mobil
 
+import android.content.Context
 import no.trm.mobil.core.GrantedMode
 import no.trm.mobil.core.KeyManager
 import no.trm.mobil.core.LocalRouter
@@ -18,9 +19,15 @@ class OnboardingClient(
     private val keyManager: KeyManager,
     private val router: LocalRouter,
     private val profileStore: ProfileStore,
-    private val tunnelManager: SshTunnelManager
+    private val tunnelManager: SshTunnelManager,
+    private val context: Context? = null
 ) {
-    fun registerWithQr(rawQrJson: String, deviceName: String): ServerProfile {
+    fun registerWithQr(
+        rawQrJson: String,
+        deviceName: String,
+        context: Context? = null
+    ): ServerProfile {
+        val effectiveContext = context ?: this.context
         val qr = QrContract.parseQrJson(rawQrJson)
         val identity = keyManager.getOrCreateIdentity()
 
@@ -43,12 +50,14 @@ class OnboardingClient(
             deviceName = deviceName
         )
 
-        val responseJson = postRegisterViaLocalRouter(requestJson)
+        val responseJson = postRegisterViaLocalRouter(requestJson, effectiveContext)
         val resp = QrContract.parseRegisterResponse(responseJson)
         val sshUser = resp.sshUser
         val grantedMode = resp.grantedMode
         if (!resp.ok || sshUser == null || grantedMode == null) {
-            throw IOException(resp.error ?: "Registrering avvist av Lyrion-serveren")
+            val defaultError = effectiveContext?.getString(R.string.act_onboarding_rejected)
+                ?: "Registration rejected by the Lyrion server"
+            throw IOException(resp.error ?: defaultError)
         }
 
         val profile = ServerProfile(
@@ -127,7 +136,7 @@ class OnboardingClient(
         return updated
     }
 
-    private fun postRegisterViaLocalRouter(body: String): String {
+    private fun postRegisterViaLocalRouter(body: String, context: Context? = null): String {
         val url = URL("http://${LocalRouter.LOOPBACK_HOST}:${LocalRouter.HTTP_PORT}${QrContract.REGISTER_HTTP_PATH}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -145,7 +154,9 @@ class OnboardingClient(
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IOException("HTTP $code fra Lyrion: $text")
+                val errMsg = context?.getString(R.string.act_onboarding_http_error, code, text)
+                    ?: "HTTP $code from Lyrion: $text"
+                throw IOException(errMsg)
             }
             return text
         } finally {

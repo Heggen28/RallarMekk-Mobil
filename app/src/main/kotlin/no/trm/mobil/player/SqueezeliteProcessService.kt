@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import no.trm.mobil.R
 import org.lyrion.squeezelite.Library
 import kotlin.system.exitProcess
 
@@ -82,7 +83,7 @@ class SqueezeliteProcessService : Service(), Library.Listener {
         val lib = Library(this)
         if (!lib.isNativeLoaded) {
             sendEvent(SqueezeliteIpc.EVENT_LOAD_FAILED) {
-                putString(SqueezeliteIpc.KEY_MESSAGE, "Kunne ikke laste native lydmotor (libsqueezelite.so)")
+                putString(SqueezeliteIpc.KEY_MESSAGE, getString(R.string.playersvc_error_load_native_engine))
             }
             return
         }
@@ -95,7 +96,7 @@ class SqueezeliteProcessService : Service(), Library.Listener {
         )
         if (!started) {
             sendEvent(SqueezeliteIpc.EVENT_LOAD_FAILED) {
-                putString(SqueezeliteIpc.KEY_MESSAGE, "Klarte ikke starte Squeezelite-tråd")
+                putString(SqueezeliteIpc.KEY_MESSAGE, getString(R.string.playersvc_error_start_thread))
             }
         }
     }

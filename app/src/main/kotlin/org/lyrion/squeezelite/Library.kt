@@ -55,7 +55,7 @@ class Library(private val listener: Listener) {
         System.loadLibrary("squeezelite")
         true
     } catch (t: Throwable) {
-        listener.onNativeLog("Klarte ikke laste libsqueezelite.so: ${t.message ?: t.javaClass.simpleName}")
+        listener.onNativeLog("Failed to load libsqueezelite.so: ${t.message ?: t.javaClass.simpleName}")
         false
     }
 

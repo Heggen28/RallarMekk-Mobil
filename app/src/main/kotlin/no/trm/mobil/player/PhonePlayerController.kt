@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import no.trm.mobil.ProfileStore
+import no.trm.mobil.R
 import no.trm.mobil.core.GrantedMode
 import no.trm.mobil.core.KeyManager
 import no.trm.mobil.core.SshTunnelManager
@@ -295,7 +296,7 @@ class PhonePlayerController(
 
                 SqueezeliteIpc.EVENT_LOAD_FAILED -> {
                     val reason = data.getString(SqueezeliteIpc.KEY_MESSAGE)
-                        ?: "Klarte ikke starte Squeezelite-lydmotoren"
+                        ?: context.getString(R.string.playersvc_error_engine_start)
                     disableWithFailure(reason, blockedSlim = false)
                 }
 
@@ -326,7 +327,7 @@ class PhonePlayerController(
                 if (st is TunnelState.ConnectedLan || (st is TunnelState.ConnectedSsh && !st.slimPortBlocked)) {
                     updateStatus(
                         phase = PhonePlayerPhase.STARTING,
-                        message = "Gjenoppretter lydmotor…"
+                        message = context.getString(R.string.playersvc_status_restoring_engine)
                     )
                     mainHandler.postDelayed({
                         if (desiredEnabled && !engineStartSent) {
@@ -507,9 +508,9 @@ class PhonePlayerController(
 
     fun currentTitleForUi(): String {
         val live = latestSnapshot.title.trim()
-        if (live.isNotEmpty() && live != "Ingenting spilles") return live
+        if (!NowPlayingState.isIdleTitle(live)) return live
         val persisted = playbackPersistence.getPersistedPlayback()?.title?.trim().orEmpty()
-        return if (persisted.isNotEmpty() && persisted != "Ingenting spilles") persisted else ""
+        return if (!NowPlayingState.isIdleTitle(persisted)) persisted else ""
     }
 
     fun toggleFromQuickTile() {
@@ -554,7 +555,7 @@ class PhonePlayerController(
     fun enablePhonePlayer(transferFromMac: String? = null, selectOnConnect: Boolean = true) {
         val profile = profileStore.load()
         if (profile == null) {
-            updateStatus(PhonePlayerPhase.ERROR, "Konfigurer en Lyrion-server først.")
+            updateStatus(PhonePlayerPhase.ERROR, context.getString(R.string.playersvc_error_configure_server))
             return
         }
         val curTunnel = tunnelManager.currentState()
@@ -563,7 +564,7 @@ class PhonePlayerController(
         ) {
             updateStatus(
                 PhonePlayerPhase.BLOCKED_SLIM_PORT,
-                "Port 3483 er sperret på serveren (kun fjernkontroll :9000)."
+                context.getString(R.string.playersvc_error_slim_port_blocked)
             )
             return
         }
@@ -579,7 +580,7 @@ class PhonePlayerController(
         tunnelManager.setKeepAliveForPlayer(true)
         tunnelManager.onStart()
         registerVolumeObserver()
-        updateStatus(PhonePlayerPhase.STARTING, "Kobler telefonspiller til :3483…")
+        updateStatus(PhonePlayerPhase.STARTING, context.getString(R.string.playersvc_status_connecting_slim))
         startMediaLibraryService()
         startSnapshotPolling()
 
@@ -589,7 +590,7 @@ class PhonePlayerController(
             is TunnelState.ConnectedSsh -> {
                 if (stateAfterStart.slimPortBlocked) {
                     disableWithFailure(
-                        "Port 3483 er sperret på serveren (kun fjernkontroll :9000).",
+                        context.getString(R.string.playersvc_error_slim_port_blocked),
                         blockedSlim = true
                     )
                 } else {
@@ -993,7 +994,7 @@ class PhonePlayerController(
             is TunnelState.ConnectedSsh -> {
                 if (state.slimPortBlocked) {
                     disableWithFailure(
-                        "Port 3483 er sperret på serveren (kun fjernkontroll :9000).",
+                        context.getString(R.string.playersvc_error_slim_port_blocked),
                         blockedSlim = true
                     )
                 } else if (!isBoundToSqueezelite && !engineStartSent) {
@@ -1008,13 +1009,16 @@ class PhonePlayerController(
                 if (status.phase != PhonePlayerPhase.PLAYING) {
                     updateStatus(
                         PhonePlayerPhase.STARTING,
-                        "Nettbytte/venter (${state.delaySeconds}s)…"
+                        context.getString(R.string.playersvc_status_network_wait, state.delaySeconds)
                     )
                 }
             }
             is TunnelState.ProbingLan, is TunnelState.ConnectingSsh -> {
                 if (status.phase != PhonePlayerPhase.PLAYING) {
-                    updateStatus(PhonePlayerPhase.STARTING, "Kobler til RallarMekk…")
+                    updateStatus(
+                        PhonePlayerPhase.STARTING,
+                        context.getString(R.string.playersvc_status_connecting_rallarmekk)
+                    )
                 }
             }
             TunnelState.Disconnected, is TunnelState.Error -> Unit
@@ -1110,7 +1114,7 @@ class PhonePlayerController(
         if (!desiredEnabled) return
         if (address.isBlank()) {
             if (status.phase != PhonePlayerPhase.PLAYING) {
-                updateStatus(PhonePlayerPhase.STARTING, "Kobler til Lyrion…")
+                updateStatus(PhonePlayerPhase.STARTING, context.getString(R.string.playersvc_status_connecting_lyrion))
             }
             return
         }
@@ -1375,7 +1379,7 @@ class PhonePlayerController(
         val snap = latestSnapshot
         val active = desiredEnabled
         val playing = active && (nativePlaying || snap.mode == "play")
-        val hasSeeded = snap.title.isNotBlank() && snap.title != "Ingenting spilles"
+        val hasSeeded = !NowPlayingState.isIdleTitle(snap.title)
         ioExecutor.execute {
             val (artUri, artBytes) = if (active || hasSeeded) {
                 resolveArtworkForSnapshot(snap, active = true)

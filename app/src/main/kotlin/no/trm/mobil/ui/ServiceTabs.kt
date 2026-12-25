@@ -58,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import no.trm.mobil.R
 import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.ArtistDetail
 import no.trm.mobil.lyrion.BoardTile
@@ -137,26 +140,32 @@ fun RoonMusicTab(
             }
         }
 
-        val activeAppName = ui.musicApps.firstOrNull { it.cmd == activeCmd }?.name ?: "Musikk"
+        val activeAppName = ui.musicApps.firstOrNull { it.cmd == activeCmd }?.name
+            ?: stringResource(R.string.tabs_music_default_name)
+        val libraryScopeHint = stringResource(ui.libraryScope.searchHintRes)
         ServiceSearchBar(
             value = searchDraft,
             onValueChange = { searchDraft = it },
             placeholder = when {
                 isLibrary && ui.libraryViewMode == LibraryViewMode.ARTISTS -> {
                     val cnt = ui.libraryArtists.size
-                    if (cnt > 0) "Søk blant $cnt albumartister…" else "Søk blant albumartister…"
+                    if (cnt > 0) {
+                        pluralStringResource(R.plurals.tabs_search_album_artists_count, cnt, cnt)
+                    } else {
+                        stringResource(R.string.tabs_search_album_artists)
+                    }
                 }
                 isLibrary && ui.libraryAlbums.isNotEmpty() -> {
-                    val cntLabel = if (ui.libraryHasMore && ui.libraryTotalCount <= ui.libraryAlbums.size) {
-                        "${ui.libraryAlbums.size}+"
+                    if (ui.libraryHasMore && ui.libraryTotalCount <= ui.libraryAlbums.size) {
+                        stringResource(R.string.tabs_search_albums_more, ui.libraryAlbums.size, libraryScopeHint)
                     } else {
-                        "${ui.libraryTotalCount.coerceAtLeast(ui.libraryAlbums.size)}"
+                        val totalCount = ui.libraryTotalCount.coerceAtLeast(ui.libraryAlbums.size)
+                        pluralStringResource(R.plurals.tabs_search_albums_count, totalCount, totalCount, libraryScopeHint)
                     }
-                    "Søk blant $cntLabel album (${ui.libraryScope.searchHintLabel})…"
                 }
-                isLibrary -> "Søk i biblioteket (${ui.libraryScope.searchHintLabel})…"
-                isListenLater -> "Søk i Listen Later…"
-                else -> "Søk i $activeAppName…"
+                isLibrary -> stringResource(R.string.tabs_search_library, libraryScopeHint)
+                isListenLater -> stringResource(R.string.tabs_search_listen_later)
+                else -> stringResource(R.string.tabs_search_in_app, activeAppName)
             },
             accentColor = accent,
             onSearch = { controller.searchMusic(searchDraft) },
@@ -195,7 +204,7 @@ fun RoonMusicTab(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Tilbake",
+                    contentDescription = stringResource(R.string.tabs_cd_back),
                     tint = accent,
                     modifier = Modifier.size(18.dp)
                 )
@@ -218,7 +227,7 @@ fun RoonMusicTab(
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = if (isSpotify) "▶ Spill liste" else "▶ Spill alle",
+                            text = if (isSpotify) stringResource(R.string.tabs_play_list) else stringResource(R.string.tabs_play_all),
                             color = Color(0xFF0E1014),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -236,7 +245,7 @@ fun RoonMusicTab(
             }
         } else if (ui.musicItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Ingen elementer funnet", color = RoonColors.TextMuted, fontSize = 13.sp)
+                Text(stringResource(R.string.tabs_empty_items), color = RoonColors.TextMuted, fontSize = 13.sp)
             }
         } else {
             val isRoot = ui.musicBreadcrumbs.isEmpty() && ui.musicSearchQuery.isBlank()
@@ -394,7 +403,7 @@ private fun MusicArtworkGrid(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Spill",
+                                        contentDescription = stringResource(R.string.tabs_cd_play),
                                         tint = Color(0xFF0E1014),
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -504,17 +513,17 @@ private fun MusicTrackAndFolderList(
                 if (item.hasItems) {
                     if (item.isAudio) {
                         IconButton(onClick = { controller.playMusicItem(item) }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = accent)
+                            Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = accent)
                         }
                     }
                     Icon(TrmIcons.ChevronRight, contentDescription = null, tint = RoonColors.TextMuted)
                 } else {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = accent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = accent, modifier = Modifier.size(20.dp))
                 }
                 if (queueable) {
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Valg", tint = RoonColors.TextMuted)
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.tabs_cd_options), tint = RoonColors.TextMuted)
                         }
                         QueueMenu(menuOpen, { menuOpen = false }) { mode -> controller.queueMusicItem(item, mode) }
                     }
@@ -564,7 +573,7 @@ private fun LibraryMainView(
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = scopeOpt.label,
+                            text = stringResource(scopeOpt.labelRes),
                             color = if (active) Color(0xFF0E1014) else RoonColors.TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -592,7 +601,7 @@ private fun LibraryMainView(
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = mode.label,
+                            text = stringResource(mode.labelRes),
                             color = if (selected) Color(0xFF0E1014) else RoonColors.TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -626,10 +635,10 @@ private fun LibraryAlbumGridView(
     val rows = remember(ui.libraryAlbums) { ui.libraryAlbums.chunked(2) }
     val sortOptions = remember {
         listOf(
-            "new" to "Nylig",
-            "artflow" to "Artist",
-            "album" to "A–Å",
-            "yearalbum" to "Årstall"
+            "new" to R.string.tabs_sort_recent,
+            "artflow" to R.string.tabs_sort_artist,
+            "album" to R.string.tabs_sort_alpha,
+            "yearalbum" to R.string.tabs_sort_year
         )
     }
     LazyColumn(
@@ -646,9 +655,12 @@ private fun LibraryAlbumGridView(
                 val shownCount = ui.libraryAlbums.size
                 val totalCount = ui.libraryTotalCount.coerceAtLeast(shownCount)
                 val countText = when {
-                    ui.libraryHasMore && totalCount > shownCount -> "$shownCount av $totalCount"
-                    ui.libraryHasMore -> "$shownCount+ album"
-                    else -> "$totalCount album"
+                    ui.libraryHasMore && totalCount > shownCount ->
+                        stringResource(R.string.tabs_albums_shown_of_total, shownCount, totalCount)
+                    ui.libraryHasMore ->
+                        stringResource(R.string.tabs_albums_count_more, shownCount)
+                    else ->
+                        pluralStringResource(R.plurals.tabs_albums_count, totalCount, totalCount)
                 }
                 Text(
                     text = countText,
@@ -656,7 +668,7 @@ private fun LibraryAlbumGridView(
                     fontSize = 12.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for ((key, label) in sortOptions) {
+                    for ((key, labelRes) in sortOptions) {
                         val selected = ui.librarySort == key
                         Box(
                             modifier = Modifier
@@ -671,7 +683,7 @@ private fun LibraryAlbumGridView(
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = label,
+                                text = stringResource(labelRes),
                                 color = if (selected) Color(0xFF0E1014) else RoonColors.TextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
@@ -691,10 +703,10 @@ private fun LibraryAlbumGridView(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val emptyText = when {
-                        ui.musicSearchQuery.isNotBlank() -> "Ingen album funnet"
-                        ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> "Ingen lokale album skannet på Pi ennå"
-                        ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> "Ingen TIDAL-album i Lyrion-biblioteket ennå"
-                        else -> "Ingen album funnet"
+                        ui.musicSearchQuery.isNotBlank() -> stringResource(R.string.tabs_empty_albums)
+                        ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> stringResource(R.string.tabs_empty_local_albums)
+                        ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> stringResource(R.string.tabs_empty_tidal_albums)
+                        else -> stringResource(R.string.tabs_empty_albums)
                     }
                     Text(
                         text = emptyText,
@@ -708,9 +720,9 @@ private fun LibraryAlbumGridView(
                             LibrarySourceScope.ALL
                         }
                         val nextLabel = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
-                            "Bytt til Kun TIDAL"
+                            stringResource(R.string.tabs_switch_to_tidal_only)
                         } else {
-                            "Vis Alle"
+                            stringResource(R.string.tabs_show_all)
                         }
                         val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
                             RoonColors.TidalCyan
@@ -743,7 +755,7 @@ private fun LibraryAlbumGridView(
             ) {
                 for (album in pair) {
                     val showBadge = ui.libraryScope == LibrarySourceScope.ALL
-                    val badgeLabel = album.sourceBadge.ifBlank { "LOKAL" }
+                    val badgeLabel = album.sourceBadge.ifBlank { stringResource(R.string.tabs_badge_local) }
                     val badgeBg = if (album.isOnlineStream) {
                         RoonColors.TidalCyan.copy(alpha = 0.92f)
                     } else {
@@ -855,10 +867,10 @@ private fun LibraryArtistListView(
             verticalArrangement = Arrangement.Center
         ) {
             val emptyArtistText = when {
-                ui.musicSearchQuery.isNotBlank() -> "Ingen artister funnet"
-                ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> "Ingen lokale artister skannet på Pi ennå"
-                ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> "Ingen TIDAL-artister funnet"
-                else -> "Ingen artister funnet"
+                ui.musicSearchQuery.isNotBlank() -> stringResource(R.string.tabs_empty_artists)
+                ui.libraryScope == LibrarySourceScope.LOCAL_ONLY -> stringResource(R.string.tabs_empty_local_artists)
+                ui.libraryScope == LibrarySourceScope.TIDAL_ONLY -> stringResource(R.string.tabs_empty_tidal_artists)
+                else -> stringResource(R.string.tabs_empty_artists)
             }
             Text(
                 text = emptyArtistText,
@@ -872,9 +884,9 @@ private fun LibraryArtistListView(
                     LibrarySourceScope.ALL
                 }
                 val nextLabel = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
-                    "Bytt til Kun TIDAL"
+                    stringResource(R.string.tabs_switch_to_tidal_only)
                 } else {
-                    "Vis Alle"
+                    stringResource(R.string.tabs_show_all)
                 }
                 val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
                     RoonColors.TidalCyan
@@ -916,7 +928,7 @@ private fun LibraryArtistListView(
         ) {
             item {
                 Text(
-                    text = "${ui.libraryArtists.size} albumartister",
+                    text = pluralStringResource(R.plurals.tabs_album_artists_count, ui.libraryArtists.size, ui.libraryArtists.size),
                     color = RoonColors.TextSecondary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(bottom = 4.dp)
@@ -1018,9 +1030,10 @@ private fun LibraryAlbumDetailView(
     val hasMultipleDiscs = remember(ui.selectedAlbumTracks) {
         ui.selectedAlbumTracks.map { it.disc }.distinct().size > 1
     }
-    val albumFormatLabel = remember(ui.selectedAlbumTracks, album.sourceBadge) {
+    val localBadge = stringResource(R.string.tabs_badge_local)
+    val albumFormatLabel = remember(ui.selectedAlbumTracks, album.sourceBadge, localBadge) {
         ui.selectedAlbumTracks.firstOrNull { it.formatBadge.isNotBlank() }?.formatBadge
-            ?: album.sourceBadge.ifBlank { if (!album.isOnlineStream) "LOKAL" else "" }
+            ?: album.sourceBadge.ifBlank { if (!album.isOnlineStream) localBadge else "" }
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1035,9 +1048,9 @@ private fun LibraryAlbumDetailView(
                     .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Tilbake til album", color = RoonColors.Accent, fontSize = 13.sp)
+                Text(stringResource(R.string.tabs_back_to_albums), color = RoonColors.Accent, fontSize = 13.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LyrionArtwork(
@@ -1099,7 +1112,7 @@ private fun LibraryAlbumDetailView(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Spill album", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.tabs_play_album), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1111,7 +1124,7 @@ private fun LibraryAlbumDetailView(
                         shape = RoundedCornerShape(999.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                     ) {
-                        Text(mode.label, color = RoonColors.TextPrimary, fontSize = 12.sp)
+                        Text(stringResource(mode.labelRes), color = RoonColors.TextPrimary, fontSize = 12.sp)
                     }
                 }
             }
@@ -1127,7 +1140,7 @@ private fun LibraryAlbumDetailView(
                 val showDiscHeader = hasMultipleDiscs && (idx == 0 || ui.selectedAlbumTracks[idx - 1].disc != tr.disc)
                 if (showDiscHeader) {
                     Text(
-                        text = "Disk ${tr.disc}",
+                        text = stringResource(R.string.tabs_disc_number, tr.disc),
                         color = RoonColors.Accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1165,7 +1178,7 @@ private fun LibraryAlbumDetailView(
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Valg", tint = RoonColors.TextMuted)
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.tabs_cd_options), tint = RoonColors.TextMuted)
                         }
                         QueueMenu(menuOpen, { menuOpen = false }) { mode ->
                             controller.queueAlbumTrack(album, idx, tr, mode)
@@ -1196,9 +1209,9 @@ private fun LibraryArtistDetailView(
                     .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.Accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Tilbake til bibliotek", color = RoonColors.Accent, fontSize = 13.sp)
+                Text(stringResource(R.string.tabs_back_to_library), color = RoonColors.Accent, fontSize = 13.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LyrionArtwork(
@@ -1218,8 +1231,8 @@ private fun LibraryArtistDetailView(
                     )
                     if (!ui.isArtistLoading) {
                         val summary = listOfNotNull(
-                            artist.albums.size.takeIf { it > 0 }?.let { "$it album" },
-                            artist.tracks.size.takeIf { it > 0 }?.let { "$it låter" }
+                            artist.albums.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tabs_albums_count, it, it) },
+                            artist.tracks.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tabs_tracks_count, it, it) }
                         ).joinToString(" · ")
                         if (summary.isNotBlank()) {
                             Text(summary, color = RoonColors.TextSecondary, fontSize = 12.sp)
@@ -1232,7 +1245,7 @@ private fun LibraryArtistDetailView(
                         border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.TidalCyan),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text("Åpne i TIDAL →", color = RoonColors.TidalCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(stringResource(R.string.tabs_open_in_tidal), color = RoonColors.TidalCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1248,7 +1261,7 @@ private fun LibraryArtistDetailView(
             if (artist.albums.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Album",
+                        text = stringResource(R.string.tabs_section_albums),
                         fontFamily = FontFamily.Serif,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1293,7 +1306,7 @@ private fun LibraryArtistDetailView(
             if (artist.tracks.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Låter i biblioteket",
+                        text = stringResource(R.string.tabs_section_library_tracks),
                         fontFamily = FontFamily.Serif,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1361,14 +1374,14 @@ private fun ListenLaterView(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.paired) "${filtered.size} i Listen Later" else "Roon Listen Later",
+                        text = if (state.paired) stringResource(R.string.tabs_listen_later_count, filtered.size) else "Roon Listen Later",
                         color = RoonColors.TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     val meta = listOfNotNull(
                         state.coreName.takeIf { it.isNotBlank() },
-                        state.updatedAt.takeIf { it.isNotBlank() }?.let { "Oppdatert $it" }
+                        state.updatedAt.takeIf { it.isNotBlank() }?.let { stringResource(R.string.tabs_updated_at, it) }
                     ).joinToString(" · ")
                     if (meta.isNotBlank()) {
                         Text(meta, color = RoonColors.TextMuted, fontSize = 11.sp)
@@ -1390,7 +1403,7 @@ private fun ListenLaterView(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = if (ui.isListenLaterLoading) "Henter…" else "Oppdater fra Roon",
+                        text = if (ui.isListenLaterLoading) stringResource(R.string.tabs_fetching) else stringResource(R.string.tabs_refresh_from_roon),
                         color = RoonColors.SignalViolet,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1411,13 +1424,13 @@ private fun ListenLaterView(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Koble til Roon for første synkronisering",
+                        text = stringResource(R.string.tabs_roon_connect_title),
                         color = RoonColors.TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Åpne Roon → Settings → Extensions og trykk Enable ved «Deep Roon MCP». Trykk deretter Oppdater fra Roon over.",
+                        text = stringResource(R.string.tabs_roon_connect_body),
                         color = RoonColors.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -1432,7 +1445,7 @@ private fun ListenLaterView(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (q.isNotEmpty()) "Ingen treff i Listen Later" else "Listen Later-køen i Roon er tom",
+                        text = if (q.isNotEmpty()) stringResource(R.string.tabs_listen_later_no_hits) else stringResource(R.string.tabs_listen_later_empty),
                         color = RoonColors.TextMuted,
                         fontSize = 13.sp
                     )
@@ -1472,7 +1485,7 @@ private fun ListenLaterAlbumCard(
     val isLibrary = item.source.equals("library", ignoreCase = true)
     val badgeBg = if (isLibrary) Color(0xD8111317) else RoonColors.TidalCyan.copy(alpha = 0.92f)
     val badgeFg = if (isLibrary) RoonColors.LosslessGreen else Color(0xFF0E1014)
-    val badgeLabel = if (isLibrary) "LOKAL" else item.source.uppercase()
+    val badgeLabel = if (isLibrary) stringResource(R.string.tabs_badge_local) else item.source.uppercase()
 
     Column(
         modifier = modifier.clickable(onClick = onPlay)
@@ -1515,7 +1528,7 @@ private fun ListenLaterAlbumCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Spill i TIDAL",
+                    contentDescription = stringResource(R.string.tabs_cd_play_in_tidal),
                     tint = Color(0xFF0E1014),
                     modifier = Modifier.size(20.dp)
                 )
@@ -1545,7 +1558,7 @@ private fun ListenLaterAlbumCard(
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "Søk i TIDAL →",
+            text = stringResource(R.string.tabs_search_in_tidal),
             color = RoonColors.TidalCyan,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -1567,7 +1580,7 @@ fun RoonNrkTab(
         ServiceSearchBar(
             value = searchDraft,
             onValueChange = { searchDraft = it },
-            placeholder = "Søk i NRK Radio – podkast, serie, hørespill…",
+            placeholder = stringResource(R.string.tabs_search_nrk),
             accentColor = RoonColors.NrkBlue,
             onSearch = { controller.searchNrk(searchDraft) },
             onClear = {
@@ -1597,7 +1610,7 @@ fun RoonNrkTab(
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = sub.label,
+                        text = stringResource(sub.labelRes),
                         color = if (active) Color(0xFF0A1018) else RoonColors.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1638,9 +1651,10 @@ private fun NrkForYouView(
     ui: RoonUiState,
     controller: RoonController
 ) {
-    val grouped = remember(ui.nrkForYouItems) {
+    val defaultSectionTitle = stringResource(R.string.tabs_nrk_recommended)
+    val grouped = remember(ui.nrkForYouItems, defaultSectionTitle) {
         ui.nrkForYouItems
-            .groupBy { it.section.ifBlank { "Anbefalt fra NRK" } }
+            .groupBy { it.section.ifBlank { defaultSectionTitle } }
             .entries
             .take(5)
             .toList()
@@ -1654,7 +1668,7 @@ private fun NrkForYouView(
         if (ui.nrkChannels.isNotEmpty()) {
             item {
                 Text(
-                    text = "Direkte nå",
+                    text = stringResource(R.string.tabs_nrk_live_now),
                     fontFamily = FontFamily.Serif,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1682,7 +1696,7 @@ private fun NrkForYouView(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "● DIREKTE",
+                                text = stringResource(R.string.tabs_nrk_live_badge),
                                 color = RoonColors.NrkBlue,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
@@ -1704,7 +1718,7 @@ private fun NrkForYouView(
         if (ui.nrkFavorites.isNotEmpty()) {
             item {
                 Text(
-                    text = "Dine favoritter & podkaster",
+                    text = stringResource(R.string.tabs_nrk_favorites_podcasts),
                     fontFamily = FontFamily.Serif,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1779,7 +1793,7 @@ private fun NrkFavoriteRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (isLive) "Direktekanal · 3t tidsskift" else "NRK Podkast",
+                text = if (isLive) stringResource(R.string.tabs_nrk_live_channel_timeshift) else stringResource(R.string.tabs_nrk_podcast),
                 color = RoonColors.TextSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -1787,7 +1801,7 @@ private fun NrkFavoriteRow(
             )
         }
         IconButton(onClick = { controller.playTile(fav) }) {
-            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.NrkBlue)
+            Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = RoonColors.NrkBlue)
         }
     }
 }
@@ -1884,9 +1898,9 @@ private fun NrkExploreView(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(ui.nrkOpenPageTitle.ifBlank { "Kategorier" }, color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(ui.nrkOpenPageTitle.ifBlank { stringResource(R.string.tabs_nrk_categories) }, color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
         if (ui.isNrkLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1967,9 +1981,9 @@ private fun NrkSeriesDetailView(
                     .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Tilbake til NRK", color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.tabs_back_to_nrk), color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LyrionArtwork(
@@ -1988,7 +2002,7 @@ private fun NrkSeriesDetailView(
                         color = RoonColors.TextPrimary
                     )
                     Text(
-                        text = "${detail.episodes.size} episoder",
+                        text = pluralStringResource(R.plurals.tabs_episodes_count, detail.episodes.size, detail.episodes.size),
                         color = RoonColors.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -1996,7 +2010,7 @@ private fun NrkSeriesDetailView(
             }
         }
         items(detail.episodes) { ep ->
-            val durMin = if (ep.durationSec > 0) "${(ep.durationSec / 60).coerceAtLeast(1)} min" else ""
+            val durMin = if (ep.durationSec > 0) stringResource(R.string.tabs_duration_min, (ep.durationSec / 60).coerceAtLeast(1)) else ""
             val meta = listOf(ep.date.take(10), durMin).filter { it.isNotBlank() }.joinToString(" · ")
             Row(
                 modifier = Modifier
@@ -2045,7 +2059,7 @@ private fun NrkSeriesDetailView(
                         .background(RoonColors.NrkBlue),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = Color(0xFF0A1018), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = Color(0xFF0A1018), modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -2071,9 +2085,9 @@ private fun NrkSearchResultsView(
                     .padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.NrkBlue, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Søketreff for «$query» (${hits.size})", color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.tabs_nrk_search_hits, query, hits.size), color = RoonColors.NrkBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
         items(hits) { hit ->
@@ -2140,9 +2154,9 @@ private fun NrkLiveChannelsView(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ch.name, color = RoonColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Direkte · 3t tidsskift", color = RoonColors.TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.tabs_nrk_live_timeshift), color = RoonColors.TextSecondary, fontSize = 12.sp)
                 }
-                Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.NrkBlue)
+                Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = RoonColors.NrkBlue)
             }
         }
     }
@@ -2179,7 +2193,7 @@ fun RoonStorytelTab(
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = sub.label,
+                        text = stringResource(sub.labelRes),
                         color = if (active) Color(0xFF110D0A) else RoonColors.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -2210,7 +2224,7 @@ fun RoonStorytelTab(
                 if (rest.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Bokhylle",
+                            text = stringResource(R.string.tabs_storytel_bookshelf),
                             fontFamily = FontFamily.Serif,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -2228,7 +2242,7 @@ fun RoonStorytelTab(
         ServiceSearchBar(
             value = searchDraft,
             onValueChange = { searchDraft = it },
-            placeholder = "Søk i Storytel etter bok, forfatter eller serie…",
+            placeholder = stringResource(R.string.tabs_search_storytel),
             accentColor = RoonColors.StorytelOrange,
             onSearch = { controller.searchStorytelExplore(searchDraft) },
             onClear = {
@@ -2245,7 +2259,7 @@ fun RoonStorytelTab(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.StorytelOrange, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.StorytelOrange, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = (listOf("Storytel") + ui.storytelBreadcrumbs.map { it.title }).joinToString(" / "),
@@ -2286,7 +2300,7 @@ fun RoonStorytelTab(
                         if (item.imagePath != null) {
                             LyrionArtwork(
                                 imagePath = item.imagePath,
-                                fallbackText = "BOK",
+                                fallbackText = stringResource(R.string.tabs_fallback_book),
                                 modifier = Modifier.size(48.dp),
                                 cornerRadiusDp = 5
                             )
@@ -2327,7 +2341,7 @@ private fun StorytelHeroCard(
             .padding(14.dp)
     ) {
         Text(
-            text = "FORTSETT Å LYTTE",
+            text = stringResource(R.string.tabs_storytel_continue_listening),
             color = RoonColors.StorytelOrange,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
@@ -2337,7 +2351,7 @@ private fun StorytelHeroCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             LyrionArtwork(
                 imagePath = book.imagePath,
-                fallbackText = "BOK",
+                fallbackText = stringResource(R.string.tabs_fallback_book),
                 modifier = Modifier.size(84.dp),
                 cornerRadiusDp = 6
             )
@@ -2379,7 +2393,7 @@ private fun StorytelHeroCard(
         ) {
             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Fortsett lydbok", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.tabs_storytel_continue_audiobook), fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -2403,7 +2417,7 @@ private fun StorytelBookRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             LyrionArtwork(
                 imagePath = book.imagePath,
-                fallbackText = "BOK",
+                fallbackText = stringResource(R.string.tabs_fallback_book),
                 modifier = Modifier.size(54.dp),
                 cornerRadiusDp = 5
             )
@@ -2418,7 +2432,7 @@ private fun StorytelBookRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = RoonColors.StorytelOrange)
+            Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = RoonColors.StorytelOrange)
         }
         if (book.durationSec > 0 && book.posSec > 0) {
             Spacer(Modifier.height(8.dp))
@@ -2443,17 +2457,17 @@ fun RoonPocketTab(
     controller: RoonController
 ) {
     val subTabs = listOf(
-        "subs" to "Podkaster",
-        "up_next" to "Neste i kø",
-        "in_progress" to "Påbegynt",
-        "new_releases" to "Nye"
+        "subs" to R.string.tabs_pocket_podcasts,
+        "up_next" to R.string.tabs_pocket_up_next,
+        "in_progress" to R.string.tabs_pocket_in_progress,
+        "new_releases" to R.string.tabs_pocket_new
     )
     Column(modifier = Modifier.fillMaxSize()) {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(subTabs) { (key, label) ->
+            items(subTabs) { (key, labelRes) ->
                 val active = ui.pocketTab == key
                 Box(
                     modifier = Modifier
@@ -2468,7 +2482,7 @@ fun RoonPocketTab(
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = label,
+                        text = stringResource(labelRes),
                         color = if (active) Color(0xFF140B0B) else RoonColors.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -2488,7 +2502,7 @@ fun RoonPocketTab(
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = "Konto: $accLabel",
+                            text = stringResource(R.string.tabs_pocket_account_chip, accLabel),
                             color = RoonColors.TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -2515,13 +2529,13 @@ fun RoonPocketTab(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Velg Pocket Casts-konto",
+                            text = stringResource(R.string.tabs_pocket_choose_account_title),
                             color = RoonColors.TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Flere kontoer finnes på serveren, og denne spilleren har ikke en fast konto på brettet. Velg hvilken konto som skal brukes her:",
+                            text = stringResource(R.string.tabs_pocket_choose_account_body),
                             color = RoonColors.TextSecondary,
                             fontSize = 12.sp
                         )
@@ -2555,7 +2569,7 @@ fun RoonPocketTab(
                         }
                         Icon(
                             imageVector = TrmIcons.ChevronRight,
-                            contentDescription = "Velg",
+                            contentDescription = stringResource(R.string.tabs_cd_select),
                             tint = RoonColors.PocketCoral
                         )
                     }
@@ -2573,7 +2587,7 @@ fun RoonPocketTab(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tilbake", tint = RoonColors.PocketCoral, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.tabs_cd_back), tint = RoonColors.PocketCoral, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(openSub.title, color = RoonColors.PocketCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -2675,7 +2689,7 @@ private fun PocketEmptyState(onReload: () -> Unit) {
             modifier = Modifier.padding(24.dp)
         ) {
             Text(
-                text = "Ingen podkaster lastet ennå",
+                text = stringResource(R.string.tabs_pocket_empty),
                 color = RoonColors.TextMuted,
                 fontSize = 14.sp
             )
@@ -2684,7 +2698,7 @@ private fun PocketEmptyState(onReload: () -> Unit) {
                 shape = RoundedCornerShape(999.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.PocketCoral)
             ) {
-                Text("Last inn på nytt", color = RoonColors.PocketCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.tabs_reload), color = RoonColors.PocketCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -2740,7 +2754,7 @@ private fun PocketEpisodeRow(
                     .background(RoonColors.PocketCoral),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Spill", tint = Color(0xFF140B0B), modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = Color(0xFF140B0B), modifier = Modifier.size(18.dp))
             }
         }
         if (progress > 0f) {
@@ -2781,7 +2795,7 @@ private fun ServiceSearchBar(
         trailingIcon = {
             if (value.isNotEmpty()) {
                 IconButton(onClick = onClear) {
-                    Icon(Icons.Default.Close, contentDescription = "Tøm", tint = RoonColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.tabs_cd_clear), tint = RoonColors.TextSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         },
@@ -2805,7 +2819,7 @@ private fun QueueMenu(expanded: Boolean, onDismiss: () -> Unit, onPick: (QueueMo
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         for (mode in QueueMode.values()) {
             DropdownMenuItem(
-                text = { Text(mode.label) },
+                text = { Text(stringResource(mode.labelRes)) },
                 onClick = {
                     onDismiss()
                     onPick(mode)

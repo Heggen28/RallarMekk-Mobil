@@ -11,6 +11,36 @@ import android.service.quicksettings.TileService
 import no.trm.mobil.MainActivity
 import no.trm.mobil.R
 import no.trm.mobil.TrmMobilApp
+import no.trm.mobil.lyrion.NowPlayingState
+
+data class QuickTileStrings(
+    val setupRequired: String = "Setup required",
+    val remoteOnly: String = "Remote control only",
+    val playingOnPhone: String = "Playing on phone",
+    val connecting: String = "Connecting…",
+    val paused: String = "Paused",
+    val pausedWithTitleFormat: String = "Paused · %1\$s",
+    val tapToRetry: String = "Tap to retry",
+    val tapToPlay: String = "Tap to play"
+) {
+    fun formatPausedWithTitle(title: String): String =
+        String.format(pausedWithTitleFormat, title)
+
+    companion object {
+        val DEFAULT_EN = QuickTileStrings()
+
+        fun fromContext(context: Context): QuickTileStrings = QuickTileStrings(
+            setupRequired = context.getString(R.string.playersvc_tile_setup_required),
+            remoteOnly = context.getString(R.string.playersvc_tile_remote_only),
+            playingOnPhone = context.getString(R.string.playersvc_tile_playing_on_phone),
+            connecting = context.getString(R.string.playersvc_tile_connecting),
+            paused = context.getString(R.string.playersvc_tile_paused),
+            pausedWithTitleFormat = context.getString(R.string.playersvc_tile_paused_with_title),
+            tapToRetry = context.getString(R.string.playersvc_tile_tap_to_retry),
+            tapToPlay = context.getString(R.string.playersvc_tile_tap_to_play)
+        )
+    }
+}
 
 data class QuickTileUiModel(
     val tileState: Int,
@@ -25,53 +55,58 @@ object QuickTileUiStateResolver {
         phase: PhonePlayerPhase,
         isPlayingAudio: Boolean,
         currentTitle: String,
-        isDeviceLocked: Boolean = false
+        isDeviceLocked: Boolean = false,
+        strings: QuickTileStrings = QuickTileStrings.DEFAULT_EN
     ): QuickTileUiModel {
-        val cleanTitle = if (isDeviceLocked) {
+        val cleanTitle = if (isDeviceLocked || NowPlayingState.isIdleTitle(currentTitle)) {
             ""
         } else {
-            currentTitle.trim().takeIf { it.isNotEmpty() && it != "Ingenting spilles" }.orEmpty()
+            currentTitle.trim()
         }
         if (!hasProfile) {
             return QuickTileUiModel(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = "Oppsett kreves",
+                subtitle = strings.setupRequired,
                 opensAppOnTap = true
             )
         }
         if (slimPortBlocked || phase == PhonePlayerPhase.BLOCKED_SLIM_PORT) {
             return QuickTileUiModel(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = "Kun fjernkontroll",
+                subtitle = strings.remoteOnly,
                 opensAppOnTap = true
             )
         }
         if (isPlayingAudio || phase == PhonePlayerPhase.PLAYING) {
             return QuickTileUiModel(
                 tileState = Tile.STATE_ACTIVE,
-                subtitle = cleanTitle.ifEmpty { "Spiller på telefon" },
+                subtitle = cleanTitle.ifEmpty { strings.playingOnPhone },
                 opensAppOnTap = false
             )
         }
         return when (phase) {
             PhonePlayerPhase.STARTING -> QuickTileUiModel(
                 tileState = Tile.STATE_ACTIVE,
-                subtitle = "Kobler til…",
+                subtitle = strings.connecting,
                 opensAppOnTap = false
             )
             PhonePlayerPhase.CONNECTED -> QuickTileUiModel(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = if (cleanTitle.isNotEmpty()) "Pauset · $cleanTitle" else "Pauset",
+                subtitle = if (cleanTitle.isNotEmpty()) {
+                    strings.formatPausedWithTitle(cleanTitle)
+                } else {
+                    strings.paused
+                },
                 opensAppOnTap = false
             )
             PhonePlayerPhase.ERROR -> QuickTileUiModel(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = "Trykk for nytt forsøk",
+                subtitle = strings.tapToRetry,
                 opensAppOnTap = false
             )
             PhonePlayerPhase.OFF, PhonePlayerPhase.BLOCKED_SLIM_PORT, PhonePlayerPhase.PLAYING -> QuickTileUiModel(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = cleanTitle.ifEmpty { "Trykk for avspilling" },
+                subtitle = cleanTitle.ifEmpty { strings.tapToPlay },
                 opensAppOnTap = false
             )
         }
@@ -120,7 +155,8 @@ class TrmQuickTileService : TileService() {
             phase = controller.status.phase,
             isPlayingAudio = controller.isCurrentlyPlayingAudio(),
             currentTitle = controller.currentTitleForUi(),
-            isDeviceLocked = isLocked
+            isDeviceLocked = isLocked,
+            strings = QuickTileStrings.fromContext(this)
         )
     }
 

@@ -3,9 +3,11 @@ package no.trm.mobil.ui
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.AlbumTrack
@@ -43,12 +45,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-enum class RoonTab(val label: String) {
-    OVERSIKT("Oversikt"),
-    MUSIKK_TIDAL("Musikk"),
-    NRK("NRK"),
-    STORYTEL("Storytel"),
-    PODKASTER("Pocketcast");
+enum class RoonTab(@StringRes val labelRes: Int) {
+    OVERSIKT(R.string.ctrl_tab_overview),
+    MUSIKK_TIDAL(R.string.ctrl_tab_music),
+    NRK(R.string.ctrl_tab_nrk),
+    STORYTEL(R.string.ctrl_tab_storytel),
+    PODKASTER(R.string.ctrl_tab_podcasts);
 
     companion object {
         /** Storytel vises bare når serveren har det. */
@@ -57,15 +59,15 @@ enum class RoonTab(val label: String) {
     }
 }
 
-enum class NrkSubTab(val label: String) {
-    FOR_YOU("For deg"),
-    EXPLORE("Utforsk"),
-    LIVE("Direkte")
+enum class NrkSubTab(@StringRes val labelRes: Int) {
+    FOR_YOU(R.string.ctrl_nrk_for_you),
+    EXPLORE(R.string.ctrl_nrk_explore),
+    LIVE(R.string.ctrl_nrk_live)
 }
 
-enum class StorytelSubTab(val label: String) {
-    SHELF("Bokhylle"),
-    EXPLORE("Utforsk & Søk")
+enum class StorytelSubTab(@StringRes val labelRes: Int) {
+    SHELF(R.string.ctrl_storytel_shelf),
+    EXPLORE(R.string.ctrl_storytel_explore)
 }
 
 enum class TileMoveMode {
@@ -75,9 +77,9 @@ enum class TileMoveMode {
     LAST
 }
 
-enum class LibraryViewMode(val label: String) {
-    ALBUMS("Album"),
-    ARTISTS("Artister")
+enum class LibraryViewMode(@StringRes val labelRes: Int) {
+    ALBUMS(R.string.ctrl_view_albums),
+    ARTISTS(R.string.ctrl_view_artists)
 }
 
 data class VolumeHudState(
@@ -192,11 +194,12 @@ class RoonController(
     private val onPhoneSnapshotUpdated: (String, NowPlayingState, Int) -> Unit = { _, _, _ -> },
     private val onRemoteSnapshotUpdated: (String, String, NowPlayingState, Int) -> Unit = { _, _, _, _ -> },
     private val onMaxVolUpdated: (Int) -> Unit = {},
-    private val phonePlayerNameProvider: () -> String = { "Denne telefonen" },
+    private val phonePlayerNameProvider: () -> String = { context.applicationContext.getString(R.string.ctrl_this_phone) },
     private val isSlimPortBlockedProvider: () -> Boolean = { false },
     private val shouldAutoPreferPhoneNowProvider: () -> Boolean = { false },
     private val onYieldRemoteSession: () -> Unit = {}
 ) {
+    private val appContext: Context = context.applicationContext
     private val prefs = context.getSharedPreferences("trm_roon_ui", Context.MODE_PRIVATE)
     private val storytelSupport = StorytelSupport(context)
     private val listenLaterSupport = ListenLaterSupport(context)
@@ -559,7 +562,7 @@ class RoonController(
                         players = sortPlayersByRecency(players, fallback.id, recent, phoneMac),
                         showZoneSheet = false,
                         undoPosSec = null,
-                        toastMessage = "Telefonspiller slått av · Styrer ${fallback.name}"
+                        toastMessage = appContext.getString(R.string.ctrl_toast_phone_disabled_controlling, fallback.name)
                     )
                 }
                 refreshBoardAndStatus(fallback.id)
@@ -630,7 +633,7 @@ class RoonController(
                 tiles = visible,
                 archivedTiles = archList,
                 managingTileKey = null,
-                toastMessage = "Flis arkivert"
+                toastMessage = appContext.getString(R.string.ctrl_toast_tile_archived)
             )
         }
     }
@@ -656,7 +659,7 @@ class RoonController(
                 tiles = visible,
                 archivedTiles = archList,
                 showArchivedTilesSheet = false,
-                toastMessage = "Alle fliser gjenopprettet"
+                toastMessage = appContext.getString(R.string.ctrl_toast_all_tiles_restored)
             )
         }
     }
@@ -772,7 +775,7 @@ class RoonController(
                         selectedAlbum = null,
                         selectedAlbumTracks = emptyList(),
                         isAlbumTracksLoading = false,
-                        toastMessage = "Tomt eller sperret album skjult"
+                        toastMessage = appContext.getString(R.string.ctrl_toast_empty_or_blocked_album_hidden)
                     )
                 }
             } else {
@@ -785,7 +788,7 @@ class RoonController(
         val mac = uiState.selectedMac.ifBlank { return }
         if (track.id.isBlank()) return
         ioExecutor.execute {
-            runAction("Spiller «${track.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_playing_quoted, track.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playLibraryTrackId(mac, track.id)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -922,7 +925,7 @@ class RoonController(
     fun playLibraryAlbumTrack(album: AlbumSummary, trackIndexZeroBased: Int) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Spiller «${album.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_playing_quoted, album.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playTrackInAlbum(mac, album.id, trackIndexZeroBased)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -994,7 +997,7 @@ class RoonController(
         val mac = uiState.selectedMac.ifBlank { return }
         val cmd = uiState.activeMusicAppCmd.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter ${item.name}…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting, item.name)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playXmlItem(mac, cmd, item.id)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -1009,7 +1012,7 @@ class RoonController(
         val parent = uiState.musicBreadcrumbs.lastOrNull() ?: return
         val itemId = parent.itemId ?: return
         ioExecutor.execute {
-            runAction("Spiller «${parent.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_playing_quoted, parent.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playXmlItem(mac, cmd, itemId)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -1069,7 +1072,7 @@ class RoonController(
     fun playNrkEpisode(ep: NrkEpisode) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter «${ep.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, ep.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playNrkEpisode(mac, ep.podRef, ep.id, latest = false)
                 updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
@@ -1083,7 +1086,7 @@ class RoonController(
         when (hit.kind) {
             "channel" -> {
                 ioExecutor.execute {
-                    runAction("Starter ${hit.title}…") {
+                    runAction(appContext.getString(R.string.ctrl_toast_starting, hit.title)) {
                         ensurePhonePlayerReadyIfSelected(mac)
                         rpc.playNrkLive(mac, hit.id)
                         updateOnMain { it.copy(undoPosSec = null) }
@@ -1093,7 +1096,7 @@ class RoonController(
             }
             "episode" -> {
                 ioExecutor.execute {
-                    runAction("Starter «${hit.title}»…") {
+                    runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, hit.title)) {
                         ensurePhonePlayerReadyIfSelected(mac)
                         rpc.playNrkEpisode(mac, "", hit.id, latest = false)
                         updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
@@ -1179,7 +1182,7 @@ class RoonController(
     fun playStorytelBrowserItem(item: BrowserItem) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter «${item.name}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, item.name)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playXmlItem(mac, "trmstorytel", item.id)
                 updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
@@ -1261,7 +1264,7 @@ class RoonController(
     fun markPocketDone() {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Markerer episode som ferdig…") {
+            runAction(appContext.getString(R.string.ctrl_toast_marking_episode_done)) {
                 rpc.markPocketEpisodeDone(mac)
                 updateOnMain { it.copy(showNowPlaying = false) }
                 refreshStatusOnly(mac)
@@ -1279,7 +1282,12 @@ class RoonController(
                 "nrk" -> selectTab(RoonTab.NRK)
                 "horespill" -> {
                     selectTab(RoonTab.NRK)
-                    openNrkCategoryPage(NrkCategoryPage(id = "hoerespill", title = "Lyddrama"))
+                    openNrkCategoryPage(
+                        NrkCategoryPage(
+                            id = "hoerespill",
+                            title = appContext.getString(R.string.ctrl_nrk_audio_drama)
+                        )
+                    )
                 }
                 "storytel" -> selectTab(RoonTab.STORYTEL)
                 "pocket" -> selectTab(RoonTab.PODKASTER)
@@ -1299,7 +1307,7 @@ class RoonController(
                 selectMusicApp(LISTEN_LATER_APP_CMD)
             }
             else -> ioExecutor.execute {
-                runAction("Starter ${tile.name}…") {
+                runAction(appContext.getString(R.string.ctrl_toast_starting, tile.name)) {
                     ensurePhonePlayerReadyIfSelected(mac)
                     rpc.playTile(mac, tile)
                     updateOnMain { it.copy(undoPosSec = null) }
@@ -1312,7 +1320,8 @@ class RoonController(
     fun transferPlaybackToZone(toMac: String) {
         val fromMac = uiState.selectedMac
         if (fromMac.isBlank() || toMac.isBlank() || fromMac == toMac || uiState.isTransferringZone) return
-        val targetName = uiState.players.firstOrNull { it.id == toMac }?.name ?: "ny sone"
+        val targetName = uiState.players.firstOrNull { it.id == toMac }?.name
+            ?: appContext.getString(R.string.ctrl_new_zone_fallback)
         updateOnMain { it.copy(isTransferringZone = true) }
         ioExecutor.execute {
             try {
@@ -1328,7 +1337,7 @@ class RoonController(
                         showZoneSheet = false,
                         isTransferringZone = false,
                         undoPosSec = null,
-                        toastMessage = "Overførte avspilling til $targetName"
+                        toastMessage = appContext.getString(R.string.ctrl_toast_transferred_playback, targetName)
                     )
                 }
                 refreshBoardAndStatus(toMac)
@@ -1338,7 +1347,10 @@ class RoonController(
                 updateOnMain {
                     it.copy(
                         isTransferringZone = false,
-                        toastMessage = "Kunne ikke overføre: ${e.message ?: "ukjent feil"}"
+                        toastMessage = appContext.getString(
+                            R.string.ctrl_toast_transfer_failed,
+                            e.message ?: appContext.getString(R.string.ctrl_unknown_error)
+                        )
                     )
                 }
             }
@@ -1348,7 +1360,7 @@ class RoonController(
     fun playStorytelBook(book: StorytelBook) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter «${book.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, book.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playStorytelBook(mac, book.id)
                 updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
@@ -1360,7 +1372,7 @@ class RoonController(
     fun playPocketEpisode(ep: PocketEpisode) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter «${ep.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, ep.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playPocketEpisode(mac, ep)
                 updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
@@ -1372,7 +1384,7 @@ class RoonController(
     fun playNrkChannel(ch: NrkChannel) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Starter ${ch.name}…") {
+            runAction(appContext.getString(R.string.ctrl_toast_starting, ch.name)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playNrkLive(mac, ch.id)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -1382,9 +1394,9 @@ class RoonController(
     }
 
     private fun queueToast(mode: QueueMode, title: String) = when (mode) {
-        QueueMode.PLAY -> "Spiller «$title»…"
-        QueueMode.NEXT -> "«$title» spilles neste"
-        QueueMode.END -> "«$title» lagt i køen"
+        QueueMode.PLAY -> appContext.getString(R.string.ctrl_toast_playing_quoted, title)
+        QueueMode.NEXT -> appContext.getString(R.string.ctrl_toast_play_next_quoted, title)
+        QueueMode.END -> appContext.getString(R.string.ctrl_toast_added_to_queue_quoted, title)
     }
 
     fun queueAlbum(album: AlbumSummary, mode: QueueMode) {
@@ -1427,14 +1439,16 @@ class RoonController(
     /** Listen Later: åpne albumsiden (låtliste, spill/spill neste/legg i kø) i stedet for å spille med en gang. */
     fun openListenLater(item: RoonListenLaterItem) {
         ioExecutor.execute {
-            updateOnMain { it.copy(toastMessage = "Åpner «${item.title}»…") }
+            updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_toast_opening_quoted, item.title)) }
             val album = runCatching { rpc.findListenLaterAlbum(item) }.getOrNull()
             if (album != null) {
                 updateOnMain { it.copy(toastMessage = null) }
                 mainHandler.post { openOverviewRecentAlbum(album) }
             } else {
                 val q = listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ").trim()
-                updateOnMain { it.copy(toastMessage = "Fant ikke albumet i biblioteket – søker i TIDAL") }
+                updateOnMain {
+                    it.copy(toastMessage = appContext.getString(R.string.ctrl_toast_album_not_in_library_searching_tidal))
+                }
                 mainHandler.post { openTidalSearchFor(q.ifBlank { item.title }) }
             }
         }
@@ -1443,7 +1457,7 @@ class RoonController(
     fun playAlbum(album: AlbumSummary) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            runAction("Spiller «${album.title}»…") {
+            runAction(appContext.getString(R.string.ctrl_toast_playing_quoted, album.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
                 rpc.playAlbum(mac, album.id)
                 updateOnMain { it.copy(undoPosSec = null) }
@@ -1569,7 +1583,7 @@ class RoonController(
         val next = (np.volume + delta).coerceIn(0, uiState.maxVol)
         val atCap = delta > 0 && np.volume >= uiState.maxVol && uiState.maxVol < 100
         if (atCap && !showHud) {
-            updateOnMain { it.copy(toastMessage = "Volumsperre: maks ${uiState.maxVol} %") }
+            updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_toast_volume_limit, uiState.maxVol)) }
         }
         val nextSnap = np.copy(volume = next)
         updateOnMain { it.copy(nowPlaying = nextSnap) }
@@ -1618,9 +1632,9 @@ class RoonController(
         isLocalPhone: Boolean = false
     ) {
         val zoneName = if (isLocalPhone) {
-            "Denne telefonen"
+            appContext.getString(R.string.ctrl_this_phone)
         } else {
-            uiState.selectedPlayer?.name?.takeIf { it.isNotBlank() } ?: "Aktiv sone"
+            uiState.selectedPlayer?.name?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.ctrl_active_zone)
         }
         val safeMax = uiState.maxVol.coerceIn(10, 100)
         val clamped = volume.coerceIn(0, safeMax)
@@ -1666,7 +1680,7 @@ class RoonController(
         val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
             ?.name
             ?.takeIf { it.isNotBlank() }
-            ?: "Lyrion-sone"
+            ?: appContext.getString(R.string.ctrl_lyrion_zone_fallback)
         // Ikke gi låseskjermens volumknapper forrige sones volum
         if (!isVolumeKnownFor(mac)) return
         onRemoteSnapshotUpdated(mac, zoneName, snap, maxVol)
@@ -1748,46 +1762,57 @@ class RoonController(
         val phoneMac = phoneVirtualMacProvider()
         val isPhoneZone = phoneMac.isNotBlank() && player?.id == phoneMac
         val sourceLabel = when (np.source) {
-            "storytel" -> "Storytel Lydbok"
+            "storytel" -> appContext.getString(R.string.ctrl_signal_source_storytel)
             "pocket" -> "Pocket Casts"
             "nrk_live", "nrk_prog" -> "NRK Radio"
             else -> np.badge.ifBlank { "Lyrion / TIDAL" }
         }
         val transportDetail = when (tunnelState) {
-            is TunnelState.ConnectedLan -> "Direkte hjemme-LAN"
-            is TunnelState.ConnectedSsh -> "Kryptert Ed25519 SSH-tunnel via LocalRouter"
-            else -> "Kobler til RallarMekk…"
+            is TunnelState.ConnectedLan -> appContext.getString(R.string.ctrl_signal_transport_lan)
+            is TunnelState.ConnectedSsh -> appContext.getString(R.string.ctrl_signal_transport_ssh)
+            else -> appContext.getString(R.string.ctrl_signal_transport_connecting)
+        }
+        val powerDetail = if (np.power) {
+            appContext.getString(R.string.ctrl_signal_power_on_volume, np.volume)
+        } else {
+            appContext.getString(R.string.ctrl_signal_standby)
         }
         return listOf(
             SignalPathNode(
-                title = "Kilde: $sourceLabel",
-                detail = np.audioFormatLabel.ifBlank { "Standard strøm" },
+                title = appContext.getString(R.string.ctrl_signal_source_title, sourceLabel),
+                detail = np.audioFormatLabel.ifBlank { appContext.getString(R.string.ctrl_signal_standard_stream) },
                 isHighlight = true
             ),
             SignalPathNode(
-                title = "Server: Lyrion Music Server (RallarMekk)",
-                detail = "Bit-presis / Lyrion HTTP-proxy (:9000)"
+                title = appContext.getString(R.string.ctrl_signal_server_title),
+                detail = appContext.getString(R.string.ctrl_signal_server_detail)
             ),
             SignalPathNode(
-                title = "Transportvei",
+                title = appContext.getString(R.string.ctrl_signal_transport_title),
                 detail = transportDetail,
                 isEncrypted = tunnelState is TunnelState.ConnectedSsh
             ),
             SignalPathNode(
                 title = if (isPhoneZone) {
-                    "Utgang: ${player?.name ?: "Denne telefonen"} (Denne telefonen)"
+                    appContext.getString(
+                        R.string.ctrl_signal_output_phone,
+                        player?.name ?: appContext.getString(R.string.ctrl_this_phone)
+                    )
                 } else {
-                    "Utgang: ${player?.name ?: "Ingen spiller valgt"}"
+                    appContext.getString(
+                        R.string.ctrl_signal_output_zone,
+                        player?.name ?: appContext.getString(R.string.ctrl_signal_no_player_selected)
+                    )
                 },
                 detail = if (isPhoneZone) {
                     listOfNotNull(
-                        "Innebygd Squeezelite · AAudio SHARED",
-                        if (np.power) "På · Volum ${np.volume} %" else "Standby"
+                        appContext.getString(R.string.ctrl_signal_builtin_squeezelite),
+                        powerDetail
                     ).joinToString(" · ")
                 } else {
                     listOfNotNull(
                         player?.modelName?.takeIf { it.isNotBlank() },
-                        if (np.power) "På · Volum ${np.volume} %" else "Standby"
+                        powerDetail
                     ).joinToString(" · ")
                 }
             )
@@ -1818,11 +1843,12 @@ class RoonController(
         val players = if (phoneMac.isNotBlank() && !slimBlocked &&
             rawPlayers.none { it.id.equals(phoneMac, ignoreCase = true) }
         ) {
+            val thisPhoneLabel = appContext.getString(R.string.ctrl_this_phone)
             rawPlayers + LyrionPlayer(
                 id = phoneMac,
-                name = phonePlayerNameProvider().ifBlank { "Denne telefonen" },
+                name = phonePlayerNameProvider().ifBlank { thisPhoneLabel },
                 model = "squeezelite",
-                modelName = "Denne telefonen",
+                modelName = thisPhoneLabel,
                 connected = phoneEnabled,
                 power = phoneEnabled,
                 isPlaying = false
@@ -1912,7 +1938,7 @@ class RoonController(
             val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
                 ?.name
                 ?.takeIf { it.isNotBlank() }
-                ?: "Lyrion-sone"
+                ?: appContext.getString(R.string.ctrl_lyrion_zone_fallback)
             val phoneMac = phoneVirtualMacProvider()
             if (phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)) {
                 onPhoneSnapshotUpdated(mac, snap, maxVol)
@@ -1947,7 +1973,7 @@ class RoonController(
         val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
             ?.name
             ?.takeIf { it.isNotBlank() }
-            ?: "Lyrion-sone"
+            ?: appContext.getString(R.string.ctrl_lyrion_zone_fallback)
         val phoneMac = phoneVirtualMacProvider()
         if (phoneMac.isNotBlank() && mac.equals(phoneMac, ignoreCase = true)) {
             onPhoneSnapshotUpdated(mac, snap, uiState.maxVol)
@@ -2003,7 +2029,7 @@ class RoonController(
                 else -> middle.add(a)
             }
         }
-        val lib = LyrionAppEntry(cmd = LIBRARY_APP_CMD, name = "Bibliotek", iconPath = null)
+        val lib = LyrionAppEntry(cmd = LIBRARY_APP_CMD, name = appContext.getString(R.string.ctrl_app_library), iconPath = null)
         val tail = if (listenLaterSupport.isAvailable) {
             listOf(
                 LyrionAppEntry(
@@ -2331,16 +2357,28 @@ class RoonController(
     fun playListenLater(item: RoonListenLaterItem) {
         val mac = uiState.selectedMac.ifBlank { return }
         ioExecutor.execute {
-            updateOnMain { it.copy(toastMessage = "Søker «${item.title}» i TIDAL…") }
+            updateOnMain {
+                it.copy(toastMessage = appContext.getString(R.string.ctrl_toast_searching_tidal_quoted, item.title))
+            }
             try {
                 ensurePhonePlayerReadyIfSelected(mac)
                 val via = rpc.playListenLaterItem(mac, item)
-                updateOnMain { it.copy(undoPosSec = null, toastMessage = "Spiller «${item.title}» via $via") }
+                updateOnMain {
+                    it.copy(
+                        undoPosSec = null,
+                        toastMessage = appContext.getString(R.string.ctrl_toast_playing_via_quoted, item.title, via)
+                    )
+                }
                 refreshBoardAndStatus(mac)
             } catch (_: Throwable) {
                 val q = listOf(item.artist, item.title).filter { it.isNotBlank() }.joinToString(" ").trim()
                 updateOnMain {
-                    it.copy(toastMessage = "Fant ikke direkte treff – åpner TIDAL-søk for «${item.title}»")
+                    it.copy(
+                        toastMessage = appContext.getString(
+                            R.string.ctrl_toast_no_direct_match_opening_tidal,
+                            item.title
+                        )
+                    )
                 }
                 openTidalSearchFor(q.ifBlank { item.title })
             }
@@ -2541,7 +2579,14 @@ class RoonController(
         try {
             block()
         } catch (e: Throwable) {
-            updateOnMain { it.copy(toastMessage = "Feil: ${e.message ?: "ukjent"}") }
+            updateOnMain {
+                it.copy(
+                    toastMessage = appContext.getString(
+                        R.string.ctrl_toast_error,
+                        e.message ?: appContext.getString(R.string.ctrl_unknown)
+                    )
+                )
+            }
         }
     }
 

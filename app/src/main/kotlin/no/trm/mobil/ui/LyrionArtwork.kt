@@ -251,10 +251,10 @@ object ArtworkCache {
         override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
         override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket {
-            val sock = s ?: throw ArtworkSecurityBlockedException("Mangler underliggende socket for TLS")
+            val sock = s ?: throw ArtworkSecurityBlockedException("Missing underlying socket for TLS")
             if (!verifySocketAddress(sock.inetAddress, expectedHost, host, pinnedAddresses)) {
                 if (autoClose) runCatching { sock.close() }
-                throw ArtworkSecurityBlockedException("Avviste ikke-pinnet eller privat IP under TLS-oppkobling")
+                throw ArtworkSecurityBlockedException("Rejected unpinned or private IP during TLS handshake")
             }
             return delegate.createSocket(sock, host, port, autoClose)
         }
@@ -267,7 +267,7 @@ object ArtworkCache {
             var lastErr: java.io.IOException? = null
             for (addr in targets) {
                 if (!verifySocketAddress(addr, expectedHost, host, pinnedAddresses)) {
-                    throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP for $host")
+                    throw ArtworkSecurityBlockedException("Rejected private or unpinned IP for $host")
                 }
                 val raw = java.net.Socket()
                 try {
@@ -278,19 +278,19 @@ object ArtworkCache {
                     lastErr = e
                 }
             }
-            throw lastErr ?: java.io.IOException("Kunne ikke koble til $expectedHost:$port")
+            throw lastErr ?: java.io.IOException("Could not connect to $expectedHost:$port")
         }
         override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket =
             createSocket(host, port)
         override fun createSocket(host: InetAddress?, port: Int): java.net.Socket {
             if (!verifySocketAddress(host, expectedHost, expectedHost, pinnedAddresses)) {
-                throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP")
+                throw ArtworkSecurityBlockedException("Rejected private or unpinned IP")
             }
             return delegate.createSocket(host, port)
         }
         override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket {
             if (!verifySocketAddress(address, expectedHost, expectedHost, pinnedAddresses)) {
-                throw ArtworkSecurityBlockedException("Avviste privat/ikke-pinnet IP")
+                throw ArtworkSecurityBlockedException("Rejected private or unpinned IP")
             }
             return delegate.createSocket(address, port, localAddress, localPort)
         }

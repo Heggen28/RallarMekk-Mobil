@@ -60,15 +60,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.SignalPathNode
 import no.trm.mobil.player.PhonePlayerPhase
 import no.trm.mobil.player.PhonePlayerStatus
@@ -112,7 +115,7 @@ fun RoonNowPlayingScreen(
                 IconButton(onClick = { controller.setNowPlayingOpen(false) }) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Lukk Spiller nå",
+                        contentDescription = stringResource(R.string.sheets_close_now_playing),
                         tint = RoonColors.TextPrimary
                     )
                 }
@@ -125,7 +128,7 @@ fun RoonNowPlayingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (isPhoneZone) "DENNE TELEFONEN" else "FJERNKONTROLL",
+                        text = if (isPhoneZone) stringResource(R.string.sheets_this_phone_upper) else stringResource(R.string.sheets_remote_control_upper),
                         fontSize = 10.sp,
                         letterSpacing = 1.2.sp,
                         fontWeight = if (isPhoneZone) FontWeight.SemiBold else FontWeight.Normal,
@@ -133,7 +136,7 @@ fun RoonNowPlayingScreen(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (isPhoneZone) phonePlayerStatus.playerName else (ui.selectedPlayer?.name ?: "Ingen sone"),
+                            text = if (isPhoneZone) phonePlayerStatus.playerName else (ui.selectedPlayer?.name ?: stringResource(R.string.sheets_no_zone)),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = RoonColors.TextPrimary,
@@ -143,7 +146,7 @@ fun RoonNowPlayingScreen(
                         Spacer(Modifier.width(3.dp))
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Bytt eller overfør sone",
+                            contentDescription = stringResource(R.string.sheets_switch_or_transfer_zone),
                             tint = RoonColors.TextSecondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -152,7 +155,7 @@ fun RoonNowPlayingScreen(
                 IconButton(onClick = { controller.stopPlayback() }) {
                     Icon(
                         imageVector = TrmIcons.Stop,
-                        contentDescription = "Stopp avspilling",
+                        contentDescription = stringResource(R.string.sheets_stop_playback),
                         tint = RoonColors.ErrorRed
                     )
                 }
@@ -174,11 +177,16 @@ fun RoonNowPlayingScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            val hasTrack = np.mode != "stop" || np.title != "Ingenting spilles"
+            val hasTrack = np.mode != "stop" || !NowPlayingState.isIdleTitle(np.title)
+            val displayTitle = if (NowPlayingState.isIdleTitle(np.title)) {
+                stringResource(R.string.models_nothing_playing)
+            } else {
+                np.title
+            }
 
             // 1. Tittel (klikkbar -> låtinfo)
             Text(
-                text = np.title,
+                text = displayTitle,
                 fontFamily = FontFamily.Serif,
                 fontSize = 23.sp,
                 lineHeight = 29.sp,
@@ -244,11 +252,11 @@ fun RoonNowPlayingScreen(
             Spacer(Modifier.height(12.dp))
 
             // Signalsti- og lydkvalitetspille
-            val formatLabel = buildString {
-                append(np.audioFormatLabel.ifBlank { np.badge })
-                if (!np.isLive && !isSpokenWord && np.queueTotal > 1 && np.queueIndex > 0) {
-                    append(" · Spor ${np.queueIndex} av ${np.queueTotal}")
-                }
+            val baseFormat = np.audioFormatLabel.ifBlank { np.badge }
+            val formatLabel = if (!np.isLive && !isSpokenWord && np.queueTotal > 1 && np.queueIndex > 0) {
+                stringResource(R.string.sheets_format_with_track, baseFormat, np.queueIndex, np.queueTotal)
+            } else {
+                baseFormat
             }
             Row(
                 modifier = Modifier
@@ -292,7 +300,7 @@ fun RoonNowPlayingScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Tilbake til ${LyrionFormatters.formatHms(ui.undoPosSec)}?",
+                        text = stringResource(R.string.sheets_undo_seek_prompt, LyrionFormatters.formatHms(ui.undoPosSec)),
                         color = RoonColors.WarningAmber,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
@@ -307,7 +315,7 @@ fun RoonNowPlayingScreen(
                                 contentColor = Color(0xFF1A1204)
                             )
                         ) {
-                            Text("Angre hopp", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.sheets_undo_seek), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.width(6.dp))
                         IconButton(
@@ -316,7 +324,7 @@ fun RoonNowPlayingScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Lukk",
+                                contentDescription = stringResource(R.string.sheets_close),
                                 tint = RoonColors.WarningAmber,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -348,7 +356,7 @@ fun RoonNowPlayingScreen(
                     border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    Text("Signalsti", fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
+                    Text(stringResource(R.string.sheets_signal_path), fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
                 }
 
                 if (np.chapters.isNotEmpty()) {
@@ -362,7 +370,7 @@ fun RoonNowPlayingScreen(
                         Icon(TrmIcons.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp), tint = RoonColors.TextPrimary)
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            if (np.source == "nrk_prog") "Innslag" else "Kapitler",
+                            if (np.source == "nrk_prog") stringResource(R.string.sheets_segments) else stringResource(R.string.sheets_chapters),
                             fontSize = 12.sp,
                             color = RoonColors.TextPrimary,
                             maxLines = 1
@@ -378,7 +386,7 @@ fun RoonNowPlayingScreen(
                     ) {
                         Icon(TrmIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(15.dp), tint = RoonColors.TextPrimary)
                         Spacer(Modifier.width(4.dp))
-                        Text("Kø (${np.queueTotal})", fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
+                        Text(stringResource(R.string.sheets_queue_with_count, np.queueTotal), fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
                     }
                 } else if (np.source == "pocket") {
                     OutlinedButton(
@@ -390,7 +398,7 @@ fun RoonNowPlayingScreen(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = RoonColors.PocketCoral)
                         Spacer(Modifier.width(4.dp))
-                        Text("Ferdig", fontSize = 12.sp, color = RoonColors.PocketCoral, maxLines = 1)
+                        Text(stringResource(R.string.sheets_done), fontSize = 12.sp, color = RoonColors.PocketCoral, maxLines = 1)
                     }
                 }
 
@@ -402,7 +410,7 @@ fun RoonNowPlayingScreen(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "Volum ${np.volume}%",
+                        text = stringResource(R.string.sheets_volume_percent, np.volume),
                         fontSize = 12.sp,
                         color = RoonColors.TextPrimary,
                         maxLines = 1
@@ -483,7 +491,7 @@ private fun SpokenWordTransportBlock(
             IconButton(onClick = { controller.jumpChapterDelta(-1) }) {
                 Icon(
                     imageVector = TrmIcons.SkipPrevious,
-                    contentDescription = if (np.chapters.isNotEmpty()) "Forrige kapittel" else "-5 min",
+                    contentDescription = if (np.chapters.isNotEmpty()) stringResource(R.string.sheets_prev_chapter) else stringResource(R.string.sheets_minus_5_min),
                     tint = RoonColors.TextSecondary,
                     modifier = Modifier.size(26.dp)
                 )
@@ -494,7 +502,7 @@ private fun SpokenWordTransportBlock(
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("-15s", color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.sheets_minus_15s), color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             IconButton(
                 onClick = { controller.togglePlayPause() },
@@ -505,7 +513,7 @@ private fun SpokenWordTransportBlock(
             ) {
                 Icon(
                     imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlayingOverride) "Pause" else "Spill",
+                    contentDescription = if (isPlayingOverride) stringResource(R.string.sheets_pause) else stringResource(R.string.sheets_play),
                     tint = Color(0xFF111215),
                     modifier = Modifier.size(32.dp)
                 )
@@ -516,12 +524,12 @@ private fun SpokenWordTransportBlock(
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("+30s", color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.sheets_plus_30s), color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             IconButton(onClick = { controller.jumpChapterDelta(1) }) {
                 Icon(
                     imageVector = TrmIcons.SkipNext,
-                    contentDescription = if (np.chapters.isNotEmpty()) "Neste kapittel" else "+5 min",
+                    contentDescription = if (np.chapters.isNotEmpty()) stringResource(R.string.sheets_next_chapter) else stringResource(R.string.sheets_plus_5_min),
                     tint = RoonColors.TextSecondary,
                     modifier = Modifier.size(26.dp)
                 )
@@ -541,7 +549,7 @@ private fun SpokenWordTransportBlock(
                 Icon(TrmIcons.Tune, contentDescription = null, tint = RoonColors.TextSecondary, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (showFineSlider) "Skjul finspoling" else "Finspol (±5 min)",
+                    text = if (showFineSlider) stringResource(R.string.sheets_hide_fine_scrub) else stringResource(R.string.sheets_fine_scrub),
                     color = RoonColors.TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -616,13 +624,13 @@ private fun NrkLiveTransportBlock(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (np.lagSec > 0) "TIDSSKIFT · -${LyrionFormatters.formatHms(np.lagSec)}"
-                else "● DIREKTE",
+                text = if (np.lagSec > 0) stringResource(R.string.sheets_timeshift_lag, LyrionFormatters.formatHms(np.lagSec))
+                else stringResource(R.string.sheets_live_badge),
                 color = if (np.lagSec > 0) RoonColors.WarningAmber else RoonColors.NrkBlue,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text("3t vindu", color = RoonColors.TextMuted, fontSize = 11.sp)
+            Text(stringResource(R.string.sheets_live_window_3h), color = RoonColors.TextMuted, fontSize = 11.sp)
         }
 
         Slider(
@@ -655,7 +663,7 @@ private fun NrkLiveTransportBlock(
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
             ) {
-                Text("Fra start", fontSize = 11.sp, color = RoonColors.TextPrimary)
+                Text(stringResource(R.string.sheets_from_start), fontSize = 11.sp, color = RoonColors.TextPrimary)
             }
             OutlinedButton(
                 onClick = { controller.seekLiveLag(np.lagSec + 30) },
@@ -663,7 +671,7 @@ private fun NrkLiveTransportBlock(
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
             ) {
-                Text("-30s", fontSize = 11.sp, color = RoonColors.TextPrimary)
+                Text(stringResource(R.string.sheets_minus_30s), fontSize = 11.sp, color = RoonColors.TextPrimary)
             }
             IconButton(
                 onClick = { controller.togglePlayPause() },
@@ -674,7 +682,7 @@ private fun NrkLiveTransportBlock(
             ) {
                 Icon(
                     imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Pause/Spill",
+                    contentDescription = stringResource(R.string.sheets_pause_play),
                     tint = Color(0xFF0A1018),
                     modifier = Modifier.size(28.dp)
                 )
@@ -686,7 +694,7 @@ private fun NrkLiveTransportBlock(
                     border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                     contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
                 ) {
-                    Text("+30s", fontSize = 11.sp, color = RoonColors.TextPrimary)
+                    Text(stringResource(R.string.sheets_plus_30s), fontSize = 11.sp, color = RoonColors.TextPrimary)
                 }
             }
             OutlinedButton(
@@ -699,7 +707,7 @@ private fun NrkLiveTransportBlock(
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
             ) {
                 Text(
-                    "Direkte",
+                    stringResource(R.string.sheets_live),
                     fontSize = 11.sp,
                     color = if (np.lagSec > 0) RoonColors.ErrorRed else RoonColors.TextSecondary
                 )
@@ -753,7 +761,7 @@ private fun StandardMusicTransportBlock(
                 onClick = { controller.skipTrack(-1) },
                 modifier = Modifier.size(52.dp)
             ) {
-                Icon(TrmIcons.SkipPrevious, contentDescription = "Forrige", tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
+                Icon(TrmIcons.SkipPrevious, contentDescription = stringResource(R.string.sheets_previous), tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
             }
             IconButton(
                 onClick = { controller.togglePlayPause() },
@@ -764,7 +772,7 @@ private fun StandardMusicTransportBlock(
             ) {
                 Icon(
                     imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Spill/Pause",
+                    contentDescription = stringResource(R.string.sheets_play_pause),
                     tint = Color(0xFF111215),
                     modifier = Modifier.size(34.dp)
                 )
@@ -773,7 +781,7 @@ private fun StandardMusicTransportBlock(
                 onClick = { controller.skipTrack(1) },
                 modifier = Modifier.size(52.dp)
             ) {
-                Icon(TrmIcons.SkipNext, contentDescription = "Neste", tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
+                Icon(TrmIcons.SkipNext, contentDescription = stringResource(R.string.sheets_next), tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
             }
         }
     }
@@ -801,14 +809,14 @@ fun RoonQueueSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Spillekø (${np.queueTotal})",
+                text = stringResource(R.string.sheets_play_queue_with_count, np.queueTotal),
                 fontFamily = FontFamily.Serif,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = RoonColors.TextPrimary
             )
             if (np.queueTracks.isEmpty()) {
-                Text("Køen er tom.", color = RoonColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 16.dp))
+                Text(stringResource(R.string.sheets_queue_empty), color = RoonColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 16.dp))
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -907,7 +915,7 @@ fun RoonSignalPathSheet(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Signalsti (RallarMekk)",
+                        text = stringResource(R.string.sheets_signal_path_title),
                         fontFamily = FontFamily.Serif,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -915,7 +923,7 @@ fun RoonSignalPathSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Lukk", tint = RoonColors.TextSecondary)
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sheets_close), tint = RoonColors.TextSecondary)
                 }
             }
 
@@ -951,7 +959,7 @@ fun RoonSignalPathSheet(
                     if (node.isEncrypted) {
                         Icon(
                             imageVector = Icons.Default.Lock,
-                            contentDescription = "Kryptert",
+                            contentDescription = stringResource(R.string.sheets_encrypted),
                             tint = RoonColors.TunnelCyan,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1016,13 +1024,13 @@ fun RoonZoneVolumeSheet(
                     IconButton(onClick = { controller.setZoneSheetOpen(false) }) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Lukk Soner og Volum",
+                            contentDescription = stringResource(R.string.sheets_close_zones_volume),
                             tint = RoonColors.TextPrimary
                         )
                     }
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Soner & Volum",
+                        text = stringResource(R.string.sheets_zones_volume),
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1032,7 +1040,7 @@ fun RoonZoneVolumeSheet(
                 IconButton(onClick = { controller.togglePower() }) {
                     Icon(
                         imageVector = TrmIcons.PowerSettingsNew,
-                        contentDescription = "Strøm av/på",
+                        contentDescription = stringResource(R.string.sheets_power_toggle),
                         tint = if (np.power) RoonColors.LosslessGreen else RoonColors.ErrorRed
                     )
                 }
@@ -1048,13 +1056,13 @@ fun RoonZoneVolumeSheet(
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        text = ui.selectedPlayer?.name ?: "Aktiv sone",
+                        text = ui.selectedPlayer?.name ?: stringResource(R.string.sheets_active_zone),
                         color = RoonColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     )
                     Text(
-                        text = "${if (draggingVol) volDraft.toInt() else np.volume} %",
+                        text = stringResource(R.string.sheets_percent_value, if (draggingVol) volDraft.toInt() else np.volume),
                         color = RoonColors.Accent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -1062,7 +1070,7 @@ fun RoonZoneVolumeSheet(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { controller.adjustVolumeDelta(-4) }) {
-                        Icon(TrmIcons.Remove, contentDescription = "Volum ned", tint = RoonColors.TextPrimary)
+                        Icon(TrmIcons.Remove, contentDescription = stringResource(R.string.sheets_volume_down), tint = RoonColors.TextPrimary)
                     }
                     Slider(
                         value = if (draggingVol) volDraft else np.volume.toFloat().coerceIn(0f, ui.maxVol.toFloat()),
@@ -1083,7 +1091,7 @@ fun RoonZoneVolumeSheet(
                         )
                     )
                     IconButton(onClick = { controller.adjustVolumeDelta(4) }) {
-                        Icon(Icons.Default.Add, contentDescription = "Volum opp", tint = RoonColors.TextPrimary)
+                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.sheets_volume_up), tint = RoonColors.TextPrimary)
                     }
                 }
             }
@@ -1101,12 +1109,12 @@ fun RoonZoneVolumeSheet(
                 PhonePlayerPhase.OFF -> RoonColors.TunnelCyan
             }
             val phoneSub = when (phonePlayerStatus.phase) {
-                PhonePlayerPhase.PLAYING -> "Spiller lyd på telefonen"
-                PhonePlayerPhase.CONNECTED -> "På · Klar i Lyrion (:3483)"
-                PhonePlayerPhase.STARTING -> phonePlayerStatus.statusMessage ?: "Kobler til :3483…"
-                PhonePlayerPhase.BLOCKED_SLIM_PORT -> "Kun fjernkontroll (:9000 sperrer :3483)"
-                PhonePlayerPhase.ERROR -> phonePlayerStatus.statusMessage ?: "Feil ved oppstart"
-                PhonePlayerPhase.OFF -> "Av · Trykk for å aktivere"
+                PhonePlayerPhase.PLAYING -> stringResource(R.string.sheets_phone_playing)
+                PhonePlayerPhase.CONNECTED -> stringResource(R.string.sheets_phone_connected)
+                PhonePlayerPhase.STARTING -> phonePlayerStatus.statusMessage ?: stringResource(R.string.sheets_phone_connecting)
+                PhonePlayerPhase.BLOCKED_SLIM_PORT -> stringResource(R.string.sheets_phone_blocked_slim_port)
+                PhonePlayerPhase.ERROR -> phonePlayerStatus.statusMessage ?: stringResource(R.string.sheets_phone_error)
+                PhonePlayerPhase.OFF -> stringResource(R.string.sheets_phone_off)
             }
 
             Row(
@@ -1143,7 +1151,7 @@ fun RoonZoneVolumeSheet(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Denne telefonen (${phonePlayerStatus.playerName})",
+                        text = stringResource(R.string.sheets_this_phone_named, phonePlayerStatus.playerName),
                         color = RoonColors.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1170,7 +1178,7 @@ fun RoonZoneVolumeSheet(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Prøv :3483", color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.sheets_try_slim_port), color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                     PhonePlayerPhase.STARTING -> {
@@ -1183,7 +1191,7 @@ fun RoonZoneVolumeSheet(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Slå av", color = RoonColors.ErrorRed, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.sheets_turn_off), color = RoonColors.ErrorRed, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                     PhonePlayerPhase.CONNECTED, PhonePlayerPhase.PLAYING -> {
@@ -1199,12 +1207,12 @@ fun RoonZoneVolumeSheet(
                             ) {
                                 Icon(
                                     imageVector = TrmIcons.Bluetooth,
-                                    contentDescription = "Bluetooth og lydpanel",
+                                    contentDescription = stringResource(R.string.sheets_bluetooth_audio_panel),
                                     tint = RoonColors.TunnelCyan,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
-                                Text("Bluetooth…", color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.sheets_bluetooth_ellipsis), color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                             Row(
                                 modifier = Modifier
@@ -1215,7 +1223,7 @@ fun RoonZoneVolumeSheet(
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Slå av", color = RoonColors.ErrorRed, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.sheets_turn_off), color = RoonColors.ErrorRed, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -1236,12 +1244,12 @@ fun RoonZoneVolumeSheet(
                                 ) {
                                     Icon(
                                         imageVector = TrmIcons.SwapHoriz,
-                                        contentDescription = "Aktiver og overfør hit",
+                                        contentDescription = stringResource(R.string.sheets_enable_and_transfer_here),
                                         tint = RoonColors.TunnelCyan,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(3.dp))
-                                    Text("Hit", color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                    Text(stringResource(R.string.sheets_here), color = RoonColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                                 }
                             }
                             Row(
@@ -1256,7 +1264,7 @@ fun RoonZoneVolumeSheet(
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Aktiver", color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.sheets_enable), color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1270,7 +1278,7 @@ fun RoonZoneVolumeSheet(
             if (quickRecent.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Sist brukte",
+                        text = stringResource(R.string.sheets_recently_used),
                         color = RoonColors.TextMuted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1384,12 +1392,12 @@ fun RoonZoneVolumeSheet(
                             Text(
                                 text = listOfNotNull(
                                     when {
-                                        selected -> "Aktiv nå"
-                                        isRecent -> "Sist brukt"
+                                        selected -> stringResource(R.string.sheets_active_now)
+                                        isRecent -> stringResource(R.string.sheets_recently_used_single)
                                         else -> null
                                     },
-                                    if (isThisPhone) "Denne telefonen" else p.modelName.takeIf { it.isNotBlank() },
-                                    if (!p.connected) "Frakoblet" else if (p.isPlaying) "Spiller nå" else if (p.power) "Klar" else "Standby"
+                                    if (isThisPhone) stringResource(R.string.sheets_this_phone) else p.modelName.takeIf { it.isNotBlank() },
+                                    if (!p.connected) stringResource(R.string.sheets_disconnected) else if (p.isPlaying) stringResource(R.string.sheets_now_playing) else if (p.power) stringResource(R.string.sheets_ready) else stringResource(R.string.sheets_standby)
                                 ).joinToString(" · "),
                                 color = if (selected) RoonColors.LosslessGreen else RoonColors.TextSecondary,
                                 fontSize = 11.sp,
@@ -1409,12 +1417,12 @@ fun RoonZoneVolumeSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "Aktiv sone",
+                                    contentDescription = stringResource(R.string.sheets_active_zone),
                                     tint = RoonColors.LosslessGreen,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Aktiv", color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.sheets_active), color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         } else if (p.connected && canTransfer) {
                             Spacer(Modifier.width(8.dp))
@@ -1431,13 +1439,13 @@ fun RoonZoneVolumeSheet(
                             ) {
                                 Icon(
                                     imageVector = TrmIcons.SwapHoriz,
-                                    contentDescription = "Overfør avspilling",
+                                    contentDescription = stringResource(R.string.sheets_transfer_playback),
                                     tint = RoonColors.TunnelCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "Overfør",
+                                    text = stringResource(R.string.sheets_transfer),
                                     color = RoonColors.TextPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
@@ -1453,7 +1461,7 @@ fun RoonZoneVolumeSheet(
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Velg", color = RoonColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.sheets_select), color = RoonColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -1487,7 +1495,11 @@ fun RoonChaptersSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = if (np.source == "nrk_prog") "Innslag (${np.chapters.size})" else "Kapitler (${np.chapters.size})",
+                text = if (np.source == "nrk_prog") {
+                    stringResource(R.string.sheets_segments_with_count, np.chapters.size)
+                } else {
+                    stringResource(R.string.sheets_chapters_with_count, np.chapters.size)
+                },
                 fontFamily = FontFamily.Serif,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1573,7 +1585,11 @@ fun RoonTrackInfoSheet(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = np.title,
+                        text = if (NowPlayingState.isIdleTitle(np.title)) {
+                            stringResource(R.string.models_nothing_playing)
+                        } else {
+                            np.title
+                        },
                         fontFamily = FontFamily.Serif,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1591,7 +1607,7 @@ fun RoonTrackInfoSheet(
                     }
                 }
                 IconButton(onClick = { controller.setTrackInfoOpen(false) }) {
-                    Icon(Icons.Default.Close, contentDescription = "Lukk", tint = RoonColors.TextSecondary)
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sheets_close), tint = RoonColors.TextSecondary)
                 }
             }
 
@@ -1600,31 +1616,35 @@ fun RoonTrackInfoSheet(
             val artistName = np.artist.ifBlank { np.subtitle }
             if (artistName.isNotBlank()) {
                 TrackInfoMetaRow(
-                    label = "Artist",
+                    label = stringResource(R.string.sheets_track_info_artist),
                     value = artistName,
-                    actionLabel = "Åpne",
+                    actionLabel = stringResource(R.string.sheets_open),
                     onClick = { controller.openNowPlayingArtist() }
                 )
             }
             if (np.album.isNotBlank()) {
                 TrackInfoMetaRow(
-                    label = "Album",
+                    label = stringResource(R.string.sheets_track_info_album),
                     value = np.album,
-                    actionLabel = "Åpne",
+                    actionLabel = stringResource(R.string.sheets_open),
                     onClick = { controller.openNowPlayingAlbum() }
                 )
             }
             if (np.year > 0) {
-                TrackInfoMetaRow(label = "Utgitt", value = np.year.toString())
+                TrackInfoMetaRow(label = stringResource(R.string.sheets_track_info_released), value = np.year.toString())
             }
             if (np.trackNum.isNotBlank()) {
-                val trackPos = if (np.disc.isNotBlank() && np.disc != "1") "Disk ${np.disc} · Spor ${np.trackNum}" else "Spor ${np.trackNum}"
-                TrackInfoMetaRow(label = "Spornummer", value = trackPos)
+                val trackPos = if (np.disc.isNotBlank() && np.disc != "1") {
+                    stringResource(R.string.sheets_disc_and_track, np.disc, np.trackNum)
+                } else {
+                    stringResource(R.string.sheets_track_number_value, np.trackNum)
+                }
+                TrackInfoMetaRow(label = stringResource(R.string.sheets_track_info_track_number), value = trackPos)
             }
             if (np.durationSec > 0) {
-                TrackInfoMetaRow(label = "Varighet", value = LyrionFormatters.formatHms(np.durationSec))
+                TrackInfoMetaRow(label = stringResource(R.string.sheets_track_info_duration), value = LyrionFormatters.formatHms(np.durationSec))
             }
-            TrackInfoMetaRow(label = "Kilde", value = np.badge.ifBlank { "Lyrion" })
+            TrackInfoMetaRow(label = stringResource(R.string.sheets_track_info_source), value = np.badge.ifBlank { "Lyrion" })
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -1702,13 +1722,13 @@ fun RoonTileManageSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Plass ${index + 1} av $total i hurtigvalg",
+                        text = stringResource(R.string.sheets_tile_position, index + 1, total),
                         fontSize = 12.sp,
                         color = RoonColors.TextSecondary
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Lukk", tint = RoonColors.TextSecondary)
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sheets_close), tint = RoonColors.TextSecondary)
                 }
             }
 
@@ -1716,16 +1736,16 @@ fun RoonTileManageSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TileMoveButton("⇤ Først", enabled = index > 0, modifier = Modifier.weight(1f)) {
+                TileMoveButton(stringResource(R.string.sheets_tile_move_first), enabled = index > 0, modifier = Modifier.weight(1f)) {
                     onMove(TileMoveMode.FIRST)
                 }
-                TileMoveButton("← Frem", enabled = index > 0, modifier = Modifier.weight(1f)) {
+                TileMoveButton(stringResource(R.string.sheets_tile_move_earlier), enabled = index > 0, modifier = Modifier.weight(1f)) {
                     onMove(TileMoveMode.EARLIER)
                 }
-                TileMoveButton("Bak →", enabled = index in 0 until (total - 1), modifier = Modifier.weight(1f)) {
+                TileMoveButton(stringResource(R.string.sheets_tile_move_later), enabled = index in 0 until (total - 1), modifier = Modifier.weight(1f)) {
                     onMove(TileMoveMode.LATER)
                 }
-                TileMoveButton("Sist ⇥", enabled = index in 0 until (total - 1), modifier = Modifier.weight(1f)) {
+                TileMoveButton(stringResource(R.string.sheets_tile_move_last), enabled = index in 0 until (total - 1), modifier = Modifier.weight(1f)) {
                     onMove(TileMoveMode.LAST)
                 }
             }
@@ -1736,7 +1756,7 @@ fun RoonTileManageSheet(
                 shape = RoundedCornerShape(8.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline)
             ) {
-                Text("Arkiver flis på mobilen", color = RoonColors.ErrorRed, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.sheets_tile_archive_mobile), color = RoonColors.ErrorRed, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -1795,7 +1815,7 @@ fun RoonArchivedTilesSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Arkiverte fliser (${archivedTiles.size})",
+                    text = stringResource(R.string.sheets_archived_tiles_with_count, archivedTiles.size),
                     fontFamily = FontFamily.Serif,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1808,7 +1828,7 @@ fun RoonArchivedTilesSheet(
                         border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("Vis alle", fontSize = 12.sp, color = RoonColors.TunnelCyan)
+                        Text(stringResource(R.string.sheets_show_all), fontSize = 12.sp, color = RoonColors.TunnelCyan)
                     }
                 }
             }
@@ -1850,7 +1870,7 @@ fun RoonArchivedTilesSheet(
                             border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text("Vis igjen", fontSize = 12.sp, color = RoonColors.TunnelCyan)
+                            Text(stringResource(R.string.sheets_show_again), fontSize = 12.sp, color = RoonColors.TunnelCyan)
                         }
                     }
                 }

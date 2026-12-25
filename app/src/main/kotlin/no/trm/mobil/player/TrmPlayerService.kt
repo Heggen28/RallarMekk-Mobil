@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -54,20 +55,18 @@ class TrmPlayerService : MediaLibraryService() {
     private val seekBack15Command = SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY)
     private val seekFwd30Command = SessionCommand(ACTION_SEEK_FWD_30, Bundle.EMPTY)
 
-    private val customCommandButtons: List<CommandButton> by lazy {
-        listOf(
-            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
-                .setCustomIconResId(R.drawable.ic_replay_15)
-                .setDisplayName("-15 sek")
-                .setSessionCommand(seekBack15Command)
-                .build(),
-            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
-                .setCustomIconResId(R.drawable.ic_forward_30)
-                .setDisplayName("+30 sek")
-                .setSessionCommand(seekFwd30Command)
-                .build()
-        )
-    }
+    private fun buildCustomCommandButtons(): List<CommandButton> = listOf(
+        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
+            .setCustomIconResId(R.drawable.ic_replay_15)
+            .setDisplayName(getString(R.string.playersvc_seek_back_15))
+            .setSessionCommand(seekBack15Command)
+            .build(),
+        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
+            .setCustomIconResId(R.drawable.ic_forward_30)
+            .setDisplayName(getString(R.string.playersvc_seek_fwd_30))
+            .setSessionCommand(seekFwd30Command)
+            .build()
+    )
 
     private fun useRemoteZoneRouting(): Boolean {
         return !app.phonePlayerController.isLocalPlayerActive() &&
@@ -170,7 +169,7 @@ class TrmPlayerService : MediaLibraryService() {
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCmds)
                 .setAvailablePlayerCommands(base.availablePlayerCommands)
-                .setCustomLayout(if (shouldShowSeekButtons()) customCommandButtons else emptyList())
+                .setCustomLayout(if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList())
                 .build()
         }
 
@@ -279,7 +278,9 @@ class TrmPlayerService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             app.tunnelManager.setKeepAliveForBoundBrowser(true)
             val resumed = autoLibraryTree.buildPlaybackResumptionResult()
-                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Ingen lagret avspilling"))
+                ?: return Futures.immediateFailedFuture(
+                    UnsupportedOperationException(getString(R.string.playersvc_error_no_saved_playback))
+                )
             return ImmediateListenableFuture(resumed)
         }
 
@@ -447,7 +448,8 @@ class TrmPlayerService : MediaLibraryService() {
                 if (useRemoteZoneRouting()) {
                     app.remoteZoneSessionController.handleAdjustVolumeFromMediaSession(dir)
                 }
-            }
+            },
+            playingFallbackProvider = { getString(R.string.playersvc_playing_fallback) }
         )
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -458,11 +460,11 @@ class TrmPlayerService : MediaLibraryService() {
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(sessionActivity)
-            .setCustomLayout(if (shouldShowSeekButtons()) customCommandButtons else emptyList())
+            .setCustomLayout(if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList())
             .build()
 
         val updateCustomLayout: (Boolean) -> Unit = { spoken ->
-            mediaLibrarySession?.setCustomLayout(if (spoken) customCommandButtons else emptyList())
+            mediaLibrarySession?.setCustomLayout(if (spoken) buildCustomCommandButtons() else emptyList())
         }
         app.phonePlayerController.attachMedia3Player(player)
         app.phonePlayerController.setSpokenLayoutListener(updateCustomLayout)
@@ -473,6 +475,23 @@ class TrmPlayerService : MediaLibraryService() {
         registerBecomingNoisy()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::autoLibraryTree.isInitialized) {
+            autoLibraryTree.onConfigurationChanged()
+        }
+        // Refresh localized notification channel name, custom seek buttons, and player fallback title.
+        ensurePlaybackNotificationChannel(updateExisting = true)
+        if (::app.isInitialized) {
+            mediaLibrarySession?.setCustomLayout(
+                if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList()
+            )
+        }
+        if (::player.isInitialized) {
+            player.onLocaleChanged()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START_FOREGROUND_PLAYBACK) {
             promoteToForegroundImmediately()
@@ -480,21 +499,24 @@ class TrmPlayerService : MediaLibraryService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
+    private fun ensurePlaybackNotificationChannel(updateExisting: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val existing = nm.getNotificationChannel(MEDIA_CHANNEL_ID)
+        if (existing == null || updateExisting) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    MEDIA_CHANNEL_ID,
+                    getString(R.string.playersvc_notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
+        }
+    }
+
     private fun promoteToForegroundImmediately() {
         runCatching {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
-                val existing = nm.getNotificationChannel(MEDIA_CHANNEL_ID)
-                if (existing == null) {
-                    nm.createNotificationChannel(
-                        NotificationChannel(
-                            MEDIA_CHANNEL_ID,
-                            "RallarMekk avspilling",
-                            NotificationManager.IMPORTANCE_LOW
-                        )
-                    )
-                }
-            }
+            ensurePlaybackNotificationChannel(updateExisting = false)
             val launchIntent = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -511,9 +533,10 @@ class TrmPlayerService : MediaLibraryService() {
                 app.remoteZoneSessionController.currentTitleForUi().ifBlank { "RallarMekk" }
             }
             val subText = if (isLocalActive) {
-                "Kobler til avspilling…"
+                getString(R.string.playersvc_notification_connecting)
             } else {
-                app.remoteZoneSessionController.currentZoneNameForUi().ifBlank { "Fjernkontroll aktiv" }
+                app.remoteZoneSessionController.currentZoneNameForUi()
+                    .ifBlank { getString(R.string.playersvc_notification_remote_active) }
             }
             val notification = NotificationCompat.Builder(this, MEDIA_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_trm_r)

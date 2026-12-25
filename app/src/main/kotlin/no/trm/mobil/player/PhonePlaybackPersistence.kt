@@ -3,6 +3,7 @@ package no.trm.mobil.player
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.media3.common.MediaMetadata
+import no.trm.mobil.R
 import no.trm.mobil.lyrion.NowPlayingState
 import java.util.concurrent.Executors
 
@@ -76,7 +77,7 @@ object PhonePlaybackStateCodec {
 
     fun computeTrackKey(np: NowPlayingState): String {
         val cleanTitle = np.title.trim()
-        if (cleanTitle.isEmpty() || cleanTitle == "Ingenting spilles") return ""
+        if (NowPlayingState.isIdleTitle(cleanTitle)) return ""
         val src = np.source.trim().lowercase().ifBlank { "music" }
         val idPart = when {
             np.isLive && np.channel.isNotBlank() -> np.channel.trim().lowercase()
@@ -93,7 +94,8 @@ object PhonePlaybackStateCodec {
         activeMediaIdHint: String = "",
         pocketUuidHint: String = "",
         storytelBookIdHint: String = "",
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        fallbackTitle: String = "Playback"
     ): PersistedPhonePlayback? {
         val key = computeTrackKey(incoming)
         if (key.isEmpty()) {
@@ -140,7 +142,7 @@ object PhonePlaybackStateCodec {
         return PersistedPhonePlayback(
             trackKey = key,
             source = incoming.source.ifBlank { "music" },
-            title = incoming.title.ifBlank { if (sameTrack) previous!!.title else "Avspilling" },
+            title = incoming.title.ifBlank { if (sameTrack) previous!!.title else fallbackTitle },
             subtitle = incoming.subtitle.ifBlank { incoming.artist },
             artist = incoming.artist,
             album = incoming.album,
@@ -183,7 +185,7 @@ object PhonePlaybackStateCodec {
         return incoming
     }
 
-    fun deriveServiceTag(np: NowPlayingState): String {
+    fun deriveServiceTag(np: NowPlayingState, libraryLabel: String = "Library"): String {
         val src = np.source.trim().lowercase()
         val badgeLow = np.badge.trim().lowercase()
         val urlLow = np.trackUrl.trim().lowercase()
@@ -193,7 +195,7 @@ object PhonePlaybackStateCodec {
             src == "nrk_live" || src == "nrk_prog" || badgeLow.contains("nrk") -> "NRK Radio"
             badgeLow.contains("tidal") || urlLow.contains("tidal") -> "TIDAL"
             badgeLow.contains("spot") || urlLow.contains("spotify") -> "Spotify"
-            else -> "Bibliotek"
+            else -> libraryLabel
         }
     }
 
@@ -221,11 +223,12 @@ object PhonePlaybackStateCodec {
 
     fun buildHistoryEntry(
         persisted: PersistedPhonePlayback,
-        mediaIdOverride: String? = null
+        mediaIdOverride: String? = null,
+        libraryLabel: String = "Library"
     ): ListeningHistoryEntry? {
-        if (persisted.title.isBlank() || persisted.title == "Ingenting spilles") return null
+        if (NowPlayingState.isIdleTitle(persisted.title)) return null
         val npTmp = persisted.toSeededNowPlayingState()
-        val tag = deriveServiceTag(npTmp)
+        val tag = deriveServiceTag(npTmp, libraryLabel = libraryLabel)
         val mType = when (persisted.source) {
             "nrk_live" -> MediaMetadata.MEDIA_TYPE_RADIO_STATION
             "storytel" -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK
@@ -386,8 +389,9 @@ object PhonePlaybackStateCodec {
  */
 class PhonePlaybackPersistence(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val writeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "TrmPlaybackPersist").apply { isDaemon = true }
     }
@@ -453,12 +457,16 @@ class PhonePlaybackPersistence(context: Context) {
                 activeMediaIdHint = activeMediaIdHint,
                 pocketUuidHint = pocketUuidHint,
                 storytelBookIdHint = storytelBookIdHint,
-                nowMs = now
+                nowMs = now,
+                fallbackTitle = appContext.getString(R.string.playersvc_playback_fallback)
             ) ?: return lastPlayback
 
             lastPlayback = merged
             updatedPlayback = merged
-            val histEntry = PhonePlaybackStateCodec.buildHistoryEntry(merged)
+            val histEntry = PhonePlaybackStateCodec.buildHistoryEntry(
+                persisted = merged,
+                libraryLabel = appContext.getString(R.string.playersvc_tag_library)
+            )
             if (histEntry != null) {
                 historyList = PhonePlaybackStateCodec.upsertHistory(historyList, histEntry, maxEntries = 30)
             }

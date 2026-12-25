@@ -170,7 +170,7 @@ object Media3SeekRouter {
         enginePlaying: Boolean,
         np: NowPlayingState
     ): Boolean {
-        val hasRealTitle = np.title.isNotBlank() && np.title != "Ingenting spilles"
+        val hasRealTitle = !NowPlayingState.isIdleTitle(np.title)
         if (hasRealTitle) return true
         return engineActive && (
             enginePlaying ||
@@ -180,9 +180,12 @@ object Media3SeekRouter {
             )
     }
 
-    fun resolveNotificationTitle(rawTitle: String): String {
-        return if (rawTitle.isBlank() || rawTitle == "Ingenting spilles") {
-            "Spiller…"
+    fun resolveNotificationTitle(
+        rawTitle: String,
+        playingFallback: String = "Playing…"
+    ): String {
+        return if (NowPlayingState.isIdleTitle(rawTitle)) {
+            playingFallback
         } else {
             rawTitle
         }
@@ -314,7 +317,8 @@ class TrmMedia3Player(
     private val onSeekLiveLagCommand: (Int) -> Unit,
     private val onPlayMediaItemCommand: (MediaItem) -> Unit = {},
     private val onSetDeviceVolumeCommand: (Int) -> Unit = {},
-    private val onAdjustDeviceVolumeCommand: (Int) -> Unit = {}
+    private val onAdjustDeviceVolumeCommand: (Int) -> Unit = {},
+    private val playingFallbackProvider: () -> String = { "Playing…" }
 ) : SimpleBasePlayer(looper) {
 
     private var snapshot = NowPlayingState()
@@ -357,7 +361,7 @@ class TrmMedia3Player(
         if (isRemoteZone && safeVol > 0) {
             preMuteRemoteVolume = safeVol
         }
-        if (active && (nativePlaying || (state.title.isNotBlank() && state.title != "Ingenting spilles"))) {
+        if (active && (nativePlaying || !NowPlayingState.isIdleTitle(state.title))) {
             pendingLoadingItem = null
         }
 
@@ -370,7 +374,7 @@ class TrmMedia3Player(
             !hasTrack -> Player.STATE_IDLE
             else -> Player.STATE_READY
         }
-        val displayTitle = Media3SeekRouter.resolveNotificationTitle(state.title)
+        val displayTitle = Media3SeekRouter.resolveNotificationTitle(state.title, playingFallbackProvider())
         val artistLine = state.artist.ifBlank { state.subtitle }.ifBlank { "RallarMekk" }
         val albumLine = state.album.ifBlank { state.badge }
         val itemId = "trm_cur_${state.trackId.ifBlank { state.title.hashCode().toString() }}"
@@ -411,6 +415,11 @@ class TrmMedia3Player(
         if (engineActive == active && enginePlaying == nativePlaying) return
         engineActive = active
         enginePlaying = nativePlaying
+        lastSignature = null
+        invalidateState()
+    }
+
+    fun onLocaleChanged() {
         lastSignature = null
         invalidateState()
     }
@@ -472,7 +481,7 @@ class TrmMedia3Player(
         }
 
         val playlist = if (hasTrack) {
-            val displayTitle = Media3SeekRouter.resolveNotificationTitle(np.title)
+            val displayTitle = Media3SeekRouter.resolveNotificationTitle(np.title, playingFallbackProvider())
             val artistLine = np.artist.ifBlank { np.subtitle }.ifBlank { "RallarMekk" }
             val albumLine = np.album.ifBlank { np.badge }
             val subtitleLine = if (remoteMode && remoteZoneLabel.isNotBlank()) {

@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +78,7 @@ import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.player.PhonePlayerPhase
 import no.trm.mobil.player.PhonePlayerStatus
 
@@ -382,9 +384,9 @@ private fun RoonVolumeHudOverlay(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (hud.isAtCap && hud.maxVol < 100) {
-                                    "${hud.volume} % · Maks ${hud.maxVol} %"
+                                    stringResource(R.string.main_volume_capped, hud.volume, hud.maxVol)
                                 } else {
-                                    "${hud.volume} %"
+                                    stringResource(R.string.main_volume_percent, hud.volume)
                                 },
                                 color = accentColor,
                                 fontSize = 13.sp,
@@ -410,7 +412,7 @@ private fun RoonVolumeHudOverlay(
                         ) {
                             Icon(
                                 imageVector = TrmIcons.Remove,
-                                contentDescription = "Volum ned",
+                                contentDescription = stringResource(R.string.main_cd_volume_down),
                                 tint = RoonColors.TextPrimary,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -421,7 +423,7 @@ private fun RoonVolumeHudOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Add,
-                                contentDescription = "Volum opp",
+                                contentDescription = stringResource(R.string.main_cd_volume_up),
                                 tint = RoonColors.TextPrimary,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -480,7 +482,7 @@ private fun RoonWelcomeScreen(
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Skann QR-koden fra Lyrion-innstillingene (RallarMekk Mobilserver) på hjemme-LAN for å koble til anlegget.",
+            text = stringResource(R.string.main_welcome_description),
             color = RoonColors.TextSecondary,
             fontSize = 14.sp,
             textAlign = TextAlign.Center
@@ -499,7 +501,7 @@ private fun RoonWelcomeScreen(
         ) {
             Icon(TrmIcons.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Skann QR-kode", fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.main_welcome_scan_qr), fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(
@@ -511,7 +513,7 @@ private fun RoonWelcomeScreen(
             border = androidx.compose.foundation.BorderStroke(1.dp, RoonColors.Hairline),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = RoonColors.TextSecondary)
         ) {
-            Text("Avansert oppsett…")
+            Text(stringResource(R.string.main_welcome_advanced_setup))
         }
     }
 }
@@ -532,13 +534,13 @@ private fun RoonHeaderBar(
     val brandText = when (tunnelState) {
         is TunnelState.ConnectedSsh -> if (tunnelState.slimPortBlocked) "RallarMekk (:9000)" else "RallarMekk"
         is TunnelState.ConnectedLan -> "RallarMekk"
-        TunnelState.ProbingLan, is TunnelState.ConnectingSsh -> "Kobler til…"
-        is TunnelState.BackingOff -> "Kobler til (${tunnelState.delaySeconds}s)…"
-        TunnelState.Disconnected -> "Frakoblet"
-        is TunnelState.AuthFailed -> "Nøkkel sperret"
-        is TunnelState.HostKeyMismatch -> "Vertsnøkkel avvist"
-        is TunnelState.PortConflict -> "Portkonflikt"
-        is TunnelState.Error -> "Tilkoblingsfeil"
+        TunnelState.ProbingLan, is TunnelState.ConnectingSsh -> stringResource(R.string.main_status_connecting)
+        is TunnelState.BackingOff -> stringResource(R.string.main_status_connecting_backoff, tunnelState.delaySeconds)
+        TunnelState.Disconnected -> stringResource(R.string.main_status_disconnected)
+        is TunnelState.AuthFailed -> stringResource(R.string.main_status_auth_failed)
+        is TunnelState.HostKeyMismatch -> stringResource(R.string.main_status_host_key_mismatch)
+        is TunnelState.PortConflict -> stringResource(R.string.main_status_port_conflict)
+        is TunnelState.Error -> stringResource(R.string.main_status_error)
     }
 
     Row(
@@ -585,7 +587,7 @@ private fun RoonHeaderBar(
         IconButton(onClick = onPlayerClick) {
             Icon(
                 imageVector = TrmIcons.Smartphone,
-                contentDescription = "Telefonspiller (:3483)",
+                contentDescription = stringResource(R.string.main_cd_phone_player),
                 tint = phoneTint,
                 modifier = Modifier.size(20.dp)
             )
@@ -593,7 +595,7 @@ private fun RoonHeaderBar(
         IconButton(onClick = onSetupClick) {
             Icon(
                 imageVector = Icons.Default.Settings,
-                contentDescription = "Oppsett",
+                contentDescription = stringResource(R.string.main_cd_setup),
                 tint = RoonColors.TextSecondary,
                 modifier = Modifier.size(20.dp)
             )
@@ -608,10 +610,10 @@ private fun TunnelAlertBanner(
 ) {
     val msg = when (tunnelState) {
         is TunnelState.ConnectedSsh -> if (tunnelState.slimPortBlocked) {
-            "Port 3483 er sperret på serveren (kun fjernkontroll :9000)."
+            stringResource(R.string.main_banner_slim_port_blocked)
         } else null
-        is TunnelState.BackingOff -> "Venter ${tunnelState.delaySeconds}s (${tunnelState.reason}). Trykk for å prøve nå."
-        is TunnelState.AuthFailed -> "${tunnelState.message} Trykk for å prøve igjen."
+        is TunnelState.BackingOff -> stringResource(R.string.main_banner_backing_off, tunnelState.delaySeconds, tunnelState.reason)
+        is TunnelState.AuthFailed -> stringResource(R.string.main_banner_auth_failed, tunnelState.message)
         is TunnelState.HostKeyMismatch -> tunnelState.message
         is TunnelState.PortConflict -> tunnelState.message
         is TunnelState.Error -> tunnelState.message
@@ -663,7 +665,7 @@ private fun RoonTabStrip(
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = tab.label,
+                    text = stringResource(tab.labelRes),
                     color = if (selected) RoonColors.TextPrimary else RoonColors.TextSecondary,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
@@ -686,15 +688,19 @@ private fun RoonOverviewTab(
         item {
             val hasArchived = ui.archivedTiles.isNotEmpty()
             SectionHeading(
-                title = "Hurtigvalg",
-                subtitle = if (hasArchived) "" else (ui.selectedPlayer?.name ?: "Velg en sone nederst"),
-                actionLabel = if (hasArchived) "Arkivert (${ui.archivedTiles.size})" else null,
+                title = stringResource(R.string.main_section_quick_picks),
+                subtitle = if (hasArchived) "" else (ui.selectedPlayer?.name ?: stringResource(R.string.main_select_zone_below)),
+                actionLabel = if (hasArchived) stringResource(R.string.main_archived_count, ui.archivedTiles.size) else null,
                 onAction = if (hasArchived) { { controller.setArchivedTilesSheetOpen(true) } } else null
             )
             Spacer(Modifier.height(10.dp))
             if (ui.tiles.isEmpty()) {
                 Text(
-                    text = if (hasArchived) "Alle fliser er arkivert. Trykk «Arkivert» for å gjenopprette." else "Laster flisbrett…",
+                    text = if (hasArchived) {
+                        stringResource(R.string.main_all_tiles_archived)
+                    } else {
+                        stringResource(R.string.main_loading_tile_board)
+                    },
                     color = RoonColors.TextMuted,
                     fontSize = 13.sp
                 )
@@ -725,7 +731,7 @@ private fun RoonOverviewTab(
 
         if (ui.musicApps.isNotEmpty()) {
             item {
-                SectionHeading(title = "Strømmetjenester")
+                SectionHeading(title = stringResource(R.string.main_section_streaming_services))
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(ui.musicApps) { appEntry ->
@@ -764,8 +770,12 @@ private fun RoonOverviewTab(
             item {
                 val recentIsTidal = ui.recentAlbums.any { LyrionFormatters.isTidalExtId(it.extId) }
                 SectionHeading(
-                    title = if (recentIsTidal) "Nylig lagt til i TIDAL" else "Nylig lagt til",
-                    actionLabel = "Vis alle",
+                    title = if (recentIsTidal) {
+                        stringResource(R.string.main_section_recent_tidal)
+                    } else {
+                        stringResource(R.string.main_section_recent)
+                    },
+                    actionLabel = stringResource(R.string.main_action_show_all),
                     onAction = { controller.openTidalLibraryRecent() }
                 )
                 Spacer(Modifier.height(10.dp))
@@ -852,11 +862,11 @@ private fun RoonBoardTileCard(
             )
             val sub = tile.sub.ifBlank {
                 when (tile.kind) {
-                    "nrk_live" -> "Direkte"
-                    "nrk_pod" -> "NRK Podkast"
+                    "nrk_live" -> stringResource(R.string.main_tile_sub_live)
+                    "nrk_pod" -> stringResource(R.string.main_tile_sub_nrk_podcasts)
                     "resume_st" -> "Storytel"
                     "resume_pc" -> "Pocket Casts"
-                    "lms_app" -> "Tjeneste"
+                    "lms_app" -> stringResource(R.string.main_tile_sub_service)
                     else -> "Lyrion"
                 }
             }
@@ -935,7 +945,11 @@ private fun RoonTransportFooter(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = np.title,
+                            text = if (NowPlayingState.isIdleTitle(np.title)) {
+                                stringResource(R.string.models_nothing_playing)
+                            } else {
+                                np.title
+                            },
                             color = RoonColors.TextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -945,7 +959,7 @@ private fun RoonTransportFooter(
                         val subLine = listOfNotNull(
                             np.artist.ifBlank { np.subtitle }.takeIf { it.isNotBlank() },
                             LyrionFormatters.findCurrentChapter(np.chapters, np.posSec)?.title
-                        ).joinToString(" · ").ifBlank { ui.selectedPlayer?.name ?: "Velg sone" }
+                        ).joinToString(" · ").ifBlank { ui.selectedPlayer?.name ?: stringResource(R.string.main_choose_zone) }
                         Text(
                             text = subLine,
                             color = RoonColors.TextSecondary,
@@ -989,13 +1003,21 @@ private fun RoonTransportFooter(
                 ) {
                     Icon(
                         imageVector = if (isPhoneZone) TrmIcons.Smartphone else TrmIcons.Speaker,
-                        contentDescription = if (isPhoneZone) "Spiller på telefonen" else "Velg sone",
+                        contentDescription = if (isPhoneZone) {
+                            stringResource(R.string.main_cd_playing_on_phone)
+                        } else {
+                            stringResource(R.string.main_choose_zone)
+                        },
                         tint = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.TextSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (isPhoneZone) "Denne tlf" else (ui.selectedPlayer?.name?.take(11) ?: "Sone"),
+                        text = if (isPhoneZone) {
+                            stringResource(R.string.main_zone_this_phone)
+                        } else {
+                            ui.selectedPlayer?.name?.take(11) ?: stringResource(R.string.main_zone_fallback)
+                        },
                         color = RoonColors.TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -1009,7 +1031,11 @@ private fun RoonTransportFooter(
                 ) {
                     Icon(
                         imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlayingNow) "Pause" else "Spill",
+                        contentDescription = if (isPlayingNow) {
+                            stringResource(R.string.main_cd_pause)
+                        } else {
+                            stringResource(R.string.main_cd_play)
+                        },
                         tint = RoonColors.TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -1022,7 +1048,7 @@ private fun RoonTransportFooter(
                     ) {
                         Icon(
                             imageVector = TrmIcons.SkipNext,
-                            contentDescription = "Neste spor",
+                            contentDescription = stringResource(R.string.main_cd_next_track),
                             tint = RoonColors.TextSecondary,
                             modifier = Modifier.size(22.dp)
                         )

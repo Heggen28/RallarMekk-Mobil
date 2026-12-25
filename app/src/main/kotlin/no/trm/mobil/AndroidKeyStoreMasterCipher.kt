@@ -35,13 +35,13 @@ class AndroidKeyStoreMasterCipher(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
-        require(iv.size == GCM_IV_LENGTH) { "Uventet GCM IV-lengde: ${iv.size}" }
+        require(iv.size == GCM_IV_LENGTH) { "Unexpected GCM IV length: ${iv.size}" }
         val ct = cipher.doFinal(plain)
         return iv + ct
     }
 
     override fun decrypt(blob: ByteArray): ByteArray {
-        require(blob.size > GCM_IV_LENGTH) { "Ugyldig kryptert nøkkelblokk" }
+        require(blob.size > GCM_IV_LENGTH) { "Invalid encrypted key block" }
         val iv = blob.copyOfRange(0, GCM_IV_LENGTH)
         val ct = blob.copyOfRange(GCM_IV_LENGTH, blob.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
