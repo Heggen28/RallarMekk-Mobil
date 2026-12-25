@@ -42,6 +42,13 @@ class UnwantedAudioTest {
     }
 
     @Test
+    fun `bluetooth connect in the background does not start the engine outside a car`() {
+        assertFalse(BluetoothAutoPlayPolicy.shouldPrewarmEngine(appInForeground = false, carMode = false))
+        assertTrue(BluetoothAutoPlayPolicy.shouldPrewarmEngine(appInForeground = true, carMode = false))
+        assertTrue(BluetoothAutoPlayPolicy.shouldPrewarmEngine(appInForeground = false, carMode = true))
+    }
+
+    @Test
     fun `play that wakes a dead app is ignored only the first seconds`() {
         assertTrue(BluetoothAutoPlayPolicy.isLikelyAutomaticPlayOnColdStart(KeyEvent.KEYCODE_MEDIA_PLAY, 300L))
         assertFalse(BluetoothAutoPlayPolicy.isLikelyAutomaticPlayOnColdStart(KeyEvent.KEYCODE_MEDIA_PLAY, 4_000L))

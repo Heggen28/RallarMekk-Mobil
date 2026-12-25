@@ -104,10 +104,12 @@ class TrmMobilApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 tunnelManager.onStart()
+                phonePlayerController.onAppForegroundChanged(true)
                 remoteZoneSessionController.onAppForegroundChanged(true)
             }
 
             override fun onStop(owner: LifecycleOwner) {
+                phonePlayerController.onAppForegroundChanged(false)
                 remoteZoneSessionController.onAppForegroundChanged(false)
                 tunnelManager.onStop()
             }

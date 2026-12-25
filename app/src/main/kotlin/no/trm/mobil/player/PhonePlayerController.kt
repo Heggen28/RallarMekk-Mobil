@@ -233,6 +233,13 @@ class PhonePlayerController(
         }
     }
 
+    @Volatile
+    private var appInForeground: Boolean = false
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        appInForeground = inForeground
+    }
+
     private val bluetoothSinkCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             if (!initialAudioDevicesObserved) {
@@ -243,7 +250,12 @@ class PhonePlayerController(
             if (added.any { CarZoneSwitchPolicy.isBluetoothAudioSinkType(it.type, it.isSink) }) {
                 Log.i(TAG_AUTO, "Bluetooth-lydutgang tilkoblet -> velger telefonspiller automatisk")
                 lastBluetoothConnectElapsedMs = SystemClock.elapsedRealtime()
-                activatePhoneZoneForCarOrBluetooth(prewarmEngine = true)
+                activatePhoneZoneForCarOrBluetooth(
+                    prewarmEngine = BluetoothAutoPlayPolicy.shouldPrewarmEngine(
+                        appInForeground = appInForeground,
+                        carMode = automotiveConnected || isCarUiModeActive()
+                    )
+                )
             }
         }
     }

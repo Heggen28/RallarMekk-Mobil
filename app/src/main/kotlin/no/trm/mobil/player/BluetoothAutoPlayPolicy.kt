@@ -27,6 +27,12 @@ object BluetoothAutoPlayPolicy {
         return msSinceBluetoothConnected != null && msSinceBluetoothConnected in 0L until AFTER_CONNECT_MS
     }
 
+    /**
+     * Ørepropper eller høyttaler som kobler til mens appen ligger i bakgrunnen, skal ikke starte lyd-bakgrunnsprosessen
+     * og holde forbindelsen til Lyrion åpen. «Spill» starter den ved behov.
+     */
+    fun shouldPrewarmEngine(appInForeground: Boolean, carMode: Boolean): Boolean = appInForeground || carMode
+
     fun isLikelyAutomaticPlayOnColdStart(keyCode: Int, msSinceProcessStart: Long): Boolean =
         keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && msSinceProcessStart in 0L until AFTER_COLD_START_MS
 }
