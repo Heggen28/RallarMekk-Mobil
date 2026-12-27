@@ -4344,5 +4344,53 @@ class RoonController(
                 ?: remote.firstOrNull { it.connected }
                 ?: remote.firstOrNull()
         }
+
+        data class ZoneSheetPartition(
+            val primaryPlayers: List<LyrionPlayer>,
+            val dropdownPlayers: List<LyrionPlayer>
+        )
+
+        /**
+         * Splits sorted players into always-visible primary rows and a collapsed dropdown
+         * when not connected directly on the server LAN: keeps only this phone and the
+         * currently selected (or most recently selected) non-phone player visible at the top.
+         */
+        fun partitionPlayersForZoneSheet(
+            players: List<LyrionPlayer>,
+            selectedMac: String,
+            recentMacs: List<String>,
+            phoneMac: String,
+            isOnServerLan: Boolean
+        ): ZoneSheetPartition {
+            if (isOnServerLan) {
+                return ZoneSheetPartition(primaryPlayers = players, dropdownPlayers = emptyList())
+            }
+            val isPhoneId: (String) -> Boolean = { id ->
+                phoneMac.isNotBlank() && id.equals(phoneMac, ignoreCase = true)
+            }
+            val lastSelectedOtherMac: String? = if (
+                selectedMac.isNotBlank() &&
+                !isPhoneId(selectedMac) &&
+                players.any { it.id.equals(selectedMac, ignoreCase = true) }
+            ) {
+                selectedMac
+            } else {
+                recentMacs.firstOrNull { r ->
+                    !isPhoneId(r) && players.any { p -> p.id.equals(r, ignoreCase = true) }
+                }
+            }
+            val primary = ArrayList<LyrionPlayer>(2)
+            val dropdown = ArrayList<LyrionPlayer>(players.size)
+            for (p in players) {
+                val keepAtTop = isPhoneId(p.id) ||
+                    (lastSelectedOtherMac != null && p.id.equals(lastSelectedOtherMac, ignoreCase = true))
+                if (keepAtTop) {
+                    primary.add(p)
+                } else {
+                    dropdown.add(p)
+                }
+            }
+            return ZoneSheetPartition(primaryPlayers = primary, dropdownPlayers = dropdown)
+        }
     }
 }

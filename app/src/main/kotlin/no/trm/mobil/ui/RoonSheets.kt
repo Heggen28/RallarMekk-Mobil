@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -71,6 +72,7 @@ import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.LyrionPlayer
 import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.SignalPathNode
 import no.trm.mobil.player.PhonePlayerPhase
@@ -985,6 +987,7 @@ fun RoonSignalPathSheet(
 @Composable
 fun RoonZoneVolumeSheet(
     ui: RoonUiState,
+    tunnelState: TunnelState,
     controller: RoonController,
     phonePlayerStatus: PhonePlayerStatus,
     onTogglePhonePlayer: (Boolean) -> Unit,
@@ -1280,11 +1283,23 @@ fun RoonZoneVolumeSheet(
                 }
             }
 
+            val isOnServerLan = tunnelState is TunnelState.ConnectedLan
+            val zonePartition = remember(ui.players, ui.selectedMac, ui.recentZoneMacs, phoneMac, isOnServerLan) {
+                RoonController.partitionPlayersForZoneSheet(
+                    players = ui.players,
+                    selectedMac = ui.selectedMac,
+                    recentMacs = ui.recentZoneMacs,
+                    phoneMac = phoneMac,
+                    isOnServerLan = isOnServerLan
+                )
+            }
+            var otherZonesExpanded by remember(isOnServerLan) { mutableStateOf(false) }
+
             val quickRecent = ui.recentZoneMacs
                 .filter { it != ui.selectedMac }
                 .mapNotNull { id -> ui.players.firstOrNull { it.id == id && it.connected } }
                 .take(3)
-            if (quickRecent.isNotEmpty()) {
+            if (isOnServerLan && quickRecent.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.sheets_recently_used),
@@ -1352,129 +1367,211 @@ fun RoonZoneVolumeSheet(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(ui.players, key = { it.id }) { p ->
-                    val selected = p.id == ui.selectedMac
-                    val isThisPhone = phoneMac.isNotBlank() && p.id == phoneMac
-                    val isRecent = p.connected && p.id in ui.recentZoneMacs
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (p.connected) 1f else 0.58f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) RoonColors.SurfaceElevated else RoonColors.Surface)
-                            .border(
-                                1.dp,
-                                if (selected) RoonColors.LosslessGreen.copy(alpha = 0.7f) else RoonColors.Hairline,
-                                RoundedCornerShape(8.dp)
+                items(zonePartition.primaryPlayers, key = { it.id }) { p ->
+                    ZonePlayerRow(
+                        player = p,
+                        ui = ui,
+                        phoneMac = phoneMac,
+                        phonePlayerStatus = phonePlayerStatus,
+                        canTransfer = canTransfer,
+                        controller = controller,
+                        onTogglePhonePlayer = onTogglePhonePlayer
+                    )
+                }
+                if (zonePartition.dropdownPlayers.isNotEmpty()) {
+                    item(key = "other_players_dropdown_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RoonColors.Surface)
+                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                .clickable { otherZonesExpanded = !otherZonesExpanded }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.Speaker,
+                                contentDescription = null,
+                                tint = RoonColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
-                            .clickable {
-                                if (isThisPhone && !p.connected && !phonePlayerStatus.isEnabled) {
-                                    controller.setZoneSheetOpen(false)
-                                    onTogglePhonePlayer(true)
-                                } else {
-                                    controller.selectZone(p.id)
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isThisPhone) TrmIcons.Smartphone else TrmIcons.Speaker,
-                            contentDescription = null,
-                            tint = when {
-                                p.isPlaying -> RoonColors.LosslessGreen
-                                isThisPhone && p.connected -> RoonColors.TunnelCyan
-                                else -> RoonColors.TextSecondary
-                            },
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = p.name,
+                                text = stringResource(
+                                    R.string.sheets_other_players_dropdown,
+                                    zonePartition.dropdownPlayers.size
+                                ),
                                 color = RoonColors.TextPrimary,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = listOfNotNull(
-                                    when {
-                                        selected -> stringResource(R.string.sheets_active_now)
-                                        isRecent -> stringResource(R.string.sheets_recently_used_single)
-                                        else -> null
-                                    },
-                                    if (isThisPhone) stringResource(R.string.sheets_this_phone) else p.modelName.takeIf { it.isNotBlank() },
-                                    if (!p.connected) stringResource(R.string.sheets_disconnected) else if (p.isPlaying) stringResource(R.string.sheets_now_playing) else if (p.power) stringResource(R.string.sheets_ready) else stringResource(R.string.sheets_standby)
-                                ).joinToString(" · "),
-                                color = if (selected) RoonColors.LosslessGreen else RoonColors.TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource(
+                                    if (otherZonesExpanded) R.string.sheets_hide_other_players
+                                    else R.string.sheets_show_other_players
+                                ),
+                                tint = RoonColors.TextSecondary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(if (otherZonesExpanded) 180f else 0f)
                             )
                         }
-                        if (selected) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(RoonColors.Background)
-                                    .border(1.dp, RoonColors.LosslessGreen.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = stringResource(R.string.sheets_active_zone),
-                                    tint = RoonColors.LosslessGreen,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.sheets_active), color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else if (p.connected && canTransfer) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(RoonColors.Background)
-                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                                    .clickable(enabled = !ui.isTransferringZone) {
-                                        controller.transferPlaybackToZone(p.id)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = TrmIcons.SwapHoriz,
-                                    contentDescription = stringResource(R.string.sheets_transfer_playback),
-                                    tint = RoonColors.TunnelCyan,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = stringResource(R.string.sheets_transfer),
-                                    color = RoonColors.TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        } else if (p.connected) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(RoonColors.Background)
-                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(stringResource(R.string.sheets_select), color = RoonColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
+                    }
+                    if (otherZonesExpanded) {
+                        items(zonePartition.dropdownPlayers, key = { it.id }) { p ->
+                            ZonePlayerRow(
+                                player = p,
+                                ui = ui,
+                                phoneMac = phoneMac,
+                                phonePlayerStatus = phonePlayerStatus,
+                                canTransfer = canTransfer,
+                                controller = controller,
+                                onTogglePhonePlayer = onTogglePhonePlayer,
+                                onAfterSelect = { otherZonesExpanded = false }
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZonePlayerRow(
+    player: LyrionPlayer,
+    ui: RoonUiState,
+    phoneMac: String,
+    phonePlayerStatus: PhonePlayerStatus,
+    canTransfer: Boolean,
+    controller: RoonController,
+    onTogglePhonePlayer: (Boolean) -> Unit,
+    onAfterSelect: (() -> Unit)? = null
+) {
+    val p = player
+    val selected = p.id == ui.selectedMac
+    val isThisPhone = phoneMac.isNotBlank() && p.id == phoneMac
+    val isRecent = p.connected && p.id in ui.recentZoneMacs
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (p.connected) 1f else 0.58f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) RoonColors.SurfaceElevated else RoonColors.Surface)
+            .border(
+                1.dp,
+                if (selected) RoonColors.LosslessGreen.copy(alpha = 0.7f) else RoonColors.Hairline,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable {
+                if (isThisPhone && !p.connected && !phonePlayerStatus.isEnabled) {
+                    controller.setZoneSheetOpen(false)
+                    onTogglePhonePlayer(true)
+                } else {
+                    controller.selectZone(p.id)
+                    onAfterSelect?.invoke()
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (isThisPhone) TrmIcons.Smartphone else TrmIcons.Speaker,
+            contentDescription = null,
+            tint = when {
+                p.isPlaying -> RoonColors.LosslessGreen
+                isThisPhone && p.connected -> RoonColors.TunnelCyan
+                else -> RoonColors.TextSecondary
+            },
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = p.name,
+                color = RoonColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = listOfNotNull(
+                    when {
+                        selected -> stringResource(R.string.sheets_active_now)
+                        isRecent -> stringResource(R.string.sheets_recently_used_single)
+                        else -> null
+                    },
+                    if (isThisPhone) stringResource(R.string.sheets_this_phone) else p.modelName.takeIf { it.isNotBlank() },
+                    if (!p.connected) stringResource(R.string.sheets_disconnected) else if (p.isPlaying) stringResource(R.string.sheets_now_playing) else if (p.power) stringResource(R.string.sheets_ready) else stringResource(R.string.sheets_standby)
+                ).joinToString(" · "),
+                color = if (selected) RoonColors.LosslessGreen else RoonColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(RoonColors.Background)
+                    .border(1.dp, RoonColors.LosslessGreen.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = stringResource(R.string.sheets_active_zone),
+                    tint = RoonColors.LosslessGreen,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.sheets_active), color = RoonColors.LosslessGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else if (p.connected && canTransfer) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(RoonColors.Background)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                    .clickable(enabled = !ui.isTransferringZone) {
+                        controller.transferPlaybackToZone(p.id)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = TrmIcons.SwapHoriz,
+                    contentDescription = stringResource(R.string.sheets_transfer_playback),
+                    tint = RoonColors.TunnelCyan,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.sheets_transfer),
+                    color = RoonColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        } else if (p.connected) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(RoonColors.Background)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.sheets_select), color = RoonColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

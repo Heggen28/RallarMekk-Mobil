@@ -603,6 +603,9 @@
     <string name="sheets_transfer_playback">Transfer playback</string>
     <string name="sheets_transfer">Transfer</string>
     <string name="sheets_select">Select</string>
+    <string name="sheets_other_players_dropdown">Other players (%1$d)</string>
+    <string name="sheets_show_other_players">Show other players</string>
+    <string name="sheets_hide_other_players">Hide other players</string>
     <string name="sheets_segments_with_count">Segments (%1$d)</string>
     <string name="sheets_chapters_with_count">Chapters (%1$d)</string>
     <string name="sheets_track_info_artist">Artist</string>

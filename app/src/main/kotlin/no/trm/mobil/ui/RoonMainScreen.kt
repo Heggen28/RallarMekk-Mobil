@@ -253,6 +253,7 @@ fun RoonRootScreen(
         if (ui.showZoneSheet) {
             RoonZoneVolumeSheet(
                 ui = ui,
+                tunnelState = tunnelState,
                 controller = controller,
                 phonePlayerStatus = phonePlayerStatus,
                 onTogglePhonePlayer = onTogglePhonePlayer,

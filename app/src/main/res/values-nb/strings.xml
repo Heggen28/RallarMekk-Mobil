@@ -603,6 +603,9 @@
     <string name="sheets_transfer_playback">Overfør avspilling</string>
     <string name="sheets_transfer">Overfør</string>
     <string name="sheets_select">Velg</string>
+    <string name="sheets_other_players_dropdown">Andre spillere (%1$d)</string>
+    <string name="sheets_show_other_players">Vis andre spillere</string>
+    <string name="sheets_hide_other_players">Skjul andre spillere</string>
     <string name="sheets_segments_with_count">Innslag (%1$d)</string>
     <string name="sheets_chapters_with_count">Kapitler (%1$d)</string>
     <string name="sheets_track_info_artist">Artist</string>
