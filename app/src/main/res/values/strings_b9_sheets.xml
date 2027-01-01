@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Beta 9 Now Playing & Sheets (English) -->
+    <string name="b9_sheets_sleep_timer">Sleep timer</string>
+    <string name="b9_sheets_more_options">More options</string>
+    <string name="b9_sheets_go_to_series">Go to series</string>
+    <string name="b9_sheets_go_to_channel">Go to channel</string>
+    <string name="b9_sheets_go_to_album">Go to album</string>
+    <string name="b9_sheets_go_to_artist">Go to artist</string>
+    <string name="b9_sheets_epg_and_podcasts">EPG &amp; Podcasts</string>
+    <string name="b9_sheets_show_notes">Show notes</string>
+    <string name="b9_sheets_favorite">Favorite</string>
+    <string name="b9_sheets_unfavorite">Remove favorite</string>
+    <string name="b9_sheets_shuffle">Shuffle</string>
+    <string name="b9_sheets_shuffle_on">Shuffle on</string>
+    <string name="b9_sheets_repeat">Repeat</string>
+    <string name="b9_sheets_repeat_one">Repeat track</string>
+    <string name="b9_sheets_repeat_all">Repeat playlist</string>
+    <string name="b9_sheets_now_playing_on_channel">On %1$s</string>
+    <string name="b9_sheets_playing_song">Now playing</string>
+    <string name="b9_sheets_jump_to_live">Live</string>
+    <string name="b9_sheets_queue_tab">Queue</string>
+    <string name="b9_sheets_chapters_tab">Chapters</string>
+    <string name="b9_sheets_epg_tab">Schedule</string>
+
+    <!-- Editable Queue -->
+    <string name="b9_sheets_clear_queue">Clear queue</string>
+    <string name="b9_sheets_move_up">Move up</string>
+    <string name="b9_sheets_move_down">Move down</string>
+    <string name="b9_sheets_remove_from_queue">Remove from queue</string>
+    <string name="b9_sheets_music_info">Music Information</string>
+
+    <!-- Zone Sync -->
+    <string name="b9_sheets_sync_group_banner">Synced with %1$s</string>
+    <string name="b9_sheets_sync_with_active">Sync</string>
+    <string name="b9_sheets_unsync">Unsync</string>
+    <string name="b9_sheets_synced">Synced</string>
+
+    <!-- Sleep Timer Sheet -->
+    <string name="b9_sheets_sleep_timer_title">Sleep timer</string>
+    <string name="b9_sheets_sleep_timer_active">Stops playback in %1$s</string>
+    <string name="b9_sheets_sleep_timer_inactive">Stop playback automatically after:</string>
+    <string name="b9_sheets_sleep_minutes">%1$d min</string>
+    <string name="b9_sheets_sleep_cancel">Cancel</string>
+
+    <!-- More Options Sheet -->
+    <string name="b9_sheets_more_title">Now Playing options</string>
+    <string name="b9_sheets_more_music_info">Music Information</string>
+    <string name="b9_sheets_more_music_info_sub">Biography, album review, lyrics &amp; Lyrion track info</string>
+    <string name="b9_sheets_more_signal_path">Signal path</string>
+    <string name="b9_sheets_more_sleep_timer">Sleep timer</string>
+    <string name="b9_sheets_more_sleep_active_sub">Active · %1$s remaining</string>
+    <string name="b9_sheets_more_stop_playback">Stop playback</string>
+    <string name="b9_sheets_more_stop_sub">Stops the active player</string>
+    <string name="b9_sheets_more_track_details">Track details</string>
+
+    <!-- Music Information Sheet -->
+    <string name="b9_sheets_music_info_title">Music Information</string>
+    <string name="b9_sheets_music_info_loading">Loading music information…</string>
+    <string name="b9_sheets_music_info_tab_bio">Artist biography</string>
+    <string name="b9_sheets_music_info_tab_review">Album review</string>
+    <string name="b9_sheets_music_info_tab_lyrics">Lyrics</string>
+    <string name="b9_sheets_music_info_tab_trackinfo">Lyrion Track Info</string>
+    <string name="b9_sheets_music_info_no_bio">No artist biography available.</string>
+    <string name="b9_sheets_music_info_no_review">No album review available.</string>
+    <string name="b9_sheets_music_info_no_lyrics">No lyrics available.</string>
+    <string name="b9_sheets_music_info_no_trackinfo">No Lyrion track info items available.</string>
+    <string name="b9_sheets_music_info_back">Back</string>
+
+    <!-- NRK Channel Detail Sheet -->
+    <string name="b9_sheets_nrk_play_channel">Play %1$s</string>
+    <string name="b9_sheets_nrk_schedule_title">Schedule</string>
+    <string name="b9_sheets_nrk_schedule_loading">Loading schedule…</string>
+    <string name="b9_sheets_nrk_schedule_empty">Schedule is not available right now.</string>
+    <string name="b9_sheets_nrk_now_on_air">ON AIR</string>
+    <string name="b9_sheets_nrk_podcasts_section">NRK Podcasts</string>
+
+    <!-- Show Notes Sheet -->
+    <string name="b9_sheets_notes_title">Show notes</string>
+    <string name="b9_sheets_notes_loading">Loading show notes…</string>
+    <string name="b9_sheets_notes_empty">No description or show notes available for this item.</string>
+</resources>

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- RoonListComponents -->
+    <string name="b9_lists_cd_more_options">More options</string>
+    <string name="b9_lists_cd_now_playing">Now playing</string>
+    <string name="b9_lists_cd_search">Search</string>
+    <string name="b9_lists_cd_close_search">Close search</string>
+    <string name="b9_lists_action_play_now">Play now</string>
+    <string name="b9_lists_action_play_next">Play next</string>
+    <string name="b9_lists_action_add_to_queue">Add to queue</string>
+    <string name="b9_lists_action_go_to_album">Go to album</string>
+    <string name="b9_lists_action_go_to_artist">Go to artist</string>
+    <string name="b9_lists_action_go_to_series">Go to series</string>
+    <string name="b9_lists_action_go_to_channel">Channel EPG &amp; podcasts</string>
+    <string name="b9_lists_action_music_info">Music Information</string>
+    <string name="b9_lists_action_details">Details</string>
+
+    <!-- MusicTab -->
+    <string name="b9_lists_music_pill_albums">Albums</string>
+    <string name="b9_lists_music_pill_artists">Artists</string>
+    <string name="b9_lists_music_pill_services">Streaming</string>
+    <string name="b9_lists_music_pill_playlists">Playlists</string>
+    <string name="b9_lists_music_pill_favorites">Favorites</string>
+    <string name="b9_lists_music_badge_ytmusic">YT Music</string>
+    <string name="b9_lists_music_select_item_hint">Select an album or artist from the list to view tracks and details.</string>
+    <string name="b9_lists_music_info_button">Music Info</string>
+
+    <!-- NrkTab -->
+    <string name="b9_lists_nrk_next_program">Next: %1$s</string>
+    <string name="b9_lists_nrk_epg_hint">Tap row for EPG &amp; podcasts</string>
+    <string name="b9_lists_nrk_playing_now">Playing now</string>
+    <string name="b9_lists_nrk_select_series_hint">Select a podcast or program to browse episodes.</string>
+
+    <!-- StorytelTab -->
+    <string name="b9_lists_storytel_book_details">Audiobook details</string>
+    <string name="b9_lists_storytel_open_chapters">Open chapters</string>
+    <string name="b9_lists_storytel_select_book_hint">Select an audiobook from your shelf to view details.</string>
+    <string name="b9_lists_storytel_progress_pct">%1$d%% listened</string>
+
+    <!-- PocketTab -->
+    <string name="b9_lists_pocket_more_library">More</string>
+    <string name="b9_lists_pocket_select_podcast_hint">Select a podcast to browse its episodes.</string>
+    <string name="b9_lists_pocket_episode_notes">Episode details</string>
+</resources>

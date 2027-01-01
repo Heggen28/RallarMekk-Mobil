@@ -37,6 +37,88 @@ import no.trm.mobil.MainActivity
 import no.trm.mobil.R
 import no.trm.mobil.TrmMobilApp
 import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.NowPlayingState
+
+/**
+ * High-level playback category used to choose Android Auto Media3 custom action buttons.
+ */
+enum class AutoLayoutMode {
+    MUSIC,
+    NRK_LIVE,
+    SPOKEN_WORD
+}
+
+/**
+ * Custom Media3 session actions surfaced on Android Auto (both Landscape Coolwalk and Portrait screens).
+ */
+enum class AutoCustomAction(val actionId: String) {
+    SHUFFLE(TrmPlayerService.ACTION_TOGGLE_SHUFFLE),
+    FAVORITE(TrmPlayerService.ACTION_TOGGLE_FAVORITE),
+    SEEK_BACK_30(TrmPlayerService.ACTION_SEEK_BACK_30),
+    JUMP_LIVE(TrmPlayerService.ACTION_JUMP_LIVE),
+    SEEK_BACK_15(TrmPlayerService.ACTION_SEEK_BACK_15),
+    SEEK_FWD_30(TrmPlayerService.ACTION_SEEK_FWD_30),
+    NEXT_CHAPTER(TrmPlayerService.ACTION_NEXT_CHAPTER)
+}
+
+/**
+ * Pure JVM-testable resolver that maps the active playback source to source-aware Android Auto
+ * Media3 custom actions without requiring Android framework classes.
+ */
+object AutoCustomLayoutResolver {
+
+    fun resolveMode(source: String, isLive: Boolean): AutoLayoutMode {
+        val cleanSource = source.trim().lowercase()
+        return when {
+            cleanSource == "nrk_live" || (isLive && cleanSource.startsWith("nrk")) -> AutoLayoutMode.NRK_LIVE
+            LyrionFormatters.isSpokenWordSource(cleanSource) -> AutoLayoutMode.SPOKEN_WORD
+            isLive -> AutoLayoutMode.NRK_LIVE
+            else -> AutoLayoutMode.MUSIC
+        }
+    }
+
+    fun resolveMode(state: NowPlayingState): AutoLayoutMode {
+        return resolveMode(source = state.source, isLive = state.isLive)
+    }
+
+    fun resolveActions(
+        source: String,
+        isLive: Boolean,
+        hasChapters: Boolean = false
+    ): List<AutoCustomAction> {
+        return when (resolveMode(source, isLive)) {
+            AutoLayoutMode.MUSIC -> listOf(
+                AutoCustomAction.SHUFFLE,
+                AutoCustomAction.FAVORITE
+            )
+            AutoLayoutMode.NRK_LIVE -> listOf(
+                AutoCustomAction.SEEK_BACK_30,
+                AutoCustomAction.JUMP_LIVE
+            )
+            AutoLayoutMode.SPOKEN_WORD -> if (hasChapters) {
+                listOf(
+                    AutoCustomAction.SEEK_BACK_15,
+                    AutoCustomAction.SEEK_FWD_30,
+                    AutoCustomAction.NEXT_CHAPTER
+                )
+            } else {
+                listOf(
+                    AutoCustomAction.SEEK_BACK_15,
+                    AutoCustomAction.SEEK_FWD_30,
+                    AutoCustomAction.FAVORITE
+                )
+            }
+        }
+    }
+
+    fun resolveActions(state: NowPlayingState): List<AutoCustomAction> {
+        return resolveActions(
+            source = state.source,
+            isLive = state.isLive,
+            hasChapters = state.chapters.size > 1
+        )
+    }
+}
 
 /**
  * Hovedprosessens felles Media3 `MediaLibraryService` for lokal avspilling og Android Auto.
@@ -54,19 +136,65 @@ class TrmPlayerService : MediaLibraryService() {
 
     private val seekBack15Command = SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY)
     private val seekFwd30Command = SessionCommand(ACTION_SEEK_FWD_30, Bundle.EMPTY)
+    private val seekBack30Command = SessionCommand(ACTION_SEEK_BACK_30, Bundle.EMPTY)
+    private val jumpLiveCommand = SessionCommand(ACTION_JUMP_LIVE, Bundle.EMPTY)
+    private val toggleShuffleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+    private val toggleFavoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+    private val nextChapterCommand = SessionCommand(ACTION_NEXT_CHAPTER, Bundle.EMPTY)
 
-    private fun buildCustomCommandButtons(): List<CommandButton> = listOf(
-        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
-            .setCustomIconResId(R.drawable.ic_replay_15)
-            .setDisplayName(getString(R.string.playersvc_seek_back_15))
-            .setSessionCommand(seekBack15Command)
-            .build(),
-        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
-            .setCustomIconResId(R.drawable.ic_forward_30)
-            .setDisplayName(getString(R.string.playersvc_seek_fwd_30))
-            .setSessionCommand(seekFwd30Command)
-            .build()
-    )
+    private fun currentActiveSnapshot(): NowPlayingState {
+        return if (useRemoteZoneRouting()) {
+            app.remoteZoneSessionController.currentSnapshot()
+        } else {
+            app.phonePlayerController.currentSnapshot()
+        }
+    }
+
+    private fun buildCustomCommandButtons(actions: List<AutoCustomAction>): List<CommandButton> {
+        return actions.map { action ->
+            when (action) {
+                AutoCustomAction.SHUFFLE -> CommandButton.Builder(CommandButton.ICON_SHUFFLE_OFF)
+                    .setCustomIconResId(R.drawable.ic_auto_shuffle)
+                    .setDisplayName(getString(R.string.auto_action_shuffle))
+                    .setSessionCommand(toggleShuffleCommand)
+                    .build()
+                AutoCustomAction.FAVORITE -> CommandButton.Builder(CommandButton.ICON_HEART_UNFILLED)
+                    .setCustomIconResId(R.drawable.ic_auto_favorite)
+                    .setDisplayName(getString(R.string.auto_action_favorite))
+                    .setSessionCommand(toggleFavoriteCommand)
+                    .build()
+                AutoCustomAction.SEEK_BACK_30 -> CommandButton.Builder(CommandButton.ICON_SKIP_BACK_30)
+                    .setCustomIconResId(R.drawable.ic_replay_30)
+                    .setDisplayName(getString(R.string.auto_action_replay_30))
+                    .setSessionCommand(seekBack30Command)
+                    .build()
+                AutoCustomAction.JUMP_LIVE -> CommandButton.Builder(CommandButton.ICON_RADIO)
+                    .setCustomIconResId(R.drawable.ic_auto_live)
+                    .setDisplayName(getString(R.string.auto_action_jump_live))
+                    .setSessionCommand(jumpLiveCommand)
+                    .build()
+                AutoCustomAction.SEEK_BACK_15 -> CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
+                    .setCustomIconResId(R.drawable.ic_replay_15)
+                    .setDisplayName(getString(R.string.playersvc_seek_back_15))
+                    .setSessionCommand(seekBack15Command)
+                    .build()
+                AutoCustomAction.SEEK_FWD_30 -> CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
+                    .setCustomIconResId(R.drawable.ic_forward_30)
+                    .setDisplayName(getString(R.string.playersvc_seek_fwd_30))
+                    .setSessionCommand(seekFwd30Command)
+                    .build()
+                AutoCustomAction.NEXT_CHAPTER -> CommandButton.Builder(CommandButton.ICON_NEXT)
+                    .setDisplayName(getString(R.string.auto_action_next_chapter))
+                    .setSessionCommand(nextChapterCommand)
+                    .build()
+            }
+        }
+    }
+
+    private fun buildCustomCommandButtonsForActiveSource(): List<CommandButton> {
+        val actions = AutoCustomLayoutResolver.resolveActions(currentActiveSnapshot())
+        return buildCustomCommandButtons(actions)
+    }
 
     private fun useRemoteZoneRouting(): Boolean {
         return !app.phonePlayerController.isLocalPlayerActive() &&
@@ -165,11 +293,16 @@ class TrmPlayerService : MediaLibraryService() {
             val sessionCmds = base.availableSessionCommands.buildUpon()
                 .add(seekBack15Command)
                 .add(seekFwd30Command)
+                .add(seekBack30Command)
+                .add(jumpLiveCommand)
+                .add(toggleShuffleCommand)
+                .add(toggleFavoriteCommand)
+                .add(nextChapterCommand)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCmds)
                 .setAvailablePlayerCommands(base.availablePlayerCommands)
-                .setCustomLayout(if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList())
+                .setCustomLayout(buildCustomCommandButtonsForActiveSource())
                 .build()
         }
 
@@ -236,6 +369,46 @@ class TrmPlayerService : MediaLibraryService() {
                         app.remoteZoneSessionController.seekRelativeSeconds(30)
                     } else {
                         app.phonePlayerController.seekRelativeSeconds(30)
+                    }
+                    ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_SEEK_BACK_30 -> {
+                    if (useRemoteZoneRouting()) {
+                        app.remoteZoneSessionController.seekRelativeSeconds(-30)
+                    } else {
+                        app.phonePlayerController.seekRelativeSeconds(-30)
+                    }
+                    ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_JUMP_LIVE -> {
+                    if (useRemoteZoneRouting()) {
+                        app.remoteZoneSessionController.jumpToLiveFromMediaSession()
+                    } else {
+                        app.phonePlayerController.jumpToLiveFromMediaSession()
+                    }
+                    ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_TOGGLE_SHUFFLE -> {
+                    if (useRemoteZoneRouting()) {
+                        app.remoteZoneSessionController.toggleShuffleFromMediaSession()
+                    } else {
+                        app.phonePlayerController.toggleShuffleFromMediaSession()
+                    }
+                    ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_TOGGLE_FAVORITE -> {
+                    if (useRemoteZoneRouting()) {
+                        app.remoteZoneSessionController.toggleFavoriteFromMediaSession()
+                    } else {
+                        app.phonePlayerController.toggleFavoriteFromMediaSession()
+                    }
+                    ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_NEXT_CHAPTER -> {
+                    if (useRemoteZoneRouting()) {
+                        app.remoteZoneSessionController.seekNextChapterFromMediaSession()
+                    } else {
+                        app.phonePlayerController.seekNextChapterFromMediaSession()
                     }
                     ImmediateListenableFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -460,17 +633,17 @@ class TrmPlayerService : MediaLibraryService() {
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(sessionActivity)
-            .setCustomLayout(if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList())
+            .setCustomLayout(buildCustomCommandButtonsForActiveSource())
             .build()
 
-        val updateCustomLayout: (Boolean) -> Unit = { spoken ->
-            mediaLibrarySession?.setCustomLayout(if (spoken) buildCustomCommandButtons() else emptyList())
+        val updateCustomLayout: (List<AutoCustomAction>) -> Unit = { actions ->
+            mediaLibrarySession?.setCustomLayout(buildCustomCommandButtons(actions))
         }
         app.phonePlayerController.attachMedia3Player(player)
-        app.phonePlayerController.setSpokenLayoutListener(updateCustomLayout)
+        app.phonePlayerController.setAutoCustomLayoutListener(updateCustomLayout)
         app.phonePlayerController.addStatusListener(statusListener)
         app.remoteZoneSessionController.attachMedia3Player(player)
-        app.remoteZoneSessionController.setSpokenLayoutListener(updateCustomLayout)
+        app.remoteZoneSessionController.setAutoCustomLayoutListener(updateCustomLayout)
         app.remoteZoneSessionController.addActiveListener(remoteSessionActiveListener)
         registerBecomingNoisy()
     }
@@ -480,12 +653,10 @@ class TrmPlayerService : MediaLibraryService() {
         if (::autoLibraryTree.isInitialized) {
             autoLibraryTree.onConfigurationChanged()
         }
-        // Refresh localized notification channel name, custom seek buttons, and player fallback title.
+        // Refresh localized notification channel name, custom action buttons, and player fallback title.
         ensurePlaybackNotificationChannel(updateExisting = true)
         if (::app.isInitialized) {
-            mediaLibrarySession?.setCustomLayout(
-                if (shouldShowSeekButtons()) buildCustomCommandButtons() else emptyList()
-            )
+            mediaLibrarySession?.setCustomLayout(buildCustomCommandButtonsForActiveSource())
         }
         if (::player.isInitialized) {
             player.onLocaleChanged()
@@ -568,9 +739,11 @@ class TrmPlayerService : MediaLibraryService() {
         app.remoteZoneSessionController.onAutomotiveDisconnected()
         app.phonePlayerController.notifyAutomotiveControllerDisconnected()
         app.remoteZoneSessionController.removeActiveListener(remoteSessionActiveListener)
+        app.remoteZoneSessionController.setAutoCustomLayoutListener(null)
         app.remoteZoneSessionController.setSpokenLayoutListener(null)
         app.remoteZoneSessionController.attachMedia3Player(null)
         app.phonePlayerController.removeStatusListener(statusListener)
+        app.phonePlayerController.setAutoCustomLayoutListener(null)
         app.phonePlayerController.setSpokenLayoutListener(null)
         app.phonePlayerController.attachMedia3Player(null)
         autoLibraryTree.shutdown()
@@ -602,6 +775,11 @@ class TrmPlayerService : MediaLibraryService() {
         const val ACTION_START_FOREGROUND_PLAYBACK = "no.trm.mobil.player.START_FOREGROUND_PLAYBACK"
         const val ACTION_SEEK_BACK_15 = "TRM_SEEK_BACK_15"
         const val ACTION_SEEK_FWD_30 = "TRM_SEEK_FWD_30"
+        const val ACTION_SEEK_BACK_30 = "TRM_SEEK_BACK_30"
+        const val ACTION_JUMP_LIVE = "TRM_JUMP_LIVE"
+        const val ACTION_TOGGLE_SHUFFLE = "TRM_TOGGLE_SHUFFLE"
+        const val ACTION_TOGGLE_FAVORITE = "TRM_TOGGLE_FAVORITE"
+        const val ACTION_NEXT_CHAPTER = "TRM_NEXT_CHAPTER"
         private const val MEDIA_CHANNEL_ID = "default_channel_id"
         private const val MEDIA_NOTIFICATION_ID = 1001
 

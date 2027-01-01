@@ -20,15 +20,20 @@ import no.trm.mobil.lyrion.LyrionAppEntry
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.LyrionPlayer
 import no.trm.mobil.lyrion.LyrionRpcClient
+import no.trm.mobil.lyrion.MusicInfoBundle
 import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.NrkCategoryPage
 import no.trm.mobil.lyrion.NrkChannel
+import no.trm.mobil.lyrion.NrkEpgEntry
 import no.trm.mobil.lyrion.NrkEpisode
 import no.trm.mobil.lyrion.NrkPageItem
+import no.trm.mobil.lyrion.NrkPodcast
 import no.trm.mobil.lyrion.NrkSearchHit
 import no.trm.mobil.lyrion.NrkSeriesDetail
+import no.trm.mobil.lyrion.OpmlItem
 import no.trm.mobil.lyrion.PocketEpisode
 import no.trm.mobil.lyrion.PocketSubscription
+import no.trm.mobil.lyrion.PreferredStreamingService
 import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.lyrion.RoonListenLaterItem
 import no.trm.mobil.lyrion.RoonListenLaterState
@@ -237,10 +242,26 @@ data class RoonUiState(
     val volumeHud: VolumeHudState? = null,
     /** Sonen [nowPlaying] er hentet fra. Avviker fra [selectedMac] rett etter oppstart og sonebytte. */
     val nowPlayingMac: String = "",
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val preferredStreamingService: PreferredStreamingService = PreferredStreamingService.TIDAL,
+    val nrkChannelDetailOpen: Boolean = false,
+    val nrkChannelDetailChannel: NrkChannel? = null,
+    val nrkChannelDetailSchedule: List<NrkEpgEntry> = emptyList(),
+    val nrkChannelDetailLoading: Boolean = false,
+    val musicInfoSheetOpen: Boolean = false,
+    val musicInfoLoading: Boolean = false,
+    val musicInfoBundle: MusicInfoBundle? = null,
+    val musicInfoSubmenuStack: List<Pair<String, List<OpmlItem>>> = emptyList(),
+    val sleepTimerSheetOpen: Boolean = false,
+    val nowPlayingMoreSheetOpen: Boolean = false,
+    val nowPlayingShowNotesOpen: Boolean = false,
+    val zoneSyncMap: Map<String, List<String>> = emptyMap()
 ) {
     val selectedPlayer: LyrionPlayer?
         get() = players.firstOrNull { it.id == selectedMac } ?: players.firstOrNull()
+
+    val nrkPodcasts: List<NrkPodcast>
+        get() = nrkForYouItems
 
     val canExplorePocketCasts: Boolean
         get() = pocketExploreSupported &&
@@ -306,7 +327,10 @@ class RoonController(
             pocketExploreSupported = pocketExploreSupport.isAvailable,
             pocketActionsSupported = pocketActionsSupport.isAvailable,
             pocketLibrarySupported = pocketLibrarySupport.isAvailable,
-            libraryScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL
+            libraryScope = if (tidalSupport.isAvailable) LibrarySourceScope.TIDAL_ONLY else LibrarySourceScope.ALL,
+            preferredStreamingService = PreferredStreamingService.fromWire(
+                prefs.getString(PREF_STREAMING_SERVICE, null)
+            )
         )
     )
         private set
@@ -355,6 +379,21 @@ class RoonController(
 
     @Volatile
     private var storytelLoadedForMac: String = ""
+
+    @Volatile
+    private var musicInfoTrackId: String = ""
+
+    @Volatile
+    private var musicInfoPlaylistIndex: Int? = null
+
+    @Volatile
+    private var lastFavoriteCheckedUrl: String = ""
+
+    @Volatile
+    private var lastFavoriteCheckedState: Boolean = false
+
+    @Volatile
+    private var nrkEpgEnrichInFlight: Boolean = false
 
     private fun updateOnMain(transform: (RoonUiState) -> RoonUiState) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -1004,16 +1043,55 @@ class RoonController(
                 ioExecutor.execute {
                     val detail = rpc.fetchArtistDetail(np.artistId, artistQuery, scope = LibrarySourceScope.ALL)
                     if (detail.albums.isEmpty() && detail.tracks.isEmpty()) {
-                        val hasTidal = uiState.musicApps.any { it.cmd.contains("tidal", ignoreCase = true) }
-                        if (hasTidal) {
-                            openTidalSearchFor(artistQuery)
-                            return@execute
-                        }
+                        openArtistInPreferredStreamingService(artistQuery)
+                        return@execute
                     }
                     updateOnMain { it.copy(selectedArtist = detail, isArtistLoading = false) }
                 }
             }
         }
+    }
+
+    private fun resolveStreamingCmdForNowPlaying(np: NowPlayingState): String {
+        val urlLow = np.trackUrl.lowercase()
+        val badgeLow = np.badge.lowercase()
+        val targetService = when {
+            urlLow.contains("youtube") || urlLow.contains("ytmusic") || badgeLow.contains("youtube") ->
+                PreferredStreamingService.YOUTUBE_MUSIC
+            urlLow.contains("spotify") || urlLow.contains("spotty") || badgeLow.contains("spotify") ->
+                PreferredStreamingService.SPOTIFY
+            urlLow.contains("tidal") || badgeLow.contains("tidal") ->
+                PreferredStreamingService.TIDAL
+            else -> uiState.preferredStreamingService
+        }
+        return uiState.musicApps.firstOrNull { app ->
+            app.cmd.equals(targetService.lyrionCmd, ignoreCase = true) ||
+                targetService.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
+        }?.cmd ?: targetService.lyrionCmd
+    }
+
+    private fun openStreamingSearchForNowPlaying(np: NowPlayingState, query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val cmd = resolveStreamingCmdForNowPlaying(np)
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                activeMusicAppCmd = cmd,
+                musicSearchQuery = clean,
+                musicBreadcrumbs = emptyList(),
+                selectedAlbum = null,
+                selectedArtist = null,
+                isMusicLoading = true,
+                showNowPlaying = false,
+                showTrackInfoSheet = false
+            )
+        }
+        if (!lastTunnelConnected) {
+            updateOnMain { it.copy(isMusicLoading = false) }
+            return
+        }
+        ioExecutor.execute { loadMusicBrowser(cmd, null, clean) }
     }
 
     fun openNowPlayingAlbum() {
@@ -1034,7 +1112,16 @@ class RoonController(
             "nrk_live" -> selectTab(RoonTab.NRK)
             else -> {
                 val albumTitle = np.album.trim()
-                if (np.albumId.isBlank() && albumTitle.isBlank()) return
+                if (np.albumId.isBlank() && albumTitle.isBlank()) {
+                    val fallbackQuery = listOf(np.artist, np.title)
+                        .filter { it.isNotBlank() && !NowPlayingState.isIdleTitle(it) }
+                        .joinToString(" ")
+                        .trim()
+                    if (fallbackQuery.isNotEmpty()) {
+                        openStreamingSearchForNowPlaying(np, fallbackQuery)
+                    }
+                    return
+                }
                 if (!lastTunnelConnected) return
                 updateOnMain {
                     it.copy(
@@ -1051,7 +1138,7 @@ class RoonController(
                         openLibraryAlbum(found)
                     } else {
                         val q = listOf(np.artist, albumTitle).filter { it.isNotBlank() }.joinToString(" ")
-                        openTidalSearchFor(q.ifBlank { np.title })
+                        openStreamingSearchForNowPlaying(np, q.ifBlank { np.title })
                     }
                 }
             }
@@ -3451,6 +3538,7 @@ class RoonController(
         }
         onMaxVolUpdated(maxVol)
         if (snap != null) {
+            snap = enrichSnapshotLocalMetadata(mac, snap)
             val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
                 ?.name
                 ?.takeIf { it.isNotBlank() }
@@ -3463,12 +3551,18 @@ class RoonController(
             }
         }
         updateOnMain { cur ->
+            val updatedSyncMap = if (snap != null) {
+                buildUpdatedZoneSyncMap(cur.zoneSyncMap, mac, snap.syncedMacs)
+            } else {
+                cur.zoneSyncMap
+            }
             cur.copy(
                 maxVol = maxVol,
                 tiles = if (boardPair != null) visibleTiles else cur.tiles,
                 archivedTiles = if (boardPair != null) archivedTiles else cur.archivedTiles,
                 nowPlaying = snap ?: cur.nowPlaying,
-                nowPlayingMac = if (snap != null) mac else cur.nowPlayingMac
+                nowPlayingMac = if (snap != null) mac else cur.nowPlayingMac,
+                zoneSyncMap = updatedSyncMap
             )
         }
         if (boardPair != null) {
@@ -3486,6 +3580,7 @@ class RoonController(
                 snap = snap.copy(artworkPath = resolvedArt)
             }
         }
+        snap = enrichSnapshotLocalMetadata(mac, snap)
         val zoneName = uiState.players.firstOrNull { it.id.equals(mac, ignoreCase = true) }
             ?.name
             ?.takeIf { it.isNotBlank() }
@@ -3496,7 +3591,13 @@ class RoonController(
         } else {
             onRemoteSnapshotUpdated(mac, zoneName, snap, uiState.maxVol)
         }
-        updateOnMain { it.copy(nowPlaying = snap, nowPlayingMac = mac) }
+        updateOnMain { cur ->
+            cur.copy(
+                nowPlaying = snap,
+                nowPlayingMac = mac,
+                zoneSyncMap = buildUpdatedZoneSyncMap(cur.zoneSyncMap, mac, snap.syncedMacs)
+            )
+        }
     }
 
     private fun enrichNrkPodBoardTileImagesAsync() {
@@ -3582,6 +3683,9 @@ class RoonController(
                 activeMusicAppCmd = preferredCmd,
                 nrkChannels = nrk ?: cur.nrkChannels
             )
+        }
+        if (nrk != null && nrk.isNotEmpty()) {
+            enrichNrkChannelsWithEpgAsync(nrk)
         }
     }
 
@@ -3940,6 +4044,10 @@ class RoonController(
                 isNrkLoading = false
             )
         }
+        val channelsToEnrich = chs ?: uiState.nrkChannels
+        if (channelsToEnrich.isNotEmpty()) {
+            enrichNrkChannelsWithEpgAsync(channelsToEnrich)
+        }
         if (mergedFavs.isNotEmpty() && !nrkFavImageEnrichStarted) {
             nrkFavImageEnrichStarted = true
             ioExecutor.execute {
@@ -4238,6 +4346,698 @@ class RoonController(
         }
     }
 
+    // ---------- Beta 9: Streaming Preferences, EPG, Music Info, Transport & Sync ----------
+
+    fun setPreferredStreamingService(service: PreferredStreamingService) {
+        prefs.edit().putString(PREF_STREAMING_SERVICE, service.wireValue).apply()
+        updateOnMain {
+            it.copy(
+                preferredStreamingService = service,
+                toastMessage = appContext.getString(R.string.ctrl_b9_toast_pref_service_saved, service.displayName)
+            )
+        }
+    }
+
+    /**
+     * Unified click-navigation handler for tapping the Now Playing title:
+     * - Music -> open Album
+     * - Radio (NRK Live / internet radio) -> open Channel EPG & podcasts sheet
+     * - Podcast / Audiobook -> open Podcast/Series content page
+     */
+    fun onNowPlayingTitleClick() {
+        val np = uiState.nowPlaying
+        when {
+            np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong) -> {
+                openCurrentPodcastOrChannelPage()
+            }
+            np.source == "pocket" || np.source == "nrk_prog" || np.source == "storytel" -> {
+                openCurrentPodcastOrChannelPage()
+            }
+            else -> openNowPlayingAlbum()
+        }
+    }
+
+    /**
+     * Unified click-navigation handler for tapping the Now Playing artist:
+     * - Music -> open Artist discography
+     * - Radio with live song artist -> search artist in preferred streaming service
+     * - Podcast with live song artist -> search artist in preferred streaming service, else open Podcast/Series page
+     */
+    fun onNowPlayingArtistClick() {
+        val np = uiState.nowPlaying
+        val liveArtist = np.liveSongArtist.ifBlank { np.liveMusicArtist }.trim()
+        when {
+            np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong) -> {
+                if (liveArtist.isNotBlank()) {
+                    openArtistInPreferredStreamingService(liveArtist)
+                } else {
+                    openCurrentPodcastOrChannelPage()
+                }
+            }
+            np.source == "pocket" || np.source == "nrk_prog" -> {
+                val seriesTitle = np.podcastTitle.ifBlank { np.album.ifBlank { np.subtitle } }.trim()
+                val distinctArtist = when {
+                    np.isLiveRadioSong && liveArtist.isNotBlank() -> liveArtist
+                    np.artist.isNotBlank() &&
+                        !np.artist.equals(seriesTitle, ignoreCase = true) &&
+                        !np.artist.equals(np.subtitle, ignoreCase = true) &&
+                        !np.artist.equals(np.channel, ignoreCase = true) &&
+                        !np.artist.equals(np.channelId, ignoreCase = true) -> np.artist.trim()
+                    else -> ""
+                }
+                if (distinctArtist.isNotBlank()) {
+                    openArtistInPreferredStreamingService(distinctArtist)
+                } else {
+                    openCurrentPodcastOrChannelPage()
+                }
+            }
+            np.source == "storytel" -> openCurrentPodcastOrChannelPage()
+            else -> openNowPlayingArtist()
+        }
+    }
+
+    /** Opens the active podcast series page, Storytel tab, or NRK channel EPG & podcasts sheet. */
+    fun openCurrentPodcastOrChannelPage() {
+        val np = uiState.nowPlaying
+        when (np.source) {
+            "nrk_live" -> {
+                val chId = np.channelId.ifBlank { np.channel }.trim()
+                val existing = uiState.nrkChannels.firstOrNull { it.id.equals(chId, ignoreCase = true) }
+                val channel = existing ?: NrkChannel(
+                    id = chId.ifBlank { "p1" },
+                    name = np.channelName.ifBlank { np.liveChannelName.ifBlank { np.title } },
+                    tag = "",
+                    imagePath = np.artworkPath,
+                    currentProgram = np.epgShowTitle.ifBlank { np.liveProgramTitle },
+                    currentTimeRange = np.epgTimeRange,
+                    imageUrl = np.artworkPath
+                )
+                openNrkChannelDetail(channel)
+            }
+            "nrk_prog" -> {
+                updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false, activeTab = RoonTab.NRK) }
+                val slug = np.channelId.ifBlank { np.channel }.trim()
+                if (slug.isNotBlank()) {
+                    openNrkSeries(slug, np.podcastTitle.ifBlank { np.artist.ifBlank { np.title } })
+                } else {
+                    searchNrk(np.artist.ifBlank { np.title })
+                }
+            }
+            "pocket" -> {
+                updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false, activeTab = RoonTab.PODKASTER) }
+                val podUuid = np.podcastUuid.trim()
+                val podTitle = np.podcastTitle.ifBlank { np.subtitle }.trim()
+                if (podUuid.isNotBlank()) {
+                    openPocketPodcast(
+                        uuid = podUuid,
+                        title = podTitle,
+                        imagePath = np.artworkPath.orEmpty(),
+                        subscribedHint = true
+                    )
+                } else if (lastTunnelConnected && podTitle.isNotBlank()) {
+                    ioExecutor.execute {
+                        ensurePocketLoaded(force = false)
+                        val matched = uiState.pocketSubscriptions.firstOrNull {
+                            it.title.equals(podTitle, ignoreCase = true) ||
+                                it.title.contains(podTitle, ignoreCase = true)
+                        }
+                        if (matched != null) {
+                            openPocketSubscription(matched)
+                        }
+                    }
+                }
+            }
+            "storytel" -> {
+                updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false) }
+                if (uiState.hasStorytel) {
+                    selectTab(RoonTab.STORYTEL)
+                }
+            }
+            else -> {
+                if (np.isLiveRadioSong) {
+                    val isRp = np.trackUrl.startsWith("radioparadise://", ignoreCase = true) ||
+                        np.badge.equals("Radio Paradise", ignoreCase = true) ||
+                        np.channelName.contains("Radio Paradise", ignoreCase = true)
+                    val rpApp = if (isRp) {
+                        uiState.musicApps.firstOrNull {
+                            it.cmd.equals("radioparadise", ignoreCase = true) ||
+                                it.name.contains("Radio Paradise", ignoreCase = true)
+                        }
+                    } else {
+                        null
+                    }
+                    if (isRp) {
+                        val cmd = rpApp?.cmd ?: "radioparadise"
+                        updateOnMain {
+                            it.copy(
+                                activeTab = RoonTab.MUSIKK_TIDAL,
+                                showNowPlaying = false,
+                                showTrackInfoSheet = false
+                            )
+                        }
+                        selectMusicApp(cmd)
+                    } else {
+                        openNrkRadioBrowse()
+                    }
+                } else {
+                    openNowPlayingArtist()
+                }
+            }
+        }
+    }
+
+    fun openNrkChannelDetail(channel: NrkChannel) {
+        updateOnMain {
+            it.copy(
+                nrkChannelDetailOpen = true,
+                nrkChannelDetailChannel = channel,
+                nrkChannelDetailSchedule = emptyList(),
+                nrkChannelDetailLoading = true
+            )
+        }
+        ioExecutor.execute {
+            val schedule = runCatching { rpc.fetchNrkChannelSchedule(channel.id) }.getOrElse { emptyList() }
+            if (uiState.nrkForYouItems.isEmpty() && lastTunnelConnected) {
+                runCatching { ensureNrkLoaded() }
+            }
+            updateOnMain { cur ->
+                if (!cur.nrkChannelDetailOpen || cur.nrkChannelDetailChannel?.id != channel.id) {
+                    return@updateOnMain cur
+                }
+                cur.copy(
+                    nrkChannelDetailSchedule = schedule,
+                    nrkChannelDetailLoading = false
+                )
+            }
+        }
+    }
+
+    fun closeNrkChannelDetail() {
+        updateOnMain {
+            it.copy(
+                nrkChannelDetailOpen = false,
+                nrkChannelDetailLoading = false
+            )
+        }
+    }
+
+    fun openNrkPodcast(item: NrkPodcast) {
+        updateOnMain {
+            it.copy(
+                nrkChannelDetailOpen = false,
+                showNowPlaying = false,
+                activeTab = RoonTab.NRK
+            )
+        }
+        val ref = if (item.kind == "series") "serie:${item.id}" else item.id
+        openNrkSeries(ref, item.title)
+    }
+
+    fun openMusicInformation(
+        artist: String = "",
+        album: String = "",
+        track: String = "",
+        trackId: String = "",
+        playlistIndex: Int? = null
+    ) {
+        val np = uiState.nowPlaying
+        val useNowPlayingFallback = artist.isBlank() &&
+            album.isBlank() &&
+            track.isBlank() &&
+            trackId.isBlank() &&
+            playlistIndex == null
+        val effArtist = if (useNowPlayingFallback) {
+            np.liveSongArtist.ifBlank { np.artist }.trim()
+        } else {
+            artist.trim()
+        }
+        val effAlbum = if (useNowPlayingFallback) np.album.trim() else album.trim()
+        val effTrack = if (useNowPlayingFallback) {
+            np.liveSongTitle.ifBlank { np.title }.trim()
+        } else {
+            track.trim()
+        }
+        val effTrackId = if (useNowPlayingFallback) np.trackId.trim() else trackId.trim()
+        val effIdx = if (useNowPlayingFallback) {
+            if (np.queueIndex > 0) np.queueIndex - 1 else null
+        } else {
+            playlistIndex
+        }
+        musicInfoTrackId = effTrackId
+        musicInfoPlaylistIndex = effIdx
+
+        updateOnMain {
+            it.copy(
+                musicInfoSheetOpen = true,
+                musicInfoLoading = true,
+                musicInfoBundle = null,
+                musicInfoSubmenuStack = emptyList(),
+                nowPlayingMoreSheetOpen = false
+            )
+        }
+        if (!lastTunnelConnected) {
+            updateOnMain { it.copy(musicInfoLoading = false) }
+            return
+        }
+        val mac = resolveBrowseMac()
+        ioExecutor.execute {
+            val bundle = runCatching {
+                rpc.fetchMusicInfoBundle(
+                    playerId = mac,
+                    artist = effArtist,
+                    album = effAlbum,
+                    track = effTrack,
+                    trackId = effTrackId,
+                    playlistIndex = effIdx
+                )
+            }.getOrElse {
+                MusicInfoBundle(artistName = effArtist, albumTitle = effAlbum, trackTitle = effTrack)
+            }
+            updateOnMain { cur ->
+                if (!cur.musicInfoSheetOpen) return@updateOnMain cur
+                cur.copy(
+                    musicInfoBundle = bundle,
+                    musicInfoLoading = false
+                )
+            }
+        }
+    }
+
+    fun closeMusicInformation() {
+        updateOnMain {
+            it.copy(
+                musicInfoSheetOpen = false,
+                musicInfoLoading = false,
+                musicInfoSubmenuStack = emptyList()
+            )
+        }
+    }
+
+    fun openMusicInfoTrackSubmenu(item: OpmlItem) {
+        if (!lastTunnelConnected || item.id.isBlank()) return
+        val mac = resolveBrowseMac()
+        updateOnMain { it.copy(musicInfoLoading = true) }
+        ioExecutor.execute {
+            val children = runCatching {
+                rpc.browseTrackInfoSubmenu(
+                    playerId = mac,
+                    itemId = item.id,
+                    trackId = musicInfoTrackId,
+                    playlistIndex = musicInfoPlaylistIndex
+                )
+            }.getOrElse { emptyList() }
+            updateOnMain { cur ->
+                if (!cur.musicInfoSheetOpen) return@updateOnMain cur
+                cur.copy(
+                    musicInfoLoading = false,
+                    musicInfoSubmenuStack = cur.musicInfoSubmenuStack + (item.name to children)
+                )
+            }
+        }
+    }
+
+    fun popMusicInfoTrackSubmenu() {
+        updateOnMain { cur ->
+            if (cur.musicInfoSubmenuStack.isEmpty()) cur
+            else cur.copy(musicInfoSubmenuStack = cur.musicInfoSubmenuStack.dropLast(1))
+        }
+    }
+
+    fun openSleepTimerSheet() {
+        updateOnMain { it.copy(sleepTimerSheetOpen = true, nowPlayingMoreSheetOpen = false) }
+    }
+
+    fun closeSleepTimerSheet() {
+        updateOnMain { it.copy(sleepTimerSheetOpen = false) }
+    }
+
+    fun setSleepTimer(minutes: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val safeMinutes = minutes.coerceAtLeast(0)
+        val seconds = safeMinutes * 60
+        val toast = if (safeMinutes > 0) {
+            appContext.getString(R.string.ctrl_b9_toast_sleep_set, safeMinutes)
+        } else {
+            appContext.getString(R.string.ctrl_b9_toast_sleep_cancelled)
+        }
+        updateOnMain { cur ->
+            cur.copy(
+                sleepTimerSheetOpen = false,
+                nowPlaying = cur.nowPlaying.copy(
+                    sleepRemainingSec = seconds,
+                    sleepSecondsRemaining = seconds
+                ),
+                toastMessage = toast
+            )
+        }
+        transportExecutor.execute {
+            runCatching {
+                rpc.setSleepTimer(mac, seconds)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun openNowPlayingMoreSheet() {
+        updateOnMain { it.copy(nowPlayingMoreSheetOpen = true) }
+    }
+
+    fun closeNowPlayingMoreSheet() {
+        updateOnMain { it.copy(nowPlayingMoreSheetOpen = false) }
+    }
+
+    fun openNowPlayingShowNotes() {
+        updateOnMain { it.copy(nowPlayingShowNotesOpen = true, nowPlayingMoreSheetOpen = false) }
+        val np = uiState.nowPlaying
+        val mac = uiState.selectedMac
+        if (lastTunnelConnected && mac.isNotBlank() && np.source == "pocket" && np.pocketEpisodeUuid.isNotBlank() &&
+            uiState.pocketEpisodeDetails?.uuid != np.pocketEpisodeUuid
+        ) {
+            ioExecutor.execute {
+                val details = runCatching {
+                    rpc.fetchPocketEpisodeDetails(
+                        mac = mac,
+                        podcastUuid = np.podcastUuid,
+                        episodeUuid = np.pocketEpisodeUuid
+                    )
+                }.getOrNull()
+                if (details != null) {
+                    updateOnMain { it.copy(pocketEpisodeDetails = details) }
+                }
+            }
+        }
+    }
+
+    fun closeNowPlayingShowNotes() {
+        updateOnMain { it.copy(nowPlayingShowNotesOpen = false) }
+    }
+
+    fun toggleShuffle() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val nextMode = (uiState.nowPlaying.shuffleMode + 1) % 3
+        updateOnMain { cur -> cur.copy(nowPlaying = cur.nowPlaying.copy(shuffleMode = nextMode)) }
+        transportExecutor.execute {
+            runCatching {
+                rpc.setShuffle(mac, nextMode)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun toggleRepeat() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val nextMode = (uiState.nowPlaying.repeatMode + 1) % 3
+        updateOnMain { cur -> cur.copy(nowPlaying = cur.nowPlaying.copy(repeatMode = nextMode)) }
+        transportExecutor.execute {
+            runCatching {
+                rpc.setRepeat(mac, nextMode)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val np = uiState.nowPlaying
+        val url = np.trackUrl.trim()
+        if (url.isEmpty()) return
+        val wasFav = np.isFavorite
+        val optimisticFav = !wasFav
+        updateOnMain { cur ->
+            cur.copy(nowPlaying = cur.nowPlaying.copy(isFavorite = optimisticFav))
+        }
+        transportExecutor.execute {
+            runCatching {
+                val newState = rpc.toggleFavorite(mac, url, np.title, wasFav)
+                lastFavoriteCheckedUrl = url
+                lastFavoriteCheckedState = newState
+                val toast = if (newState) {
+                    appContext.getString(R.string.ctrl_b9_toast_fav_added)
+                } else {
+                    appContext.getString(R.string.ctrl_b9_toast_fav_removed)
+                }
+                updateOnMain { cur ->
+                    cur.copy(
+                        nowPlaying = cur.nowPlaying.copy(isFavorite = newState),
+                        toastMessage = toast
+                    )
+                }
+            }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        if (fromIndex == toIndex || fromIndex < 0 || toIndex < 0) return
+        transportExecutor.execute {
+            runCatching {
+                rpc.moveQueueItem(mac, fromIndex, toIndex)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        if (index < 0) return
+        transportExecutor.execute {
+            runCatching {
+                rpc.removeQueueItem(mac, index)
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun clearQueue() {
+        val mac = uiState.selectedMac.ifBlank { return }
+        transportExecutor.execute {
+            runCatching {
+                rpc.clearQueue(mac)
+                updateOnMain {
+                    it.copy(
+                        showQueueSheet = false,
+                        toastMessage = appContext.getString(R.string.ctrl_b9_toast_queue_cleared)
+                    )
+                }
+                refreshStatusOnly(mac)
+            }
+        }
+    }
+
+    fun syncPlayerWith(targetPlayerId: String) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val target = targetPlayerId.trim()
+        if (target.isEmpty() || target.equals(mac, ignoreCase = true)) return
+        transportExecutor.execute {
+            runCatching {
+                rpc.syncPlayers(mac, target)
+                updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_b9_toast_zones_synced)) }
+                refreshStatusOnly(mac)
+                refreshPlayers()
+            }
+        }
+    }
+
+    fun unsyncPlayer(playerId: String) {
+        val target = playerId.trim().ifBlank { uiState.selectedMac }
+        if (target.isEmpty()) return
+        transportExecutor.execute {
+            runCatching {
+                rpc.unsyncPlayer(target)
+                updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_b9_toast_zone_unsynced)) }
+                val activeMac = uiState.selectedMac
+                if (activeMac.isNotBlank()) refreshStatusOnly(activeMac)
+                refreshPlayers()
+            }
+        }
+    }
+
+    fun openStreamingServicesRoot() {
+        val pref = uiState.preferredStreamingService
+        val matchedApp = uiState.musicApps.firstOrNull { app ->
+            app.cmd.equals(pref.lyrionCmd, ignoreCase = true) ||
+                pref.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
+        } ?: uiState.musicApps.firstOrNull {
+            it.cmd != LIBRARY_APP_CMD && it.cmd != LISTEN_LATER_APP_CMD
+        }
+        val cmd = matchedApp?.cmd ?: pref.lyrionCmd
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                showNowPlaying = false,
+                showTrackInfoSheet = false
+            )
+        }
+        selectMusicApp(cmd)
+    }
+
+    fun openNrkRadioBrowse() {
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.NRK,
+                nrkSubTab = NrkSubTab.LIVE,
+                nrkSeriesDetail = null,
+                nrkSearchHits = null,
+                showNowPlaying = false,
+                showTrackInfoSheet = false
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { ensureNrkLoaded() }
+    }
+
+    fun openArtistInPreferredStreamingService(artistName: String) {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return
+        val service = uiState.preferredStreamingService
+        val resolvedCmd = uiState.musicApps.firstOrNull { app ->
+            app.cmd.equals(service.lyrionCmd, ignoreCase = true) ||
+                service.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
+        }?.cmd ?: service.lyrionCmd
+
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.MUSIKK_TIDAL,
+                activeMusicAppCmd = resolvedCmd,
+                musicSearchQuery = clean,
+                musicBreadcrumbs = emptyList(),
+                musicItems = emptyList(),
+                selectedAlbum = null,
+                selectedArtist = null,
+                isMusicLoading = true,
+                showNowPlaying = false,
+                showTrackInfoSheet = false,
+                toastMessage = appContext.getString(
+                    R.string.ctrl_b9_toast_searching_artist_in,
+                    clean,
+                    service.displayName
+                )
+            )
+        }
+        if (!lastTunnelConnected) {
+            updateOnMain { it.copy(isMusicLoading = false) }
+            return
+        }
+        val mac = resolveBrowseMac()
+        ioExecutor.execute {
+            val results = runCatching {
+                rpc.searchArtistInStreamingService(service, clean, mac)
+            }.getOrElse { emptyList() }
+
+            val bestArtistFolder = results.firstOrNull {
+                it.hasItems && !it.isAudio && it.name.equals(clean, ignoreCase = true)
+            } ?: results.firstOrNull {
+                it.hasItems && !it.isAudio && it.name.contains(clean, ignoreCase = true)
+            }
+
+            if (bestArtistFolder != null && bestArtistFolder.id.isNotBlank()) {
+                val discography = runCatching {
+                    rpc.browseXmlItems(mac, resolvedCmd, itemId = bestArtistFolder.id, search = null)
+                }.getOrElse { emptyList() }
+                if (discography.isNotEmpty()) {
+                    updateOnMain {
+                        it.copy(
+                            musicBreadcrumbs = listOf(MusicBreadcrumb(bestArtistFolder.id, bestArtistFolder.name, false)),
+                            musicItems = discography,
+                            isMusicLoading = false
+                        )
+                    }
+                    return@execute
+                }
+            }
+
+            updateOnMain {
+                it.copy(
+                    musicItems = results,
+                    isMusicLoading = false
+                )
+            }
+        }
+    }
+
+    fun jumpNrkLive() {
+        updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_b9_toast_jumping_live)) }
+        seekLiveLag(0, fromStart = false)
+    }
+
+    fun seekRelativeSeconds(deltaSec: Int) {
+        val np = uiState.nowPlaying
+        if (np.isLive) {
+            val nextLag = (np.lagSec - deltaSec).coerceAtLeast(0)
+            seekLiveLag(nextLag, fromStart = false)
+        } else {
+            seekTo((np.posSec + deltaSec).coerceAtLeast(0))
+        }
+    }
+
+    private fun enrichNrkChannelsWithEpgAsync(baseChannels: List<NrkChannel>) {
+        if (baseChannels.isEmpty() || nrkEpgEnrichInFlight) return
+        nrkEpgEnrichInFlight = true
+        ioExecutor.execute {
+            try {
+                val enriched = runCatching { rpc.fetchNrkChannelsWithEpg(baseChannels) }.getOrNull()
+                if (enriched != null && enriched != baseChannels) {
+                    updateOnMain { cur ->
+                        val updatedChannelDetail = cur.nrkChannelDetailChannel?.let { det ->
+                            enriched.firstOrNull { it.id.equals(det.id, ignoreCase = true) } ?: det
+                        }
+                        cur.copy(
+                            nrkChannels = enriched,
+                            nrkChannelDetailChannel = updatedChannelDetail
+                        )
+                    }
+                }
+            } finally {
+                nrkEpgEnrichInFlight = false
+            }
+        }
+    }
+
+    private fun enrichSnapshotLocalMetadata(mac: String, snap: NowPlayingState): NowPlayingState {
+        val cleanMac = mac.trim().lowercase()
+        val playersByMac = uiState.players.associateBy { it.id.trim().lowercase() }
+        val partnerNames = snap.syncedMacs
+            .filterNot { it.equals(cleanMac, ignoreCase = true) }
+            .mapNotNull { m -> playersByMac[m]?.name?.takeIf { it.isNotBlank() } }
+
+        val nrkMatch = if (snap.source == "nrk_live") {
+            val chKey = snap.channelId.ifBlank { snap.channel }.trim()
+            uiState.nrkChannels.firstOrNull { it.id.equals(chKey, ignoreCase = true) }
+        } else {
+            null
+        }
+        val favState = if (snap.trackUrl.isNotBlank() && snap.trackUrl == lastFavoriteCheckedUrl) {
+            lastFavoriteCheckedState
+        } else {
+            snap.isFavorite
+        }
+
+        return snap.copy(
+            syncedPlayerNames = partnerNames,
+            isFavorite = favState,
+            epgShowTitle = snap.epgShowTitle.ifBlank { nrkMatch?.currentProgram.orEmpty() },
+            epgTimeRange = snap.epgTimeRange.ifBlank { nrkMatch?.currentTimeRange.orEmpty() },
+            sleepSecondsRemaining = snap.sleepRemainingSec
+        )
+    }
+
+    private fun buildUpdatedZoneSyncMap(
+        existing: Map<String, List<String>>,
+        mac: String,
+        syncedMacs: List<String>
+    ): Map<String, List<String>> {
+        val cleanMac = mac.trim().lowercase()
+        if (cleanMac.isEmpty()) return existing
+        val partners = syncedMacs.filterNot { it.equals(cleanMac, ignoreCase = true) }
+        val updated = LinkedHashMap(existing)
+        if (partners.isEmpty()) {
+            updated.remove(cleanMac)
+        } else {
+            updated[cleanMac] = partners
+        }
+        return updated
+    }
+
     private fun runAction(label: String, block: () -> Unit) {
         updateOnMain { it.copy(toastMessage = label) }
         try {
@@ -4264,6 +5064,7 @@ class RoonController(
         private const val STORYTEL_CHECK_TICKS = 86
         private const val PREF_TILE_ARCHIVED = "mobile_archived_tiles"
         private const val PREF_RECENT_ZONES = "mobile_recent_zone_macs"
+        private const val PREF_STREAMING_SERVICE = "trm_pref_streaming_service"
 
         /**
          * Updates a queued Pocket Casts episode's local state after play_next / play_last.

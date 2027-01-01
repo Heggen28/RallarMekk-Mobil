@@ -1,0 +1,65 @@
+package no.trm.mobil.ui
+
+/**
+ * Responsive layout classification for phone and tablet screens across portrait and landscape.
+ */
+enum class TrmDeviceLayout {
+    PHONE_PORTRAIT,
+    PHONE_LANDSCAPE,
+    TABLET_PORTRAIT,
+    TABLET_LANDSCAPE;
+
+    val isTablet: Boolean
+        get() = this == TABLET_PORTRAIT || this == TABLET_LANDSCAPE
+
+    val isLandscape: Boolean
+        get() = this == PHONE_LANDSCAPE || this == TABLET_LANDSCAPE
+
+    val useNavigationRail: Boolean
+        get() = this != PHONE_PORTRAIT
+
+    val showWideRailLabels: Boolean
+        get() = this == TABLET_LANDSCAPE
+
+    val useDockedTabletTransportBar: Boolean
+        get() = this == TABLET_PORTRAIT || this == TABLET_LANDSCAPE
+
+    val useTwoColumnNowPlaying: Boolean
+        get() = this == PHONE_LANDSCAPE || this == TABLET_LANDSCAPE
+
+    val usePermanentNowPlayingSidePanel: Boolean
+        get() = this == TABLET_LANDSCAPE
+
+    val useMasterDetailLists: Boolean
+        get() = this == TABLET_LANDSCAPE
+
+    val overviewColumns: Int
+        get() = when (this) {
+            PHONE_PORTRAIT -> 2
+            PHONE_LANDSCAPE -> 3
+            TABLET_PORTRAIT -> 2
+            TABLET_LANDSCAPE -> 3
+        }
+
+    val maxSheetWidthDp: Int
+        get() = when (this) {
+            PHONE_PORTRAIT -> 600
+            PHONE_LANDSCAPE -> 520
+            TABLET_PORTRAIT, TABLET_LANDSCAPE -> 540
+        }
+}
+
+object ResponsiveLayout {
+    private const val TABLET_SMALLEST_WIDTH_DP = 600
+
+    fun resolveDeviceLayout(widthDp: Int, heightDp: Int): TrmDeviceLayout {
+        val safeW = widthDp.coerceAtLeast(1)
+        val safeH = heightDp.coerceAtLeast(1)
+        val smallest = minOf(safeW, safeH)
+        return if (smallest >= TABLET_SMALLEST_WIDTH_DP) {
+            if (safeW >= safeH) TrmDeviceLayout.TABLET_LANDSCAPE else TrmDeviceLayout.TABLET_PORTRAIT
+        } else {
+            if (safeW > safeH) TrmDeviceLayout.PHONE_LANDSCAPE else TrmDeviceLayout.PHONE_PORTRAIT
+        }
+    }
+}

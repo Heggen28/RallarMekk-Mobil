@@ -38,6 +38,30 @@ enum class QueueMode(@StringRes val labelRes: Int, val playlistControlCmd: Strin
     END(R.string.models_queue_add, "add", "add")
 }
 
+enum class PreferredStreamingService(
+    val wireValue: String,
+    val displayName: String,
+    val lyrionCmd: String,
+    val appCmdHints: List<String> = listOf(lyrionCmd)
+) {
+    TIDAL("tidal", "TIDAL", "tidal", listOf("tidal")),
+    SPOTIFY("spotty", "Spotify", "spotty", listOf("spotty", "spotify")),
+    YOUTUBE_MUSIC("youtubemusic", "YouTube Music", "youtubemusic", listOf("youtubemusic", "ytmusic"));
+
+    val id: String get() = wireValue
+
+    companion object {
+        fun fromWire(value: String?): PreferredStreamingService {
+            val clean = value?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull {
+                it.wireValue == clean || it.lyrionCmd == clean || clean in it.appCmdHints
+            } ?: TIDAL
+        }
+
+        fun fromId(raw: String?): PreferredStreamingService = fromWire(raw)
+    }
+}
+
 data class AlbumTrack(
     val id: String,
     val trackNum: Int,
@@ -46,7 +70,13 @@ data class AlbumTrack(
     val durationSec: Int,
     val disc: Int = 1,
     val discCount: Int = 1,
-    val formatBadge: String = ""
+    val formatBadge: String = "",
+    val albumTitle: String = "",
+    val albumId: String = "",
+    val imagePath: String? = null,
+    val trackId: String = id,
+    val artistId: String = "",
+    val isPlaying: Boolean = false
 )
 
 data class NowPlayingState(
@@ -80,7 +110,31 @@ data class NowPlayingState(
     val disc: String = "",
     val trackUrl: String = "",
     val bitrateLabel: String = "",
-    val sampleRateLabel: String = ""
+    val sampleRateLabel: String = "",
+    val shuffleMode: Int = 0,
+    val repeatMode: Int = 0,
+    val sleepRemainingSec: Int = 0,
+    val sleepSecondsRemaining: Int = sleepRemainingSec,
+    val isFavorite: Boolean = false,
+    val pocketEpisodeUuid: String = "",
+    val podcastUuid: String = "",
+    val podcastTitle: String = "",
+    val storytelBookId: String = "",
+    val bookId: String = storytelBookId,
+    val syncedMacs: List<String> = emptyList(),
+    val syncedPlayerNames: List<String> = emptyList(),
+    val isLiveRadioSong: Boolean = false,
+    val liveChannelName: String = "",
+    val channelName: String = liveChannelName,
+    val channelId: String = channel,
+    val liveProgramTitle: String = "",
+    val epgShowTitle: String = liveProgramTitle,
+    val epgShowDescription: String = "",
+    val epgTimeRange: String = "",
+    val liveMusicTitle: String = "",
+    val liveSongTitle: String = liveMusicTitle,
+    val liveMusicArtist: String = "",
+    val liveSongArtist: String = liveMusicArtist
 ) {
     companion object {
         const val IDLE_TITLE_SENTINEL = "Ingenting spilles"
@@ -615,9 +669,51 @@ data class PocketPlaylistDetail(
 data class NrkChannel(
     val id: String,
     val name: String,
-    val tag: String,
-    val imagePath: String? = null
+    val tag: String = "",
+    val imagePath: String? = null,
+    val currentProgram: String = "",
+    val nextProgram: String = "",
+    val currentTimeRange: String = "",
+    val imageUrl: String? = imagePath,
+    val programProgress: Float = 0f
 )
+
+data class NrkEpgEntry(
+    val title: String,
+    val description: String = "",
+    val startIso: String = "",
+    val endIso: String = "",
+    val startLabel: String = "",
+    val endLabel: String = "",
+    val isCurrent: Boolean = false,
+    val startEpochSec: Long = 0L,
+    val endEpochSec: Long? = null
+)
+
+data class NrkChannelLiveEpg(
+    val channelId: String,
+    val currentProgram: String = "",
+    val nextProgram: String = "",
+    val currentTimeRange: String = "",
+    val currentDescription: String = ""
+)
+
+typealias OpmlItem = BrowserItem
+typealias NrkPodcast = NrkPageItem
+
+data class MusicInfoBundle(
+    val artistName: String = "",
+    val albumTitle: String = "",
+    val trackTitle: String = "",
+    val biography: String? = null,
+    val albumReview: String? = null,
+    val lyrics: String? = null,
+    val trackInfoItems: List<OpmlItem> = emptyList()
+) {
+    val artist: String get() = artistName
+    val album: String get() = albumTitle
+    val title: String get() = trackTitle
+}
 
 data class NrkCategoryPage(
     val id: String,

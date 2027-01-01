@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navigation shell (Variant B) -->
+    <string name="b9_shell_nav_home">Hjem</string>
+    <string name="b9_shell_nav_library">Bibliotek</string>
+    <string name="b9_shell_nav_nrk">NRK</string>
+    <string name="b9_shell_nav_podcasts">Podkast</string>
+    <string name="b9_shell_nav_storytel">Storytel</string>
+
+    <!-- Roon ARC 4-card browse grid -->
+    <string name="b9_shell_browse_heading">Utforsk</string>
+    <string name="b9_shell_browse_albums">Album</string>
+    <string name="b9_shell_browse_albums_sub">Biblioteket ditt</string>
+    <string name="b9_shell_browse_artists">Artister</string>
+    <string name="b9_shell_browse_artists_sub">Diskografier</string>
+    <string name="b9_shell_browse_streaming">Strømmetjenester</string>
+    <string name="b9_shell_browse_streaming_sub">TIDAL · Spotify · YouTube Music</string>
+    <string name="b9_shell_browse_nrk_radio">NRK Radio</string>
+    <string name="b9_shell_browse_nrk_radio_sub">Direktekanaler og EPG</string>
+
+    <!-- Overview frosted-glass cards -->
+    <string name="b9_shell_playing_now">Spiller nå</string>
+    <string name="b9_shell_cd_previous_track">Forrige spor</string>
+    <string name="b9_shell_cd_queue">Spillekø</string>
+    <string name="b9_shell_cd_signal_path">Signalvei</string>
+    <string name="b9_shell_cd_volume">Volum</string>
+    <string name="b9_shell_live_badge">DIREKTE</string>
+
+    <!-- Compose setup & settings sheets (MainActivity) -->
+    <string name="b9_shell_settings_title">Innstillinger og oppsett</string>
+    <string name="b9_shell_preferred_streaming_title">Foretrukket strømmetjeneste</string>
+    <string name="b9_shell_preferred_streaming_sub">Brukes når du åpner en artist fra radio eller podkast</string>
+    <string name="b9_shell_server_section">Server og tilkobling</string>
+    <string name="b9_shell_phone_player_sheet_title">Telefonspiller (lyd-bakgrunnsprosessen)</string>
+    <string name="b9_shell_phone_player_device">Enhet</string>
+    <string name="b9_shell_phone_player_mac">MAC-adresse</string>
+    <string name="b9_shell_phone_player_status">Status</string>
+    <string name="b9_shell_paste_qr_placeholder">{\"v\":1,\"lanHost\":\"...\",...}</string>
+</resources>

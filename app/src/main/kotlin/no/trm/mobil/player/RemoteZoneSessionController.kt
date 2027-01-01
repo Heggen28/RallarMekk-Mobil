@@ -75,12 +75,16 @@ class RemoteZoneSessionController(
 
     private var media3Player: TrmMedia3Player? = null
     private var spokenLayoutListener: ((Boolean) -> Unit)? = null
+    private var autoCustomLayoutListener: ((List<AutoCustomAction>) -> Unit)? = null
     private var volumeSyncedListener: ((mac: String, volume: Int) -> Unit)? = null
     private var yieldToLocalListener: (() -> Unit)? = null
     private var bgPollFuture: ScheduledFuture<*>? = null
 
     @Volatile
     private var lastSpokenLayout: Boolean? = null
+
+    @Volatile
+    private var lastAutoActions: List<AutoCustomAction>? = null
 
     @Volatile
     private var remoteMac: String = ""
@@ -112,6 +116,8 @@ class RemoteZoneSessionController(
     @Volatile
     private var lastServiceStartElapsedMs: Long = 0L
 
+    fun currentSnapshot(): NowPlayingState = latestSnapshot
+
     fun isRemoteSessionActive(): Boolean = sessionActive && !isLocalPlayerActiveProvider()
 
     fun isCurrentContentSpokenOrTimeShiftable(): Boolean {
@@ -142,6 +148,17 @@ class RemoteZoneSessionController(
             listener(cur)
         } else {
             lastSpokenLayout = null
+        }
+    }
+
+    fun setAutoCustomLayoutListener(listener: ((List<AutoCustomAction>) -> Unit)?) {
+        autoCustomLayoutListener = listener
+        if (listener != null && isRemoteSessionActive()) {
+            val cur = AutoCustomLayoutResolver.resolveActions(latestSnapshot)
+            lastAutoActions = cur
+            listener(cur)
+        } else {
+            lastAutoActions = null
         }
     }
 
@@ -362,6 +379,69 @@ class RemoteZoneSessionController(
         }
     }
 
+    fun jumpToLiveFromMediaSession() {
+        if (!isRemoteSessionActive()) return
+        handleSeekLiveLagFromMediaSession(0)
+    }
+
+    fun toggleShuffleFromMediaSession() {
+        val mac = remoteMac.ifBlank { return }
+        if (!isRemoteSessionActive()) return
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
+        val nextShuffle = if (latestSnapshot.shuffleMode == 0) 1 else 0
+        ioExecutor.execute {
+            runCatching {
+                rpc.call(mac, listOf("playlist", "shuffle", nextShuffle))
+                pollOnce(mac)
+            }
+        }
+    }
+
+    fun toggleFavoriteFromMediaSession() {
+        val mac = remoteMac.ifBlank { return }
+        if (!isRemoteSessionActive()) return
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
+        val snap = latestSnapshot
+        ioExecutor.execute {
+            runCatching {
+                if (snap.source == "pocket" && snap.pocketEpisodeUuid.isNotBlank()) {
+                    rpc.call(mac, listOf("trm", "pc_star", "uuid:${snap.pocketEpisodeUuid}"))
+                } else if (snap.trackUrl.isNotBlank()) {
+                    val exists = rpc.call(mac, listOf("favorites", "exists", snap.trackUrl))
+                    val isFav = exists.optInt("exists", 0) != 0
+                    if (isFav) {
+                        val favId = exists.optString("id", "").trim()
+                        if (favId.isNotEmpty()) {
+                            rpc.call(mac, listOf("favorites", "delete", "item_id:$favId"))
+                        }
+                    } else {
+                        rpc.call(
+                            mac,
+                            listOf(
+                                "favorites",
+                                "add",
+                                "url:${snap.trackUrl}",
+                                "title:${snap.title.ifBlank { snap.artist }}"
+                            )
+                        )
+                    }
+                }
+                pollOnce(mac)
+            }
+        }
+    }
+
+    fun seekNextChapterFromMediaSession() {
+        if (!isRemoteSessionActive()) return
+        val snap = latestSnapshot
+        val next = snap.chapters.firstOrNull { it.startSec > snap.posSec + 2 }
+        if (next != null) {
+            handleSeekPosFromMediaSession(next.startSec)
+        } else {
+            seekRelativeSeconds(30)
+        }
+    }
+
     private fun mergeOptimisticVolume(incoming: NowPlayingState, nowElapsed: Long): NowPlayingState {
         return if (nowElapsed < optimisticVolumeUntilMs) {
             incoming.copy(volume = latestSnapshot.volume)
@@ -436,6 +516,11 @@ class RemoteZoneSessionController(
                 if (spoken != lastSpokenLayout) {
                     lastSpokenLayout = spoken
                     spokenLayoutListener?.invoke(spoken)
+                }
+                val actions = AutoCustomLayoutResolver.resolveActions(snap)
+                if (actions != lastAutoActions) {
+                    lastAutoActions = actions
+                    autoCustomLayoutListener?.invoke(actions)
                 }
             }
         }

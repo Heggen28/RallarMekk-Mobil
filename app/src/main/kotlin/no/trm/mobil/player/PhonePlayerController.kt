@@ -118,6 +118,7 @@ class PhonePlayerController(
     private var zoneConnectedCallback: ((mac: String, selectZone: Boolean) -> Unit)? = null
     private var uiRefreshCallback: (() -> Unit)? = null
     private var spokenLayoutCallback: ((Boolean) -> Unit)? = null
+    private var autoCustomLayoutCallback: ((List<AutoCustomAction>) -> Unit)? = null
     private var localPlayerActivatedCallback: (() -> Unit)? = null
     private var forceSelectPhoneZoneCallback: ((String) -> Unit)? = null
 
@@ -129,6 +130,9 @@ class PhonePlayerController(
 
     @Volatile
     private var lastSpokenLayout: Boolean? = null
+
+    @Volatile
+    private var lastAutoActions: List<AutoCustomAction>? = null
 
     @Volatile
     private var desiredEnabled = false
@@ -375,6 +379,8 @@ class PhonePlayerController(
         pushMedia3Snapshot()
     }
 
+    fun currentSnapshot(): NowPlayingState = latestSnapshot
+
     fun isLocalPlayerActive(): Boolean = desiredEnabled || status.isEnabled
 
     fun isCurrentContentSpokenOrTimeShiftable(): Boolean {
@@ -393,11 +399,27 @@ class PhonePlayerController(
         }
     }
 
+    fun setAutoCustomLayoutListener(listener: ((List<AutoCustomAction>) -> Unit)?) {
+        autoCustomLayoutCallback = listener
+        if (listener != null) {
+            val cur = AutoCustomLayoutResolver.resolveActions(latestSnapshot)
+            lastAutoActions = cur
+            listener(cur)
+        } else {
+            lastAutoActions = null
+        }
+    }
+
     private fun notifySpokenLayoutIfChanged() {
         val spoken = isCurrentContentSpokenOrTimeShiftable()
         if (spoken != lastSpokenLayout) {
             lastSpokenLayout = spoken
             spokenLayoutCallback?.invoke(spoken)
+        }
+        val actions = AutoCustomLayoutResolver.resolveActions(latestSnapshot)
+        if (actions != lastAutoActions) {
+            lastAutoActions = actions
+            autoCustomLayoutCallback?.invoke(actions)
         }
     }
 
@@ -917,6 +939,69 @@ class PhonePlayerController(
                 rpc.seekPosition(mac, lagSec = targetLagSec)
                 fetchAndPushSnapshotNow(mac)
             }
+        }
+    }
+
+    fun jumpToLiveFromMediaSession() {
+        if (!desiredEnabled) return
+        sendSeekLiveLagToLyrion(0)
+    }
+
+    fun toggleShuffleFromMediaSession() {
+        if (!desiredEnabled) return
+        val mac = virtualMac
+        val nextShuffle = if (latestSnapshot.shuffleMode == 0) 1 else 0
+        transportExecutor.execute {
+            runCatching {
+                rpc.call(mac, listOf("playlist", "shuffle", nextShuffle))
+                fetchAndPushSnapshotNow(mac)
+                mainHandler.post { uiRefreshCallback?.invoke() }
+            }
+        }
+    }
+
+    fun toggleFavoriteFromMediaSession() {
+        if (!desiredEnabled) return
+        val mac = virtualMac
+        val snap = latestSnapshot
+        transportExecutor.execute {
+            runCatching {
+                if (snap.source == "pocket" && snap.pocketEpisodeUuid.isNotBlank()) {
+                    rpc.call(mac, listOf("trm", "pc_star", "uuid:${snap.pocketEpisodeUuid}"))
+                } else if (snap.trackUrl.isNotBlank()) {
+                    val exists = rpc.call(mac, listOf("favorites", "exists", snap.trackUrl))
+                    val isFav = exists.optInt("exists", 0) != 0
+                    if (isFav) {
+                        val favId = exists.optString("id", "").trim()
+                        if (favId.isNotEmpty()) {
+                            rpc.call(mac, listOf("favorites", "delete", "item_id:$favId"))
+                        }
+                    } else {
+                        rpc.call(
+                            mac,
+                            listOf(
+                                "favorites",
+                                "add",
+                                "url:${snap.trackUrl}",
+                                "title:${snap.title.ifBlank { snap.artist }}"
+                            )
+                        )
+                    }
+                }
+                fetchAndPushSnapshotNow(mac)
+                mainHandler.post { uiRefreshCallback?.invoke() }
+            }
+        }
+    }
+
+    fun seekNextChapterFromMediaSession() {
+        if (!desiredEnabled) return
+        val snap = latestSnapshot
+        val next = snap.chapters.firstOrNull { it.startSec > snap.posSec + 2 }
+        if (next != null) {
+            sendSeekPosToLyrion(next.startSec)
+        } else {
+            seekRelativeSeconds(30)
         }
     }
 

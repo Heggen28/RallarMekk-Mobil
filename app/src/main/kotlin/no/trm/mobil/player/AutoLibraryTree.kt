@@ -295,6 +295,7 @@ object AutoMenuCodec {
     const val FOLDER_LIBRARY = "trm_folder:library"
     const val FOLDER_SVC_TIDAL = "trm_folder:svc_tidal"
     const val FOLDER_SVC_SPOTIFY = "trm_folder:svc_spotify"
+    const val FOLDER_SVC_YTMUSIC = "trm_folder:svc_ytmusic"
     const val FOLDER_NRK = "trm_folder:nrk"
     const val FOLDER_FAVORITES = "trm_folder:favorites"
     const val FOLDER_RECENT_ALBUMS = "trm_folder:recent_albums"
@@ -648,6 +649,17 @@ object AutoMenuCodec {
         // 1. Direktekanaler som tydelig 3-kolonners flis-rutenett
         val liveFavs = (favorites + boardTiles).filter { it.kind == "nrk_live" && it.ref.isNotBlank() }
         val keepP1 = chooseSingleP1Region(liveFavs.map { it.ref }, channels.map { it.id })
+        val channelsById = channels.associateBy { it.id.trim().lowercase() }
+        fun formatNrkChannelSubtitle(ch: NrkChannel?): String {
+            val prog = ch?.currentProgram?.trim().orEmpty()
+            val range = ch?.currentTimeRange?.trim().orEmpty()
+            return when {
+                prog.isNotEmpty() && range.isNotEmpty() -> "$prog · $range"
+                prog.isNotEmpty() -> prog
+                !ch?.tag.isNullOrBlank() -> ch!!.tag
+                else -> strings.nrkLive
+            }
+        }
         for (fav in liveFavs) {
             val cleanId = fav.ref.trim().lowercase()
             if (isP1Region(cleanId) && cleanId != keepP1) continue
@@ -656,7 +668,7 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PLAY_NRK_LIVE${fav.ref}",
                     title = fav.name,
-                    subtitle = strings.nrkLive,
+                    subtitle = formatNrkChannelSubtitle(channelsById[cleanId]),
                     imageUrl = "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(fav.ref)}",
                     isBrowsable = false,
                     isPlayable = true,
@@ -675,7 +687,7 @@ object AutoMenuCodec {
                 AutoNodeSpec(
                     mediaId = "$PLAY_NRK_LIVE${ch.id}",
                     title = ch.name,
-                    subtitle = ch.tag.ifBlank { strings.nrkLive },
+                    subtitle = formatNrkChannelSubtitle(ch),
                     imageUrl = "local://tile/${AutoTileArtworkGenerator.slugForNrkChannel(ch.id)}",
                     isBrowsable = false,
                     isPlayable = true,
@@ -779,7 +791,12 @@ object AutoMenuCodec {
                     mediaType = MediaMetadata.MEDIA_TYPE_AUDIO_BOOK,
                     styleHint = STYLE_LIST,
                     groupTitle = strings.groupLast10Books,
-                    completionStatus = if (frac >= 0.0) COMPLETION_PARTIAL else COMPLETION_NONE,
+                    completionStatus = when {
+                        frac >= 0.98 -> COMPLETION_FINISHED
+                        frac > 0.0 -> COMPLETION_PARTIAL
+                        b.durationSec > 0 -> COMPLETION_UNPLAYED
+                        else -> COMPLETION_NONE
+                    },
                     completionFraction = frac
                 )
             )
@@ -951,6 +968,8 @@ object AutoMenuCodec {
             completionStatus = when {
                 frac >= 0.98 -> COMPLETION_FINISHED
                 frac > 0.0 -> COMPLETION_PARTIAL
+                ep.status == 3 -> COMPLETION_FINISHED
+                ep.status == 1 || ep.durationSec > 0 -> COMPLETION_UNPLAYED
                 else -> COMPLETION_NONE
             },
             completionFraction = frac
@@ -1175,9 +1194,17 @@ object AutoMenuCodec {
         val prioritizedApps = LyrionFormatters.prioritizeTidalOverSpotify(musicApps) { "${it.cmd} ${it.name}" }
         for (app in prioritizedApps) {
             if (app.cmd.isBlank()) continue
+            val isYtMusic = app.cmd.contains("youtubemusic", ignoreCase = true) ||
+                app.cmd.contains("ytmusic", ignoreCase = true) ||
+                app.name.contains("youtube music", ignoreCase = true)
+            val appMediaId = if (isYtMusic) {
+                FOLDER_SVC_YTMUSIC
+            } else {
+                "$PREFIX_XML_FOLDER${encodeTuple(app.cmd, "")}"
+            }
             out.add(
                 AutoNodeSpec(
-                    mediaId = "$PREFIX_XML_FOLDER${encodeTuple(app.cmd, "")}",
+                    mediaId = appMediaId,
                     title = app.name,
                     subtitle = strings.streamingService,
                     imageUrl = app.iconPath,
@@ -2551,6 +2578,20 @@ class AutoLibraryTree(
                 )
             }
 
+            parentId == AutoMenuCodec.FOLDER_SVC_YTMUSIC -> {
+                fetchStreamingServiceFolder(
+                    serviceTitle = "YouTube Music",
+                    matcher = {
+                        it.cmd.contains("youtubemusic", true) ||
+                            it.cmd.contains("ytmusic", true) ||
+                            it.name.contains("youtube music", true)
+                    },
+                    browseMac = browseMac,
+                    fallbackIconUrl = "local://tile/library",
+                    strings = strings
+                )
+            }
+
             parentId == AutoMenuCodec.FOLDER_NRK_LIVE || parentId == AutoMenuCodec.FOLDER_NRK_PODS -> {
                 val all = fetchChildrenSpecsForNrkRoot(vMac, parentId, strings)
                 if (parentId == AutoMenuCodec.FOLDER_NRK_LIVE) {
@@ -2973,7 +3014,12 @@ class AutoLibraryTree(
         })
         val favs = runCatching { favsFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         val board = runCatching { boardFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
-        val channels = runCatching { chanFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
+        val baseChannels = runCatching { chanFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
+        val channels = if (baseChannels.isNotEmpty()) {
+            runCatching { rpc.fetchNrkChannelsWithEpg(baseChannels) }.getOrElse { baseChannels }
+        } else {
+            baseChannels
+        }
         val cats = runCatching { catFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         scheduleAsyncNrkTileEnrichmentIfNeeded(folderId, favs + board)
         return AutoMenuCodec.buildNrkRootNodes(favs, board, channels, cats, strings = strings)

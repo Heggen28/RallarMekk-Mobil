@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctrl_b9_toast_sleep_set">Sovetimer satt til %1$d min</string>
+    <string name="ctrl_b9_toast_sleep_cancelled">Sovetimer avbrutt</string>
+    <string name="ctrl_b9_toast_fav_added">Lagt til i favoritter</string>
+    <string name="ctrl_b9_toast_fav_removed">Fjernet fra favoritter</string>
+    <string name="ctrl_b9_toast_queue_cleared">Køen er tømt</string>
+    <string name="ctrl_b9_toast_zones_synced">Soner gruppert</string>
+    <string name="ctrl_b9_toast_zone_unsynced">Sone koblet fra gruppe</string>
+    <string name="ctrl_b9_toast_pref_service_saved">Foretrukket strømmetjeneste: %1$s</string>
+    <string name="ctrl_b9_toast_searching_artist_in">Søker etter %1$s i %2$s…</string>
+    <string name="ctrl_b9_toast_jumping_live">Hopper til direktesending</string>
+    <string name="ctrl_b9_toast_no_info_available">Ingen ekstra informasjon tilgjengelig</string>
+</resources>

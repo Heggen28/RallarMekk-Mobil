@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Beta 9 Now Playing & Sheets (Norwegian Bokmål) -->
+    <string name="b9_sheets_sleep_timer">Sovetimer</string>
+    <string name="b9_sheets_more_options">Flere valg</string>
+    <string name="b9_sheets_go_to_series">Gå til serie</string>
+    <string name="b9_sheets_go_to_channel">Gå til kanal</string>
+    <string name="b9_sheets_go_to_album">Gå til album</string>
+    <string name="b9_sheets_go_to_artist">Gå til artist</string>
+    <string name="b9_sheets_epg_and_podcasts">EPG &amp; Podkaster</string>
+    <string name="b9_sheets_show_notes">Omtale</string>
+    <string name="b9_sheets_favorite">Favoritt</string>
+    <string name="b9_sheets_unfavorite">Fjern favoritt</string>
+    <string name="b9_sheets_shuffle">Tilfeldig</string>
+    <string name="b9_sheets_shuffle_on">Tilfeldig på</string>
+    <string name="b9_sheets_repeat">Gjenta</string>
+    <string name="b9_sheets_repeat_one">Gjenta spor</string>
+    <string name="b9_sheets_repeat_all">Gjenta liste</string>
+    <string name="b9_sheets_now_playing_on_channel">På %1$s</string>
+    <string name="b9_sheets_playing_song">Spiller låt</string>
+    <string name="b9_sheets_jump_to_live">Direkte</string>
+    <string name="b9_sheets_queue_tab">Kø</string>
+    <string name="b9_sheets_chapters_tab">Kapitler</string>
+    <string name="b9_sheets_epg_tab">Sendeskjema</string>
+
+    <!-- Editable Queue -->
+    <string name="b9_sheets_clear_queue">Tøm kø</string>
+    <string name="b9_sheets_move_up">Flytt opp</string>
+    <string name="b9_sheets_move_down">Flytt ned</string>
+    <string name="b9_sheets_remove_from_queue">Fjern fra kø</string>
+    <string name="b9_sheets_music_info">Musikkinformasjon</string>
+
+    <!-- Zone Sync -->
+    <string name="b9_sheets_sync_group_banner">Synkronisert med %1$s</string>
+    <string name="b9_sheets_sync_with_active">Synk</string>
+    <string name="b9_sheets_unsync">Koble fra</string>
+    <string name="b9_sheets_synced">Synkronisert</string>
+
+    <!-- Sleep Timer Sheet -->
+    <string name="b9_sheets_sleep_timer_title">Sovetimer</string>
+    <string name="b9_sheets_sleep_timer_active">Stopper avspilling om %1$s</string>
+    <string name="b9_sheets_sleep_timer_inactive">Stopp avspilling automatisk etter:</string>
+    <string name="b9_sheets_sleep_minutes">%1$d min</string>
+    <string name="b9_sheets_sleep_cancel">Avbryt</string>
+
+    <!-- More Options Sheet -->
+    <string name="b9_sheets_more_title">Valg for avspilling</string>
+    <string name="b9_sheets_more_music_info">Musikkinformasjon</string>
+    <string name="b9_sheets_more_music_info_sub">Biografi, albumomtale, sangtekst og Lyrion-sporinfo</string>
+    <string name="b9_sheets_more_signal_path">Signalsti</string>
+    <string name="b9_sheets_more_sleep_timer">Sovetimer</string>
+    <string name="b9_sheets_more_sleep_active_sub">Aktiv · %1$s igjen</string>
+    <string name="b9_sheets_more_stop_playback">Stopp avspilling</string>
+    <string name="b9_sheets_more_stop_sub">Stopper aktiv spiller</string>
+    <string name="b9_sheets_more_track_details">Spordetaljer</string>
+
+    <!-- Music Information Sheet -->
+    <string name="b9_sheets_music_info_title">Musikkinformasjon</string>
+    <string name="b9_sheets_music_info_loading">Henter musikkinformasjon…</string>
+    <string name="b9_sheets_music_info_tab_bio">Artistbiografi</string>
+    <string name="b9_sheets_music_info_tab_review">Albumomtale</string>
+    <string name="b9_sheets_music_info_tab_lyrics">Sangtekst</string>
+    <string name="b9_sheets_music_info_tab_trackinfo">Lyrion Sporinfo</string>
+    <string name="b9_sheets_music_info_no_bio">Ingen artistbiografi tilgjengelig.</string>
+    <string name="b9_sheets_music_info_no_review">Ingen albumomtale tilgjengelig.</string>
+    <string name="b9_sheets_music_info_no_lyrics">Ingen sangtekst tilgjengelig.</string>
+    <string name="b9_sheets_music_info_no_trackinfo">Ingen Lyrion-sporinfo tilgjengelig.</string>
+    <string name="b9_sheets_music_info_back">Tilbake</string>
+
+    <!-- NRK Channel Detail Sheet -->
+    <string name="b9_sheets_nrk_play_channel">Spill %1$s</string>
+    <string name="b9_sheets_nrk_schedule_title">Sendeskjema</string>
+    <string name="b9_sheets_nrk_schedule_loading">Henter sendeskjema…</string>
+    <string name="b9_sheets_nrk_schedule_empty">Sendeskjema er ikke tilgjengelig akkurat nå.</string>
+    <string name="b9_sheets_nrk_now_on_air">DIREKTE</string>
+    <string name="b9_sheets_nrk_podcasts_section">NRK Podkaster</string>
+
+    <!-- Show Notes Sheet -->
+    <string name="b9_sheets_notes_title">Omtale</string>
+    <string name="b9_sheets_notes_loading">Henter omtale…</string>
+    <string name="b9_sheets_notes_empty">Ingen omtale tilgjengelig for denne avspillingen.</string>
+</resources>

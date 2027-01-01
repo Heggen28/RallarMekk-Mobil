@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_action_shuffle">Shuffle</string>
+    <string name="auto_action_favorite">Favourite</string>
+    <string name="auto_action_replay_30">Replay 30s</string>
+    <string name="auto_action_jump_live">Live</string>
+    <string name="auto_action_next_chapter">Next chapter</string>
+    <string name="auto_streaming_services">Streaming services</string>
+    <string name="auto_youtube_music">YouTube Music</string>
+    <string name="auto_nrk_live_now">Now: %1$s</string>
+</resources>

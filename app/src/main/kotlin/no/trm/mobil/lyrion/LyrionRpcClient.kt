@@ -578,7 +578,7 @@ class LyrionRpcClient(
     }
 
     private fun searchTidalCategoryItems(mac: String, query: String, kind: String): List<BrowserItem> {
-        val searchNodeId = findSearchNodeId(mac, "tidal")
+        val searchNodeId = findSearchNodeId(cmd = "tidal", playerId = mac)
         val args = mutableListOf<Any>("tidal", "items", 0, 30, "want_url:1")
         if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
         args.add("search:$query")
@@ -768,6 +768,25 @@ class LyrionRpcClient(
             techMeta = techMeta,
             sessBadge = sess.optString("badge")
         )
+        val shuffleMode = st.optInt("playlist shuffle", 0).coerceIn(0, 2)
+        val repeatMode = st.optInt("playlist repeat", 0).coerceIn(0, 2)
+        val willSleep = st.optDouble("will_sleep_in", 0.0).toInt().coerceAtLeast(0)
+        val sleepRemainingSec = if (willSleep > 0) {
+            willSleep
+        } else {
+            (st.optDouble("sleep", 0.0) * 60.0).toInt().coerceAtLeast(0)
+        }
+        val syncedMacs = buildList {
+            val master = st.optString("sync_master", "").trim().lowercase()
+            if (master.isNotEmpty()) add(master)
+            val slaves = st.optString("sync_slaves", "").trim()
+            if (slaves.isNotEmpty()) {
+                slaves.split(",").forEach { s ->
+                    val clean = s.trim().lowercase()
+                    if (clean.isNotEmpty() && clean !in this) add(clean)
+                }
+            }
+        }
         val queueTracks = parseQueueTracks(loop, curIndex)
         if (sessActive) {
             val chapters = parseChapters(sess.optJSONArray("chapters_loop"))
@@ -781,6 +800,19 @@ class LyrionRpcClient(
                 ?: liveCoverFallback
             val sessTitle = sess.optString("title").ifBlank { stTitle }.ifBlank { LyrionRpcStrings.provider.fallbackPlayback() }
             val sessSub = sess.optString("subtitle").ifBlank { stArtist }.ifBlank { stAlbum }
+            val hasLiveSong = src == "nrk_live" &&
+                stTitle.isNotBlank() &&
+                stArtist.isNotBlank() &&
+                !stArtist.equals(sessTitle, ignoreCase = true) &&
+                !stTitle.equals(sessTitle, ignoreCase = true)
+            val liveChannelName = if (src == "nrk_live") sessTitle else ""
+            val liveProgramTitle = if (src == "nrk_live" && !hasLiveSong) sessSub else ""
+            val liveMusicTitle = if (hasLiveSong) stTitle else ""
+            val liveMusicArtist = if (hasLiveSong) stArtist else ""
+            val sessChannelId = sess.optString("channel", "")
+            val sessPodcastUuid = sess.optString("podcast_uuid", "").trim()
+            val sessPodcastTitle = if (src == "pocket") sessSub else ""
+            val sessBookId = sess.optString("book_id", "").trim()
             return NowPlayingState(
                 mode = mode,
                 power = power,
@@ -793,7 +825,7 @@ class LyrionRpcClient(
                 badge = sess.optString("badge").ifBlank { "RallarMekk" },
                 source = src,
                 isLive = sess.optInt("is_live", 0) == 1,
-                channel = sess.optString("channel", ""),
+                channel = sessChannelId,
                 lagSec = sess.optInt("lag", 0),
                 posSec = sess.optInt("pos", st.optDouble("time", 0.0).toInt()),
                 durationSec = sess.optInt("duration", st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt()),
@@ -812,7 +844,27 @@ class LyrionRpcClient(
                 disc = disc,
                 trackUrl = trackUrl,
                 bitrateLabel = bitrateLabel,
-                sampleRateLabel = sampleRateLabel
+                sampleRateLabel = sampleRateLabel,
+                shuffleMode = shuffleMode,
+                repeatMode = repeatMode,
+                sleepRemainingSec = sleepRemainingSec,
+                sleepSecondsRemaining = sleepRemainingSec,
+                pocketEpisodeUuid = sess.optString("ep_uuid", "").trim(),
+                podcastUuid = sessPodcastUuid,
+                podcastTitle = sessPodcastTitle,
+                storytelBookId = sessBookId,
+                bookId = sessBookId,
+                syncedMacs = syncedMacs,
+                isLiveRadioSong = hasLiveSong,
+                liveChannelName = liveChannelName,
+                channelName = liveChannelName,
+                channelId = sessChannelId,
+                liveProgramTitle = liveProgramTitle,
+                epgShowTitle = liveProgramTitle,
+                liveMusicTitle = liveMusicTitle,
+                liveSongTitle = liveMusicTitle,
+                liveMusicArtist = liveMusicArtist,
+                liveSongArtist = liveMusicArtist
             )
         }
 
@@ -846,10 +898,37 @@ class LyrionRpcClient(
                 trackId = trackId,
                 trackUrl = trackUrl,
                 bitrateLabel = bitrateLabel,
-                sampleRateLabel = sampleRateLabel
+                sampleRateLabel = sampleRateLabel,
+                shuffleMode = shuffleMode,
+                repeatMode = repeatMode,
+                sleepRemainingSec = sleepRemainingSec,
+                sleepSecondsRemaining = sleepRemainingSec,
+                syncedMacs = syncedMacs,
+                channelId = nrkSlug,
+                podcastTitle = stArtist.ifBlank { nrkSlug.replace('_', ' ').replaceFirstChar { it.uppercase() } }
             )
         }
 
+        val durationSec = st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt()
+        val isOnDemandStreamingUrl = trackUrl.contains("youtube", ignoreCase = true) ||
+            trackUrl.contains("ytmusic", ignoreCase = true) ||
+            trackUrl.contains("tidal", ignoreCase = true) ||
+            trackUrl.contains("spotify", ignoreCase = true) ||
+            trackUrl.contains("spotty", ignoreCase = true)
+        val isRpStream = trackUrl.startsWith("radioparadise://", ignoreCase = true)
+        val isRadioMusicStream = isRpStream ||
+            (!isOnDemandStreamingUrl &&
+                albumId.isBlank() &&
+                (trackUrl.startsWith("http://", ignoreCase = true) || trackUrl.startsWith("https://", ignoreCase = true)) &&
+                (rawType.trim().equals("Radio", ignoreCase = true) || durationSec <= 0))
+        val detectedBadge = detectSourceBadge(cur, remoteMeta)
+        val remoteStationTitle = firstNonBlank(cur.optString("remote_title"), remoteMeta?.optString("remote_title"))
+        val radioStationName = when {
+            !isRadioMusicStream -> ""
+            isRpStream -> remoteStationTitle.takeIf { it.contains("paradise", ignoreCase = true) } ?: detectedBadge
+            else -> remoteStationTitle.ifBlank { stAlbum }.ifBlank { detectedBadge }
+        }
+        val hasRadioSong = isRadioMusicStream && stArtist.isNotBlank()
         val subtitle = listOf(stArtist, stAlbum).filter { it.isNotBlank() }.joinToString(" · ")
         return NowPlayingState(
             mode = mode,
@@ -860,11 +939,11 @@ class LyrionRpcClient(
             subtitle = subtitle,
             artist = stArtist,
             album = stAlbum,
-            badge = detectSourceBadge(cur, remoteMeta),
+            badge = detectedBadge,
             source = "music",
             isLive = false,
             posSec = st.optDouble("time", 0.0).toInt(),
-            durationSec = st.optDouble("duration", cur.optDouble("duration", 0.0)).toInt(),
+            durationSec = durationSec,
             artworkPath = stArtwork ?: liveCoverFallback,
             fallbackArtworkPath = liveCoverFallback,
             audioFormatLabel = audioFormat.ifBlank { "Lyrion" },
@@ -879,7 +958,19 @@ class LyrionRpcClient(
             disc = disc,
             trackUrl = trackUrl,
             bitrateLabel = bitrateLabel,
-            sampleRateLabel = sampleRateLabel
+            sampleRateLabel = sampleRateLabel,
+            shuffleMode = shuffleMode,
+            repeatMode = repeatMode,
+            sleepRemainingSec = sleepRemainingSec,
+            sleepSecondsRemaining = sleepRemainingSec,
+            syncedMacs = syncedMacs,
+            isLiveRadioSong = hasRadioSong,
+            liveChannelName = radioStationName,
+            channelName = radioStationName,
+            liveMusicTitle = if (hasRadioSong) stTitle else "",
+            liveSongTitle = if (hasRadioSong) stTitle else "",
+            liveMusicArtist = if (hasRadioSong) stArtist else "",
+            liveSongArtist = if (hasRadioSong) stArtist else ""
         )
     }
 
@@ -2382,6 +2473,7 @@ class LyrionRpcClient(
             val args = mutableListOf<Any>(
                 "artists", offset, batchSize,
                 "role_id:ALBUMARTIST",
+                "include_online_only_artists:1",
                 "tags:Es"
             )
             if (libId != null) args.add("library_id:$libId")
@@ -2412,7 +2504,48 @@ class LyrionRpcClient(
             offset += rawLen
             if (rawLen < batchSize || offset >= totalCount) break
         }
+        if (scope == LibrarySourceScope.TIDAL_ONLY && out.size < 25) {
+            val fallback = scanTidalAlbumArtistsFallback(search)
+            if (fallback.size > out.size) {
+                val seenNames = out.mapTo(HashSet()) { it.name.lowercase() }
+                for (fb in fallback) {
+                    if (seenNames.add(fb.name.lowercase())) out.add(fb)
+                }
+            }
+        }
         return out
+    }
+
+    private fun scanTidalAlbumArtistsFallback(search: String?): List<LibraryArtistItem> {
+        val byNameLower = LinkedHashMap<String, String>()
+        var cursor = 0
+        var batches = 0
+        while (batches < 24) {
+            val batchSize = 250
+            val args = mutableListOf<Any>("albums", cursor, batchSize, "tags:aljyEK", "sort:artflow")
+            if (!search.isNullOrBlank()) args.add("search:$search")
+            val res = runCatching { call("", args, readTimeoutMs = 15_000) }.getOrNull() ?: break
+            val arr = res.optJSONArray("albums_loop") ?: break
+            val rawLen = arr.length()
+            if (rawLen == 0) break
+            for (alb in parseAlbumSummaries(arr, scopeFilter = LibrarySourceScope.TIDAL_ONLY)) {
+                val aName = alb.artist.trim()
+                if (aName.isNotEmpty()) byNameLower.putIfAbsent(aName.lowercase(), aName)
+            }
+            val totalCount = res.optInt("count", cursor + rawLen)
+            cursor += rawLen
+            batches++
+            if (rawLen < batchSize || cursor >= totalCount) break
+        }
+        val indexOrder = LyrionFormatters.NORWEGIAN_INDEX_LETTERS
+        return byNameLower.values
+            .map { name -> LibraryArtistItem(id = "", name = name, textKey = name, extId = "tidal:artist") }
+            .sortedWith(
+                compareBy<LibraryArtistItem> {
+                    val idx = indexOrder.indexOf(it.bucketLetter)
+                    if (idx >= 0) idx else indexOrder.size
+                }.thenBy { it.name.lowercase() }
+            )
     }
 
     private fun parseAlbumSummaries(arr: JSONArray?, scopeFilter: LibrarySourceScope = LibrarySourceScope.ALL): List<AlbumSummary> {
@@ -2541,19 +2674,28 @@ class LyrionRpcClient(
                 if (artistId.isBlank() && cleanName.isNotBlank() && !tArtist.contains(cleanName, ignoreCase = true)) {
                     continue
                 }
+                val tAlbumId = o.optString("album_id", "").trim()
+                val tRawArt = firstNonBlank(
+                    o.optString("artwork_url"),
+                    coverPathFromId(o.optString("coverid")),
+                    coverPathFromId(o.optString("artwork_track_id"))
+                )
                 tracks.add(
                     AlbumTrack(
                         id = o.opt("id")?.toString().orEmpty(),
                         trackNum = o.optInt("tracknum", i + 1),
                         title = tTitle,
-                        artist = listOf(tArtist, tAlbum).filter { it.isNotBlank() }.joinToString(" · "),
+                        artist = tArtist.ifBlank { cleanName },
                         durationSec = o.optDouble("duration", 0.0).toInt(),
                         formatBadge = LyrionFormatters.shortTrackFormatBadge(
                             rawType = o.optString("type", ""),
                             sampleSizeBits = o.optInt("samplesize", 0),
                             sampleRateHz = o.optDouble("samplerate", 0.0),
                             extId = tExtId
-                        )
+                        ),
+                        albumTitle = tAlbum,
+                        albumId = tAlbumId,
+                        imagePath = LyrionFormatters.normalizeArtworkUrl(tRawArt)
                     )
                 )
                 if (tracks.size >= 40) break
@@ -2645,8 +2787,8 @@ class LyrionRpcClient(
             for (i in 0 until radiosArr.length()) {
                 val o = radiosArr.optJSONObject(i) ?: continue
                 val cmd = o.optString("cmd", "").trim()
-                if (cmd != "radioparadise" || !seenCmds.add(cmd)) continue
-                val name = o.optString("name", "Radio Paradise")
+                if ((cmd != "radioparadise" && cmd != "youtubemusic" && cmd != "ytmusic") || !seenCmds.add(cmd)) continue
+                val name = o.optString("name", if (cmd == "radioparadise") "Radio Paradise" else "YouTube Music")
                 entries.add(
                     LyrionAppEntry(
                         cmd = cmd,
@@ -2660,27 +2802,391 @@ class LyrionRpcClient(
         return LyrionFormatters.prioritizeTidalOverSpotify(entries) { "${it.cmd} ${it.name}" }
     }
 
-    private fun findSearchNodeId(mac: String, cmd: String): String? {
-        searchNodeIdByCmd[cmd]?.let { cached ->
-            return cached.ifEmpty { null }
+    /**
+     * Resolves the OPML search node id for a Lyrion app plugin, supporting both 1-level
+     * search nodes (e.g. TIDAL) and 2-level search menus (e.g. Spotty and YouTube Music,
+     * where root id "0" is a "Search"/"Søk" folder and child "0.0" is "New search"/"Nytt søk").
+     */
+    fun findSearchNodeId(cmd: String, playerId: String): String? {
+        val cleanCmd = cmd.trim()
+        if (cleanCmd.isEmpty()) return null
+        val cacheKey = "$cleanCmd|${playerId.trim().lowercase()}"
+        searchNodeIdByCmd[cacheKey]?.let { cached ->
+            if (cached.isNotEmpty()) return cached
         }
-        val res = runCatching { call(mac, listOf(cmd, "items", 0, 30, "want_url:1"), readTimeoutMs = 12_000) }.getOrNull()
-            ?: return null
+        val res = runCatching {
+            call(playerId, listOf(cleanCmd, "items", 0, 30, "want_url:1"), readTimeoutMs = 12_000)
+        }.getOrNull() ?: return null
         val arr = res.optJSONArray("loop_loop") ?: return null
+        var folderCandidateId: String? = null
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val t = o.optString("type", "").trim().lowercase()
             val n = o.optString("name", "").trim().lowercase()
-            if (t == "search" || n == "søk" || n == "search") {
-                val id = o.opt("id")?.toString()?.trim().orEmpty()
-                if (id.isNotEmpty()) {
-                    searchNodeIdByCmd[cmd] = id
+            val id = o.opt("id")?.toString()?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            if (t == "search") {
+                searchNodeIdByCmd[cacheKey] = id
+                return id
+            }
+            if (folderCandidateId == null &&
+                (n == "søk" || n == "search" || n == "søk..." || n == "search..." || n.startsWith("search ") || n.startsWith("søk "))
+            ) {
+                if (o.optInt("hasitems", 0) == 1) {
+                    folderCandidateId = id
+                } else {
+                    searchNodeIdByCmd[cacheKey] = id
                     return id
                 }
             }
         }
-        searchNodeIdByCmd[cmd] = ""
+        val parentId = folderCandidateId ?: return null
+        val subRes = runCatching {
+            call(playerId, listOf(cleanCmd, "items", 0, 30, "want_url:1", "item_id:$parentId"), readTimeoutMs = 12_000)
+        }.getOrNull()
+        val subArr = subRes?.optJSONArray("loop_loop")
+        if (subArr != null) {
+            for (i in 0 until subArr.length()) {
+                val o = subArr.optJSONObject(i) ?: continue
+                val t = o.optString("type", "").trim().lowercase()
+                val n = o.optString("name", "").trim().lowercase()
+                val id = o.opt("id")?.toString()?.trim().orEmpty()
+                if (id.isEmpty()) continue
+                if (t == "search" || n == "nytt søk" || n == "new search" || n == "søk" || n == "search") {
+                    searchNodeIdByCmd[cacheKey] = id
+                    return id
+                }
+            }
+        }
+        searchNodeIdByCmd[cacheKey] = parentId
+        return parentId
+    }
+
+    /**
+     * Searches a streaming service OPML tree and drills into the requested category bucket
+     * ("artist", "album", or "track") when the plugin returns top-level category buckets.
+     */
+    fun findStreamingCategoryResults(
+        cmd: String,
+        query: String,
+        categoryKind: String,
+        playerId: String
+    ): List<OpmlItem> {
+        val cleanCmd = cmd.trim()
+        val cleanQuery = query.trim()
+        if (cleanCmd.isEmpty() || cleanQuery.isEmpty()) return emptyList()
+        val searchNodeId = findSearchNodeId(cmd = cleanCmd, playerId = playerId)
+        val args = mutableListOf<Any>(cleanCmd, "items", 0, 40, "want_url:1")
+        if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
+        args.add("search:$cleanQuery")
+        val raw = parseXmlLoop(call(playerId, args, readTimeoutMs = 15_000))
+        if (raw.isNotEmpty() && raw.size <= 8 && raw.none { it.isAudio } && raw.all { it.hasItems }) {
+            val wanted = categoryKind.trim().lowercase()
+            val bucket = raw.firstOrNull { b ->
+                val n = b.name.trim().lowercase()
+                when (wanted) {
+                    "artist" -> n.contains("artist")
+                    "track" -> n.contains("track") || n.contains("song") || n.contains("sanger") || n.contains("låt")
+                    "album" -> n.contains("album")
+                    else -> n.contains(wanted)
+                }
+            } ?: raw.firstOrNull { b ->
+                val n = b.name.trim().lowercase()
+                !n.startsWith("playlist") && !n.startsWith("spillelist")
+            } ?: raw.first()
+            if (bucket.id.isNotBlank()) {
+                return runCatching {
+                    parseXmlLoop(
+                        call(
+                            playerId,
+                            listOf(cleanCmd, "items", 0, 40, "want_url:1", "item_id:${bucket.id}"),
+                            readTimeoutMs = 12_000
+                        )
+                    )
+                }.getOrElse { raw }
+            }
+        }
+        return raw
+    }
+
+    /** Searches for an artist directly in the user's preferred streaming service (TIDAL, Spotify, or YouTube Music). */
+    fun searchArtistInStreamingService(
+        service: PreferredStreamingService,
+        artistName: String,
+        playerId: String
+    ): List<OpmlItem> {
+        val cleanArtist = artistName.trim()
+        if (cleanArtist.isEmpty()) return emptyList()
+        return findStreamingCategoryResults(
+            cmd = service.lyrionCmd,
+            query = cleanArtist,
+            categoryKind = "artist",
+            playerId = playerId
+        )
+    }
+
+    /**
+     * Fetches biography, album review, lyrics (via Lyrion's built-in `musicartistinfo` plugin)
+     * and interactive `trackinfo items` for the given track. Always passes a valid player MAC
+     * in `params[0]`.
+     */
+    fun fetchMusicInfoBundle(
+        playerId: String,
+        artist: String,
+        album: String,
+        track: String,
+        trackId: String,
+        playlistIndex: Int?
+    ): MusicInfoBundle {
+        val effectiveMac = playerId.trim().ifBlank {
+            runCatching { fetchPlayers().firstOrNull { it.connected }?.id }.getOrNull().orEmpty()
+        }
+        val cleanArtist = artist.trim()
+        val cleanAlbum = album.trim()
+        val cleanTrack = track.trim()
+        val cleanTrackId = trackId.trim()
+
+        val biography = if (cleanArtist.isNotEmpty() && effectiveMac.isNotEmpty()) {
+            runCatching {
+                val res = call(effectiveMac, listOf("musicartistinfo", "biography", "artist:$cleanArtist"), readTimeoutMs = 10_000)
+                extractMusicArtistInfoText(res, "biography")
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val albumReview = if (cleanArtist.isNotEmpty() && cleanAlbum.isNotEmpty() && effectiveMac.isNotEmpty()) {
+            runCatching {
+                val res = call(
+                    effectiveMac,
+                    listOf("musicartistinfo", "albumreview", "artist:$cleanArtist", "album:$cleanAlbum"),
+                    readTimeoutMs = 10_000
+                )
+                extractMusicArtistInfoText(res, "albumreview")
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val lyrics = if (cleanArtist.isNotEmpty() && cleanTrack.isNotEmpty() && effectiveMac.isNotEmpty()) {
+            runCatching {
+                val res = call(
+                    effectiveMac,
+                    listOf("musicartistinfo", "lyrics", "artist:$cleanArtist", "title:$cleanTrack"),
+                    readTimeoutMs = 10_000
+                )
+                extractMusicArtistInfoText(res, "lyrics")
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val trackInfoItems = if (effectiveMac.isNotEmpty() && (cleanTrackId.isNotEmpty() || (playlistIndex != null && playlistIndex >= 0))) {
+            runCatching {
+                val args = mutableListOf<Any>("trackinfo", "items", 0, 50, "want_url:1")
+                if (cleanTrackId.toLongOrNull()?.let { it > 0L } == true) {
+                    args.add("track_id:$cleanTrackId")
+                } else if (playlistIndex != null && playlistIndex >= 0) {
+                    args.add("playlist_index:$playlistIndex")
+                }
+                parseXmlLoop(call(effectiveMac, args, readTimeoutMs = 8_000))
+            }.getOrElse { emptyList() }
+        } else {
+            emptyList()
+        }
+
+        return MusicInfoBundle(
+            artistName = cleanArtist,
+            albumTitle = cleanAlbum,
+            trackTitle = cleanTrack,
+            biography = biography,
+            albumReview = albumReview,
+            lyrics = lyrics,
+            trackInfoItems = trackInfoItems
+        )
+    }
+
+    /** Drills into a submenu node returned by Lyrion's `trackinfo items`. */
+    fun browseTrackInfoSubmenu(
+        playerId: String,
+        itemId: String,
+        trackId: String = "",
+        playlistIndex: Int? = null
+    ): List<OpmlItem> {
+        val cleanItemId = itemId.trim()
+        if (cleanItemId.isEmpty()) return emptyList()
+        val effectiveMac = playerId.trim().ifBlank {
+            runCatching { fetchPlayers().firstOrNull { it.connected }?.id }.getOrNull().orEmpty()
+        }
+        if (effectiveMac.isEmpty()) return emptyList()
+        val args = mutableListOf<Any>("trackinfo", "items", 0, 50, "want_url:1", "item_id:$cleanItemId")
+        val cleanTrackId = trackId.trim()
+        if (cleanTrackId.toLongOrNull()?.let { it > 0L } == true) {
+            args.add("track_id:$cleanTrackId")
+        } else if (playlistIndex != null && playlistIndex >= 0) {
+            args.add("playlist_index:$playlistIndex")
+        }
+        return parseXmlLoop(call(effectiveMac, args, readTimeoutMs = 8_000))
+    }
+
+    private fun extractMusicArtistInfoText(res: JSONObject, key: String): String? {
+        val direct = res.optString(key, "").trim()
+        if (direct.isNotEmpty() && !direct.equals("null", ignoreCase = true)) {
+            return cleanHtmlText(direct)
+        }
+        val alt = res.optString("text", "").trim()
+        if (alt.isNotEmpty() && !alt.equals("null", ignoreCase = true)) {
+            return cleanHtmlText(alt)
+        }
         return null
+    }
+
+    private fun cleanHtmlText(raw: String): String? {
+        val cleaned = raw
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</p>""", RegexOption.IGNORE_CASE), "\n\n")
+            .replace(Regex("""<[^>]+>"""), "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+        return cleaned.ifEmpty { null }
+    }
+
+    /** Enriches a list of NRK channels with live EPG metadata from NRK's public PSAPI. */
+    fun fetchNrkChannelsWithEpg(baseChannels: List<NrkChannel>): List<NrkChannel> {
+        if (baseChannels.isEmpty()) return baseChannels
+        val body = runCatching { fetchPublicJsonGet("https://psapi.nrk.no/radio/channels/live") }.getOrNull()
+            ?: return baseChannels
+        val epgById = parseNrkEpgJson(body)
+        if (epgById.isEmpty()) return baseChannels
+        return baseChannels.map { ch ->
+            val key = ch.id.trim().lowercase()
+            val match = epgById[key]
+                ?: if (key.startsWith("p1_")) epgById["p1"] else null
+            if (match != null) {
+                ch.copy(
+                    currentProgram = match.currentProgram.ifBlank { ch.currentProgram },
+                    nextProgram = match.nextProgram.ifBlank { ch.nextProgram },
+                    currentTimeRange = match.currentTimeRange.ifBlank { ch.currentTimeRange }
+                )
+            } else {
+                ch
+            }
+        }
+    }
+
+    /** Fetches today's EPG schedule for a single NRK radio channel from NRK's public PSAPI. */
+    fun fetchNrkChannelSchedule(channelId: String): List<NrkEpgEntry> {
+        val cleanId = channelId.trim().lowercase()
+        if (cleanId.isEmpty()) return emptyList()
+        val encoded = URLEncoder.encode(cleanId, StandardCharsets.UTF_8.name())
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+        val epgBody = runCatching {
+            fetchPublicJsonGet("https://psapi.nrk.no/epg/$encoded?date=$today")
+        }.getOrNull()
+        if (!epgBody.isNullOrBlank()) {
+            val parsed = parseNrkEpgScheduleJson(epgBody)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val liveBody = runCatching {
+            fetchPublicJsonGet("https://psapi.nrk.no/radio/channels/$encoded/live")
+        }.getOrNull()
+        if (!liveBody.isNullOrBlank()) {
+            return parseNrkEpgScheduleJson(liveBody)
+        }
+        return emptyList()
+    }
+
+    private fun fetchPublicJsonGet(urlStr: String, connectTimeoutMs: Int = 3_000, readTimeoutMs: Int = 4_000): String? {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "RallarMekk-Mobil")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Sets a Lyrion sleep timer in seconds (0 cancels any active timer). */
+    fun setSleepTimer(playerId: String, seconds: Int) {
+        call(playerId, listOf("sleep", seconds.coerceAtLeast(0)))
+    }
+
+    /** Sets Lyrion playlist shuffle mode (0 = off, 1 = songs, 2 = albums). */
+    fun setShuffle(playerId: String, mode: Int) {
+        call(playerId, listOf("playlist", "shuffle", mode.coerceIn(0, 2)))
+    }
+
+    /** Sets Lyrion playlist repeat mode (0 = off, 1 = single track, 2 = playlist). */
+    fun setRepeat(playerId: String, mode: Int) {
+        call(playerId, listOf("playlist", "repeat", mode.coerceIn(0, 2)))
+    }
+
+    /** Checks whether a media URL is already saved in Lyrion favourites. */
+    fun isFavorite(playerId: String, url: String): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return false
+        val res = runCatching { call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000) }.getOrNull()
+            ?: return false
+        return res.optInt("exists", 0) == 1
+    }
+
+    /** Adds or removes a URL in Lyrion favourites, returning the new favourite state. */
+    fun toggleFavorite(playerId: String, url: String, title: String, currentlyFavorite: Boolean): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return currentlyFavorite
+        val existsRes = runCatching { call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000) }.getOrNull()
+        val exists = existsRes?.optInt("exists", 0) == 1
+        val existingId = existsRes?.optString("id", "")?.trim().orEmpty()
+        return if (currentlyFavorite || exists) {
+            if (existingId.isNotEmpty()) {
+                call(playerId, listOf("favorites", "delete", "item_id:$existingId"))
+            } else {
+                call(playerId, listOf("favorites", "delete", "url:$cleanUrl"))
+            }
+            false
+        } else {
+            val cleanTitle = title.trim().ifBlank { cleanUrl }
+            call(playerId, listOf("favorites", "add", "url:$cleanUrl", "title:$cleanTitle"))
+            true
+        }
+    }
+
+    /** Moves a queue item from [from] to [to] (0-based indices). */
+    fun moveQueueItem(playerId: String, from: Int, to: Int) {
+        call(playerId, listOf("playlist", "move", from.coerceAtLeast(0), to.coerceAtLeast(0)))
+    }
+
+    /** Removes a queue item at [index] (0-based). */
+    fun removeQueueItem(playerId: String, index: Int) {
+        call(playerId, listOf("playlist", "delete", index.coerceAtLeast(0)))
+    }
+
+    /** Clears the player's active queue. */
+    fun clearQueue(playerId: String) {
+        call(playerId, listOf("playlist", "clear"))
+    }
+
+    /** Groups [slavePlayerId] into the sync group of [masterPlayerId]. */
+    fun syncPlayers(masterPlayerId: String, slavePlayerId: String) {
+        call(masterPlayerId, listOf("sync", slavePlayerId))
+    }
+
+    /** Removes [playerId] from its current sync group. */
+    fun unsyncPlayer(playerId: String) {
+        call(playerId, listOf("sync", "-"))
     }
 
     private fun parseXmlLoop(res: JSONObject): List<BrowserItem> {
@@ -2722,7 +3228,7 @@ class LyrionRpcClient(
         search: String? = null
     ): List<BrowserItem> {
         if (!search.isNullOrBlank() && itemId.isNullOrBlank()) {
-            val searchNodeId = findSearchNodeId(mac, cmd)
+            val searchNodeId = findSearchNodeId(cmd = cmd, playerId = mac)
             val args = mutableListOf<Any>(cmd, "items", 0, 60, "want_url:1")
             if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
             args.add("search:$search")
@@ -3274,6 +3780,7 @@ class LyrionRpcClient(
         return when {
             u.contains("tidal") -> "TIDAL"
             u.contains("spotify") || u.contains("spotty") -> "Spotify"
+            u.contains("youtubemusic") || u.contains("ytmusic") || u.contains("youtube") -> "YouTube Music"
             u.contains("radioparadise") -> "Radio Paradise"
             else -> "Lyrion"
         }
@@ -3325,5 +3832,145 @@ class LyrionRpcClient(
 
         private val EXCLUDED_TRM_APP_CMDS = setOf("trmnrkradio", "trmstorytel", "trmpocketcasts")
         private val NRK_POD_URL_RE = Regex("""https?://[^/]*nrk\.no/.*/fil/([^/]+)/""", RegexOption.IGNORE_CASE)
+        private val ISO_HHMM_RE = Regex("""T(\d{2}:\d{2})""")
+
+        /**
+         * Pure JVM-testable parser for NRK PSAPI live EPG JSON (`/radio/channels/live` or single channel).
+         * Returns a map keyed by lowercase channel id -> [NrkChannelLiveEpg].
+         */
+        fun parseNrkEpgJson(json: String): Map<String, NrkChannelLiveEpg> {
+            val trimmed = json.trim()
+            if (trimmed.isEmpty()) return emptyMap()
+            val out = LinkedHashMap<String, NrkChannelLiveEpg>()
+
+            fun parseChannelObj(obj: JSONObject) {
+                val id = obj.optString("id", "").ifBlank { obj.optString("channelId", "") }.trim().lowercase()
+                if (id.isEmpty()) return
+                val curObj = obj.optJSONObject("current")
+                    ?: obj.optJSONObject("currentProgram")
+                    ?: obj.optJSONArray("entries")?.optJSONObject(0)
+                val nextObj = obj.optJSONObject("next")
+                    ?: obj.optJSONObject("nextProgram")
+                    ?: obj.optJSONArray("entries")?.optJSONObject(1)
+
+                val curTitle = curObj?.optString("title", "")?.trim().orEmpty()
+                val curDesc = curObj?.optString("description", "")?.trim().orEmpty()
+                val nextTitle = nextObj?.optString("title", "")?.trim().orEmpty()
+                val startIso = curObj?.let { firstNonBlankStatic(it.optString("actualStart"), it.optString("plannedStart"), it.optString("startTime")) }.orEmpty()
+                val endIso = curObj?.let { firstNonBlankStatic(it.optString("actualEnd"), it.optString("plannedEnd"), it.optString("endTime")) }.orEmpty()
+                val startLabel = formatIsoToHourMinute(startIso)
+                val endLabel = formatIsoToHourMinute(endIso)
+                val timeRange = if (startLabel.isNotEmpty() && endLabel.isNotEmpty()) "$startLabel–$endLabel" else startLabel
+
+                out[id] = NrkChannelLiveEpg(
+                    channelId = id,
+                    currentProgram = curTitle,
+                    nextProgram = nextTitle,
+                    currentTimeRange = timeRange,
+                    currentDescription = curDesc
+                )
+            }
+
+            runCatching {
+                if (trimmed.startsWith("[")) {
+                    val arr = JSONArray(trimmed)
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let(::parseChannelObj)
+                    }
+                } else {
+                    val root = JSONObject(trimmed)
+                    val channelsArr = root.optJSONArray("channels") ?: root.optJSONArray("items")
+                    if (channelsArr != null) {
+                        for (i in 0 until channelsArr.length()) {
+                            channelsArr.optJSONObject(i)?.let(::parseChannelObj)
+                        }
+                    } else {
+                        parseChannelObj(root)
+                    }
+                }
+            }
+            return out
+        }
+
+        /**
+         * Pure JVM-testable parser for NRK PSAPI EPG schedule JSON (`/epg/{channel}` or `/radio/channels/{channel}/live`).
+         */
+        fun parseNrkEpgScheduleJson(json: String, nowEpochMs: Long = System.currentTimeMillis()): List<NrkEpgEntry> {
+            val trimmed = json.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val out = mutableListOf<NrkEpgEntry>()
+            val nowSec = nowEpochMs / 1000L
+
+            fun parseEntryObj(o: JSONObject, forcedCurrent: Boolean? = null): NrkEpgEntry? {
+                val title = o.optString("title", "").trim()
+                if (title.isEmpty()) return null
+                val desc = o.optString("description", "").trim()
+                val startIso = firstNonBlankStatic(o.optString("actualStart"), o.optString("plannedStart"), o.optString("startTime"), o.optString("start"))
+                val endIso = firstNonBlankStatic(o.optString("actualEnd"), o.optString("plannedEnd"), o.optString("endTime"), o.optString("end"))
+                val startSec = parseIsoToEpochSec(startIso) ?: o.optLong("startEpochSec", 0L)
+                val endSec = parseIsoToEpochSec(endIso) ?: o.optLong("endEpochSec", 0L).takeIf { it > 0L }
+                val startLabel = formatIsoToHourMinute(startIso)
+                val endLabel = formatIsoToHourMinute(endIso)
+                val isCurrent = forcedCurrent ?: when {
+                    o.has("isCurrent") -> o.optBoolean("isCurrent", false)
+                    startSec > 0L && endSec != null && endSec > startSec -> nowSec in startSec until endSec
+                    else -> false
+                }
+                return NrkEpgEntry(
+                    title = title,
+                    description = desc,
+                    startIso = startIso,
+                    endIso = endIso,
+                    startLabel = startLabel,
+                    endLabel = endLabel,
+                    isCurrent = isCurrent,
+                    startEpochSec = startSec,
+                    endEpochSec = endSec
+                )
+            }
+
+            runCatching {
+                if (trimmed.startsWith("[")) {
+                    val arr = JSONArray(trimmed)
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { parseEntryObj(it) }?.let(out::add)
+                    }
+                } else {
+                    val root = JSONObject(trimmed)
+                    val arr = root.optJSONArray("entries")
+                        ?: root.optJSONArray("programs")
+                        ?: root.optJSONArray("epgEntries")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { parseEntryObj(it) }?.let(out::add)
+                        }
+                    } else {
+                        root.optJSONObject("previous")?.let { parseEntryObj(it, forcedCurrent = false) }?.let(out::add)
+                        root.optJSONObject("current")?.let { parseEntryObj(it, forcedCurrent = true) }?.let(out::add)
+                        root.optJSONObject("next")?.let { parseEntryObj(it, forcedCurrent = false) }?.let(out::add)
+                    }
+                }
+            }
+            return out
+        }
+
+        private fun firstNonBlankStatic(vararg values: String?): String {
+            for (v in values) {
+                val t = v?.trim().orEmpty()
+                if (t.isNotEmpty() && t != "null") return t
+            }
+            return ""
+        }
+
+        private fun formatIsoToHourMinute(iso: String): String {
+            if (iso.isBlank()) return ""
+            return ISO_HHMM_RE.find(iso)?.groupValues?.getOrNull(1).orEmpty()
+        }
+
+        private fun parseIsoToEpochSec(iso: String): Long? {
+            if (iso.isBlank()) return null
+            return runCatching { java.time.OffsetDateTime.parse(iso).toEpochSecond() }.getOrNull()
+                ?: runCatching { java.time.Instant.parse(iso).epochSecond }.getOrNull()
+        }
     }
 }

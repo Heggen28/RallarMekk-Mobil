@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctrl_b9_toast_sleep_set">Sleep timer set for %1$d min</string>
+    <string name="ctrl_b9_toast_sleep_cancelled">Sleep timer cancelled</string>
+    <string name="ctrl_b9_toast_fav_added">Added to favourites</string>
+    <string name="ctrl_b9_toast_fav_removed">Removed from favourites</string>
+    <string name="ctrl_b9_toast_queue_cleared">Queue cleared</string>
+    <string name="ctrl_b9_toast_zones_synced">Zones grouped</string>
+    <string name="ctrl_b9_toast_zone_unsynced">Zone ungrouped</string>
+    <string name="ctrl_b9_toast_pref_service_saved">Preferred streaming service: %1$s</string>
+    <string name="ctrl_b9_toast_searching_artist_in">Searching for %1$s in %2$s…</string>
+    <string name="ctrl_b9_toast_jumping_live">Jumping to live</string>
+    <string name="ctrl_b9_toast_no_info_available">No additional information available</string>
+</resources>

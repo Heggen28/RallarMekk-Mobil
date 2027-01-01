@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- RoonListComponents -->
+    <string name="b9_lists_cd_more_options">Flere valg</string>
+    <string name="b9_lists_cd_now_playing">Spiller nå</string>
+    <string name="b9_lists_cd_search">Søk</string>
+    <string name="b9_lists_cd_close_search">Lukk søk</string>
+    <string name="b9_lists_action_play_now">Spill nå</string>
+    <string name="b9_lists_action_play_next">Spill neste</string>
+    <string name="b9_lists_action_add_to_queue">Legg i kø</string>
+    <string name="b9_lists_action_go_to_album">Gå til album</string>
+    <string name="b9_lists_action_go_to_artist">Gå til artist</string>
+    <string name="b9_lists_action_go_to_series">Gå til serie</string>
+    <string name="b9_lists_action_go_to_channel">Kanal-EPG og podkaster</string>
+    <string name="b9_lists_action_music_info">Musikkinformasjon</string>
+    <string name="b9_lists_action_details">Detaljer</string>
+
+    <!-- MusicTab -->
+    <string name="b9_lists_music_pill_albums">Album</string>
+    <string name="b9_lists_music_pill_artists">Artister</string>
+    <string name="b9_lists_music_pill_services">Strømmetjenester</string>
+    <string name="b9_lists_music_pill_playlists">Spillelister</string>
+    <string name="b9_lists_music_pill_favorites">Favoritter</string>
+    <string name="b9_lists_music_badge_ytmusic">YT Music</string>
+    <string name="b9_lists_music_select_item_hint">Velg et album eller en artist fra listen for å se spor og detaljer.</string>
+    <string name="b9_lists_music_info_button">Musikkinformasjon</string>
+
+    <!-- NrkTab -->
+    <string name="b9_lists_nrk_next_program">Neste: %1$s</string>
+    <string name="b9_lists_nrk_epg_hint">Trykk for EPG og podkaster</string>
+    <string name="b9_lists_nrk_playing_now">Spiller nå</string>
+    <string name="b9_lists_nrk_select_series_hint">Velg en podkast eller et program for å se episoder.</string>
+
+    <!-- StorytelTab -->
+    <string name="b9_lists_storytel_book_details">Lydbokdetaljer</string>
+    <string name="b9_lists_storytel_open_chapters">Åpne kapitler</string>
+    <string name="b9_lists_storytel_select_book_hint">Velg en lydbok fra bokhyllen for å se detaljer.</string>
+    <string name="b9_lists_storytel_progress_pct">%1$d %% lyttet</string>
+
+    <!-- PocketTab -->
+    <string name="b9_lists_pocket_more_library">Mer</string>
+    <string name="b9_lists_pocket_select_podcast_hint">Velg en podkast for å bla i episodene.</string>
+    <string name="b9_lists_pocket_episode_notes">Episodedetaljer</string>
+</resources>

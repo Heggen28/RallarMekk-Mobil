@@ -22,6 +22,7 @@ object RoonColors {
     val TextMuted = Color(0xFF6B7280)
 
     val Accent = Color(0xFFE5E7EB)
+    val RoonGold = Color(0xFFC9A46B)
     val BrandMarkRed = Color(0xFF8E3422)
     val SignalViolet = Color(0xFFA78BFA)
     val TunnelCyan = Color(0xFF38BDF8)
@@ -32,6 +33,7 @@ object RoonColors {
     // Diskrete tjeneste-aksenter inne i hver fane
     val TidalCyan = Color(0xFF2DD4BF)
     val SpotifyGreen = Color(0xFF1DB954)
+    val YouTubeRed = Color(0xFFFF4E45)
     val NrkBlue = Color(0xFF00B7FF)
     val StorytelOrange = Color(0xFFFF5A1F)
     val PocketCoral = Color(0xFFF43E37)

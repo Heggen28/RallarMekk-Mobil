@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_action_shuffle">Bland</string>
+    <string name="auto_action_favorite">Favoritt</string>
+    <string name="auto_action_replay_30">30 sek tilbake</string>
+    <string name="auto_action_jump_live">Direkte</string>
+    <string name="auto_action_next_chapter">Neste kapittel</string>
+    <string name="auto_streaming_services">Strømmetjenester</string>
+    <string name="auto_youtube_music">YouTube Music</string>
+    <string name="auto_nrk_live_now">Nå: %1$s</string>
+</resources>
