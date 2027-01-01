@@ -23,6 +23,38 @@
     <string name="b9_sheets_chapters_tab">Chapters</string>
     <string name="b9_sheets_epg_tab">Schedule</string>
 
+    <!-- Nano Banana Editorial Now Playing Pills & Docks -->
+    <string name="b9_sheets_signal_path_short">Signal path</string>
+    <string name="b9_sheets_format_and_signal_path">%1$s · Signal path</string>
+    <string name="b9_sheets_zone_and_volume">%1$s · %2$d%%</string>
+    <string name="b9_sheets_volume_and_zone">%1$d%% · %2$s</string>
+    <string name="b9_sheets_queue_index_total">Queue · %1$d/%2$d</string>
+    <string name="b9_sheets_queue_count_short">Queue · %1$d</string>
+    <string name="b9_sheets_source_pocket">Pocket Casts</string>
+    <string name="b9_sheets_source_storytel">Storytel</string>
+    <string name="b9_sheets_source_nrk_podcast">NRK Podcast</string>
+    <string name="b9_sheets_source_nrk_live">NRK Live</string>
+    <string name="b9_sheets_chapter_short">Ch. %1$d</string>
+    <string name="b9_sheets_dock_chapters">Chapters</string>
+    <string name="b9_sheets_dock_notes">Show notes</string>
+    <string name="b9_sheets_dock_series">Series</string>
+    <string name="b9_sheets_dock_sleep">Sleep timer</string>
+    <string name="b9_sheets_dock_star">Star</string>
+    <string name="b9_sheets_action_play_next">Play next</string>
+    <string name="b9_sheets_action_add_queue">Add to queue</string>
+    <string name="b9_sheets_action_done">Done</string>
+    <string name="b9_sheets_nrk_live_pill">LIVE</string>
+    <string name="b9_sheets_nrk_minus_3h">-3h</string>
+    <string name="b9_sheets_nrk_now">Now</string>
+    <string name="b9_sheets_nrk_program_info">Program info</string>
+    <string name="b9_sheets_nrk_switch_channel">Switch channel</string>
+    <string name="b9_sheets_nrk_radio_live_header">NRK Radio Live</string>
+    <string name="b9_sheets_nrk_on_air_now">On air now: %1$s</string>
+    <string name="b9_sheets_tablet_queue_title">Play queue</string>
+    <string name="b9_sheets_tablet_queue_up_next">(Up next)</string>
+    <string name="b9_sheets_expand_now_playing">Expand Now Playing</string>
+    <string name="b9_sheets_fine_scrub_ruler">Fine-scrub timeline ruler</string>
+
     <!-- Editable Queue -->
     <string name="b9_sheets_clear_queue">Clear queue</string>
     <string name="b9_sheets_move_up">Move up</string>

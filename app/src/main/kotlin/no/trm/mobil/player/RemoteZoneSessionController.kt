@@ -404,29 +404,8 @@ class RemoteZoneSessionController(
         val snap = latestSnapshot
         ioExecutor.execute {
             runCatching {
-                if (snap.source == "pocket" && snap.pocketEpisodeUuid.isNotBlank()) {
-                    rpc.call(mac, listOf("trm", "pc_star", "uuid:${snap.pocketEpisodeUuid}"))
-                } else if (snap.trackUrl.isNotBlank()) {
-                    val exists = rpc.call(mac, listOf("favorites", "exists", snap.trackUrl))
-                    val isFav = exists.optInt("exists", 0) != 0
-                    if (isFav) {
-                        val favId = exists.optString("id", "").trim()
-                        if (favId.isNotEmpty()) {
-                            rpc.call(mac, listOf("favorites", "delete", "item_id:$favId"))
-                        }
-                    } else {
-                        rpc.call(
-                            mac,
-                            listOf(
-                                "favorites",
-                                "add",
-                                "url:${snap.trackUrl}",
-                                "title:${snap.title.ifBlank { snap.artist }}"
-                            )
-                        )
-                    }
-                }
-                pollOnce(mac)
+                val newFav = rpc.toggleSnapshotFavoriteOnServer(mac, snap)
+                pollOnce(mac, favoriteOverride = newFav)
             }
         }
     }
@@ -543,11 +522,24 @@ class RemoteZoneSessionController(
         bgPollFuture = null
     }
 
-    private fun pollOnce(mac: String) {
+    private fun pollOnce(mac: String, favoriteOverride: Boolean? = null) {
         if (!isRemoteSessionActive()) return
         val raw = runCatching { rpc.fetchPlayerSnapshot(mac, latestMaxVol) }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtime()
-        val snap = mergeOptimisticVolume(raw, now)
+        val prev = latestSnapshot
+        val snap = mergeOptimisticVolume(raw, now).let { s ->
+            when {
+                favoriteOverride != null -> s.copy(isFavorite = favoriteOverride)
+                s.source == "pocket" && s.pocketEpisodeUuid.isNotBlank() && s.pocketEpisodeUuid == prev.pocketEpisodeUuid ->
+                    s.copy(
+                        isFavorite = prev.isFavorite,
+                        podcastUuid = s.podcastUuid.ifBlank { prev.podcastUuid }
+                    )
+                s.source != "pocket" && s.trackUrl.isNotBlank() && s.trackUrl == prev.trackUrl ->
+                    s.copy(isFavorite = prev.isFavorite)
+                else -> s
+            }
+        }
         if (snap.mode == "play") {
             lastActiveElapsedMs = now
         }

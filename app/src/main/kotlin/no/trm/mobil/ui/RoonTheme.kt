@@ -11,18 +11,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object RoonColors {
-    val Background = Color(0xFF121316)
-    val Surface = Color(0xFF191B20)
-    val SurfaceElevated = Color(0xFF21242C)
-    val FooterBg = Color(0xFF15171C)
-    val Hairline = Color(0xFF282C36)
+    val Background = Color(0xFF0D0E11)
+    val Surface = Color(0xFF15171C)
+    val SurfaceElevated = Color(0xFF1D2027)
+    val FooterBg = Color(0xFF101216)
+    val Hairline = Color(0xFF252830)
 
     val TextPrimary = Color(0xFFF3F4F6)
     val TextSecondary = Color(0xFF9CA3AF)
     val TextMuted = Color(0xFF6B7280)
 
     val Accent = Color(0xFFE5E7EB)
-    val RoonGold = Color(0xFFC9A46B)
+    val RoonGold = Color(0xFFD4AF72)
     val BrandMarkRed = Color(0xFF8E3422)
     val SignalViolet = Color(0xFFA78BFA)
     val TunnelCyan = Color(0xFF38BDF8)

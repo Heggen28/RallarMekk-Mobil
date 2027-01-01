@@ -687,7 +687,9 @@ data class NrkEpgEntry(
     val endLabel: String = "",
     val isCurrent: Boolean = false,
     val startEpochSec: Long = 0L,
-    val endEpochSec: Long? = null
+    val endEpochSec: Long? = null,
+    val startEpochMs: Long = startEpochSec * 1000L,
+    val endEpochMs: Long = (endEpochSec ?: 0L) * 1000L
 )
 
 data class NrkChannelLiveEpg(
@@ -695,7 +697,8 @@ data class NrkChannelLiveEpg(
     val currentProgram: String = "",
     val nextProgram: String = "",
     val currentTimeRange: String = "",
-    val currentDescription: String = ""
+    val currentDescription: String = "",
+    val programProgress: Float = 0f
 )
 
 typealias OpmlItem = BrowserItem

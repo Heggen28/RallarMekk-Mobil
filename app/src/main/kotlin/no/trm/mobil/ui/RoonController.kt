@@ -255,6 +255,7 @@ data class RoonUiState(
     val sleepTimerSheetOpen: Boolean = false,
     val nowPlayingMoreSheetOpen: Boolean = false,
     val nowPlayingShowNotesOpen: Boolean = false,
+    val nowPlayingShowNotesLoading: Boolean = false,
     val zoneSyncMap: Map<String, List<String>> = emptyMap()
 ) {
     val selectedPlayer: LyrionPlayer?
@@ -393,7 +394,30 @@ class RoonController(
     private var lastFavoriteCheckedState: Boolean = false
 
     @Volatile
+    private var favoriteCheckInFlightUrl: String = ""
+
+    @Volatile
+    private var lastPocketStarCheckedUuid: String = ""
+
+    @Volatile
+    private var lastPocketStarCheckedState: Boolean = false
+
+    @Volatile
+    private var pocketStarCheckInFlightUuid: String = ""
+
+    private val pocketPodcastUuidByEpisodeUuid = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val favoriteMutationGen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val queueMutationSubmittedGen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val queueMutationSettledGen = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
     private var nrkEpgEnrichInFlight: Boolean = false
+
+    @Volatile
+    private var lastNrkEpgRefreshAtMs: Long = 0L
+
+    @Volatile
+    private var lastAppliedMediaSessionFavSeq: Long = 0L
 
     private fun updateOnMain(transform: (RoonUiState) -> RoonUiState) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -461,6 +485,15 @@ class RoonController(
         pocketLoadedForMac = ""
         storytelLoadedForMac = ""
         hasCompletedInitialZoneResolve = false
+        lastFavoriteCheckedUrl = ""
+        lastFavoriteCheckedState = false
+        favoriteCheckInFlightUrl = ""
+        lastPocketStarCheckedUuid = ""
+        lastPocketStarCheckedState = false
+        pocketStarCheckInFlightUuid = ""
+        pocketPodcastUuidByEpisodeUuid.clear()
+        lastNrkEpgRefreshAtMs = 0L
+        lastAppliedMediaSessionFavSeq = 0L
         updateOnMain {
             RoonUiState(
                 hasStorytel = false,
@@ -2343,6 +2376,11 @@ class RoonController(
                         item
                     }
 
+                if (ep.uuid.isNotBlank() && starred != null) {
+                    lastPocketStarCheckedUuid = ep.uuid
+                    lastPocketStarCheckedState = res.starred
+                }
+
                 updateOnMain { cur ->
                     val nextSelected = cur.selectedPocketEpisode?.let(::patchEpisode)
                     val nextDetails = cur.pocketEpisodeDetails?.let { d ->
@@ -2383,7 +2421,17 @@ class RoonController(
                     val nextSearch = cur.pocketSearchResults?.let { s ->
                         s.copy(episodes = s.episodes.map(::patchEpisode))
                     }
+                    val nextNowPlaying = if (
+                        starred != null &&
+                        cur.nowPlaying.source == "pocket" &&
+                        cur.nowPlaying.pocketEpisodeUuid == ep.uuid
+                    ) {
+                        cur.nowPlaying.copy(isFavorite = res.starred)
+                    } else {
+                        cur.nowPlaying
+                    }
                     cur.copy(
+                        nowPlaying = nextNowPlaying,
                         selectedPocketEpisode = nextSelected,
                         pocketEpisodeDetails = nextDetails,
                         pocketPodcastDetail = nextPodcastDetail,
@@ -2974,6 +3022,15 @@ class RoonController(
 
     fun playPocketEpisode(ep: PocketEpisode, startPosSec: Int? = null) {
         val mac = uiState.selectedMac.ifBlank { return }
+        val cleanEpUuid = ep.uuid.trim()
+        val cleanPodUuid = ep.podcastUuid.trim()
+        if (cleanEpUuid.isNotEmpty()) {
+            if (cleanPodUuid.isNotEmpty()) {
+                pocketPodcastUuidByEpisodeUuid[cleanEpUuid] = cleanPodUuid
+            }
+            lastPocketStarCheckedUuid = cleanEpUuid
+            lastPocketStarCheckedState = ep.starred
+        }
         ioExecutor.execute {
             runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, ep.title)) {
                 ensurePhonePlayerReadyIfSelected(mac)
@@ -3521,6 +3578,7 @@ class RoonController(
     }
 
     private fun refreshBoardAndStatus(mac: String) {
+        val queueGenAtStart = queueMutationSubmittedGen.get()
         val boardPair = runCatching { rpc.fetchBoard(mac, includeListenLater = listenLaterSupport.isAvailable) }.getOrNull()
         val maxVol = boardPair?.first ?: uiState.maxVol
         if (boardPair != null) {
@@ -3556,12 +3614,34 @@ class RoonController(
             } else {
                 cur.zoneSyncMap
             }
+            val effectiveSnap = snap?.let { fetched ->
+                val hasPendingQueueOps = cur.selectedMac.equals(mac, ignoreCase = true) &&
+                    (queueMutationSubmittedGen.get() != queueMutationSettledGen.get() ||
+                        queueGenAtStart < queueMutationSubmittedGen.get())
+                if (hasPendingQueueOps) {
+                    fetched.copy(
+                        queueTracks = cur.nowPlaying.queueTracks,
+                        queueIndex = cur.nowPlaying.queueIndex,
+                        queueTotal = cur.nowPlaying.queueTotal
+                    )
+                } else {
+                    fetched
+                }
+            }
+            val resetShowNotesLoading = if (effectiveSnap != null &&
+                effectiveSnap.pocketEpisodeUuid.trim() != cur.nowPlaying.pocketEpisodeUuid.trim()
+            ) {
+                false
+            } else {
+                cur.nowPlayingShowNotesLoading
+            }
             cur.copy(
                 maxVol = maxVol,
                 tiles = if (boardPair != null) visibleTiles else cur.tiles,
                 archivedTiles = if (boardPair != null) archivedTiles else cur.archivedTiles,
-                nowPlaying = snap ?: cur.nowPlaying,
-                nowPlayingMac = if (snap != null) mac else cur.nowPlayingMac,
+                nowPlaying = effectiveSnap ?: cur.nowPlaying,
+                nowPlayingMac = if (effectiveSnap != null) mac else cur.nowPlayingMac,
+                nowPlayingShowNotesLoading = resetShowNotesLoading,
                 zoneSyncMap = updatedSyncMap
             )
         }
@@ -3571,6 +3651,7 @@ class RoonController(
     }
 
     private fun refreshStatusOnly(mac: String) {
+        val queueGenAtStart = queueMutationSubmittedGen.get()
         var snap = runCatching { rpc.fetchPlayerSnapshot(mac, uiState.maxVol) }.getOrNull() ?: return
         if (snap.source == "nrk_prog" && snap.channel.isNotBlank() &&
             (snap.artworkPath == null || snap.artworkPath.endsWith("/nrk.png"))
@@ -3592,10 +3673,30 @@ class RoonController(
             onRemoteSnapshotUpdated(mac, zoneName, snap, uiState.maxVol)
         }
         updateOnMain { cur ->
+            val hasPendingQueueOps = cur.selectedMac.equals(mac, ignoreCase = true) &&
+                (queueMutationSubmittedGen.get() != queueMutationSettledGen.get() ||
+                    queueGenAtStart < queueMutationSubmittedGen.get())
+            val effectiveSnap = if (hasPendingQueueOps) {
+                snap.copy(
+                    queueTracks = cur.nowPlaying.queueTracks,
+                    queueIndex = cur.nowPlaying.queueIndex,
+                    queueTotal = cur.nowPlaying.queueTotal
+                )
+            } else {
+                snap
+            }
+            val resetShowNotesLoading = if (
+                effectiveSnap.pocketEpisodeUuid.trim() != cur.nowPlaying.pocketEpisodeUuid.trim()
+            ) {
+                false
+            } else {
+                cur.nowPlayingShowNotesLoading
+            }
             cur.copy(
-                nowPlaying = snap,
+                nowPlaying = effectiveSnap,
                 nowPlayingMac = mac,
-                zoneSyncMap = buildUpdatedZoneSyncMap(cur.zoneSyncMap, mac, snap.syncedMacs)
+                nowPlayingShowNotesLoading = resetShowNotesLoading,
+                zoneSyncMap = buildUpdatedZoneSyncMap(cur.zoneSyncMap, mac, effectiveSnap.syncedMacs)
             )
         }
     }
@@ -3684,8 +3785,11 @@ class RoonController(
                 nrkChannels = nrk ?: cur.nrkChannels
             )
         }
-        if (nrk != null && nrk.isNotEmpty()) {
-            enrichNrkChannelsWithEpgAsync(nrk)
+        val channelsForEpg = nrk ?: uiState.nrkChannels
+        if (channelsForEpg.isNotEmpty() &&
+            (nrk != null || System.currentTimeMillis() - lastNrkEpgRefreshAtMs >= 60_000L)
+        ) {
+            enrichNrkChannelsWithEpgAsync(channelsForEpg)
         }
     }
 
@@ -4445,7 +4549,7 @@ class RoonController(
             }
             "pocket" -> {
                 updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false, activeTab = RoonTab.PODKASTER) }
-                val podUuid = np.podcastUuid.trim()
+                val podUuid = resolveActivePocketPodcastUuid(np)
                 val podTitle = np.podcastTitle.ifBlank { np.subtitle }.trim()
                 if (podUuid.isNotBlank()) {
                     openPocketPodcast(
@@ -4706,30 +4810,215 @@ class RoonController(
         updateOnMain { it.copy(nowPlayingMoreSheetOpen = false) }
     }
 
+    /**
+     * Resolves the Pocket Casts `podcast_uuid` for an active Now Playing snapshot when `trm session`
+     * omits `podcast_uuid`, falling back to cached episode lists/details or subscription title matching.
+     */
+    fun resolveActivePocketPodcastUuid(np: NowPlayingState = uiState.nowPlaying): String {
+        np.podcastUuid.trim().takeIf { it.isNotEmpty() }?.let { return it }
+        val state = uiState
+        val epUuid = np.pocketEpisodeUuid.trim()
+        if (epUuid.isNotEmpty()) {
+            state.pocketEpisodes.firstOrNull { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.pocketEpisodeDetails?.takeIf { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.selectedPocketEpisode?.takeIf { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.pocketSubEpisodes.firstOrNull { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.pocketPodcastDetail?.episodes?.firstOrNull { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.pocketActivePlaylist?.episodes?.firstOrNull { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            state.pocketSearchResults?.episodes?.firstOrNull { it.uuid == epUuid }
+                ?.podcastUuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            pocketPodcastUuidByEpisodeUuid[epUuid]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val podTitle = np.podcastTitle.ifBlank { np.subtitle }.trim()
+        if (podTitle.isNotEmpty()) {
+            val allSubs = state.pocketSubscriptions + state.pocketRootPodcasts
+            allSubs.firstOrNull { it.title.trim().equals(podTitle, ignoreCase = true) }
+                ?.uuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            allSubs.firstOrNull { it.title.contains(podTitle, ignoreCase = true) }
+                ?.uuid?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return ""
+    }
+
+    private fun resolvePocketPodcastUuidWithServerFallback(mac: String, np: NowPlayingState): String {
+        val local = resolveActivePocketPodcastUuid(np)
+        if (local.isNotEmpty()) return local
+        val podTitle = np.podcastTitle.ifBlank { np.subtitle }.trim()
+        if (lastTunnelConnected && mac.isNotBlank() && podTitle.isNotEmpty() && uiState.pocketSubscriptions.isEmpty()) {
+            val subs = runCatching { rpc.fetchPocketSubscriptions(mac) }.getOrNull().orEmpty()
+            if (subs.isNotEmpty()) {
+                val matched = subs.firstOrNull { it.title.trim().equals(podTitle, ignoreCase = true) }
+                    ?: subs.firstOrNull { it.title.contains(podTitle, ignoreCase = true) }
+                if (matched != null && matched.uuid.isNotBlank()) {
+                    val epUuid = np.pocketEpisodeUuid.trim()
+                    if (epUuid.isNotEmpty()) {
+                        pocketPodcastUuidByEpisodeUuid[epUuid] = matched.uuid.trim()
+                    }
+                    return matched.uuid.trim()
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun findCachedPocketEpisodeForNowPlaying(np: NowPlayingState): PocketEpisode? {
+        val epUuid = np.pocketEpisodeUuid.trim()
+        if (epUuid.isEmpty()) return null
+        val state = uiState
+        return state.pocketEpisodes.firstOrNull { it.uuid == epUuid }
+            ?: state.selectedPocketEpisode?.takeIf { it.uuid == epUuid }
+            ?: state.pocketSubEpisodes.firstOrNull { it.uuid == epUuid }
+            ?: state.pocketPodcastDetail?.episodes?.firstOrNull { it.uuid == epUuid }
+            ?: state.pocketActivePlaylist?.episodes?.firstOrNull { it.uuid == epUuid }
+    }
+
     fun openNowPlayingShowNotes() {
-        updateOnMain { it.copy(nowPlayingShowNotesOpen = true, nowPlayingMoreSheetOpen = false) }
         val np = uiState.nowPlaying
         val mac = uiState.selectedMac
-        if (lastTunnelConnected && mac.isNotBlank() && np.source == "pocket" && np.pocketEpisodeUuid.isNotBlank() &&
-            uiState.pocketEpisodeDetails?.uuid != np.pocketEpisodeUuid
-        ) {
+        val requestedEpUuid = np.pocketEpisodeUuid.trim()
+        val staleOrMissingDetails = uiState.pocketEpisodeDetails?.uuid != requestedEpUuid
+        val shouldFetchPocketNotes = staleOrMissingDetails &&
+            lastTunnelConnected &&
+            mac.isNotBlank() &&
+            np.source == "pocket" &&
+            requestedEpUuid.isNotEmpty()
+
+        updateOnMain { cur ->
+            val clearStale = cur.pocketEpisodeDetails?.uuid != requestedEpUuid
+            cur.copy(
+                nowPlayingShowNotesOpen = true,
+                nowPlayingMoreSheetOpen = false,
+                pocketEpisodeDetails = if (clearStale) null else cur.pocketEpisodeDetails,
+                nowPlayingShowNotesLoading = if (clearStale) shouldFetchPocketNotes else false
+            )
+        }
+
+        if (shouldFetchPocketNotes) {
             ioExecutor.execute {
+                val resolvedPodUuid = resolvePocketPodcastUuidWithServerFallback(mac, np)
                 val details = runCatching {
                     rpc.fetchPocketEpisodeDetails(
                         mac = mac,
-                        podcastUuid = np.podcastUuid,
-                        episodeUuid = np.pocketEpisodeUuid
+                        podcastUuid = resolvedPodUuid,
+                        episodeUuid = requestedEpUuid
                     )
                 }.getOrNull()
-                if (details != null) {
-                    updateOnMain { it.copy(pocketEpisodeDetails = details) }
+                if (details != null && details.podcastUuid.isNotBlank()) {
+                    pocketPodcastUuidByEpisodeUuid[requestedEpUuid] = details.podcastUuid.trim()
+                }
+                if (details?.starred != null) {
+                    lastPocketStarCheckedUuid = requestedEpUuid
+                    lastPocketStarCheckedState = details.starred
+                }
+                updateOnMain { cur ->
+                    if (cur.nowPlaying.pocketEpisodeUuid.trim() != requestedEpUuid) {
+                        return@updateOnMain cur
+                    }
+                    val updatedNp = if (details != null) {
+                        cur.nowPlaying.copy(
+                            podcastUuid = cur.nowPlaying.podcastUuid.ifBlank {
+                                details.podcastUuid.ifBlank { resolvedPodUuid }
+                            },
+                            isFavorite = details.starred ?: cur.nowPlaying.isFavorite
+                        )
+                    } else {
+                        cur.nowPlaying
+                    }
+                    cur.copy(
+                        nowPlaying = updatedNp,
+                        pocketEpisodeDetails = details ?: cur.pocketEpisodeDetails,
+                        nowPlayingShowNotesLoading = false
+                    )
                 }
             }
         }
     }
 
     fun closeNowPlayingShowNotes() {
-        updateOnMain { it.copy(nowPlayingShowNotesOpen = false) }
+        updateOnMain { it.copy(nowPlayingShowNotesOpen = false, nowPlayingShowNotesLoading = false) }
+    }
+
+    /** Adds the currently playing Pocket Casts episode to Up Next (`play_next` or `play_last`). */
+    fun queueNowPlayingPocket(playNext: Boolean) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        val np = uiState.nowPlaying
+        val epUuid = np.pocketEpisodeUuid.trim()
+        if (np.source != "pocket" || epUuid.isEmpty() || !lastTunnelConnected) return
+        val op = if (playNext) PocketUpNextOp.PLAY_NEXT else PocketUpNextOp.PLAY_LAST
+        val cachedEp = findCachedPocketEpisodeForNowPlaying(np)
+        val cachedDetails = uiState.pocketEpisodeDetails?.takeIf { it.uuid == epUuid }
+
+        ioExecutor.execute {
+            try {
+                val resolvedPodUuid = resolvePocketPodcastUuidWithServerFallback(mac, np)
+                val targetEp = (cachedEp ?: PocketEpisode(
+                    uuid = epUuid,
+                    podcastUuid = resolvedPodUuid,
+                    title = np.title.takeUnless { NowPlayingState.isIdleTitle(it) }.orEmpty(),
+                    podcastTitle = np.podcastTitle.ifBlank { np.subtitle },
+                    url = np.trackUrl,
+                    posSec = np.posSec,
+                    durationSec = np.durationSec,
+                    imagePath = np.artworkPath,
+                    published = cachedDetails?.published.orEmpty(),
+                    starred = np.isFavorite
+                )).let { base ->
+                    if (base.podcastUuid.isBlank() && resolvedPodUuid.isNotBlank()) {
+                        base.copy(podcastUuid = resolvedPodUuid)
+                    } else {
+                        base
+                    }
+                }
+
+                val ok = rpc.mutatePocketUpNext(
+                    mac = mac,
+                    op = op,
+                    ep = targetEp,
+                    episodeUuid = epUuid
+                )
+                if (!ok) {
+                    updateOnMain {
+                        it.copy(toastMessage = appContext.getString(R.string.ctrl_b9_toast_pocket_queue_failed))
+                    }
+                    return@execute
+                }
+                val toast = if (playNext) {
+                    appContext.getString(R.string.ctrl_toast_pocket_play_next)
+                } else {
+                    appContext.getString(R.string.ctrl_toast_pocket_play_last)
+                }
+                val refreshedUpNext = if (uiState.pocketTab == "up_next") {
+                    runCatching { rpc.fetchPocketListPage(mac, "up_next", offset = 0, limit = 80) }.getOrNull()
+                } else {
+                    null
+                }
+                updateOnMain { cur ->
+                    cur.copy(
+                        pocketEpisodes = if (cur.pocketTab == "up_next" && refreshedUpNext != null) {
+                            refreshedUpNext.items
+                        } else {
+                            cur.pocketEpisodes
+                        },
+                        pocketListHasMore = if (cur.pocketTab == "up_next" && refreshedUpNext != null) {
+                            refreshedUpNext.hasMore
+                        } else {
+                            cur.pocketListHasMore
+                        },
+                        toastMessage = toast
+                    )
+                }
+            } catch (e: Throwable) {
+                val errMsg = e.message?.takeIf { it.isNotBlank() }
+                    ?: appContext.getString(R.string.ctrl_b9_toast_pocket_queue_failed)
+                updateOnMain { it.copy(toastMessage = errMsg) }
+            }
+        }
     }
 
     fun toggleShuffle() {
@@ -4759,15 +5048,144 @@ class RoonController(
     fun toggleFavorite() {
         val mac = uiState.selectedMac.ifBlank { return }
         val np = uiState.nowPlaying
-        val url = np.trackUrl.trim()
-        if (url.isEmpty()) return
         val wasFav = np.isFavorite
         val optimisticFav = !wasFav
+
+        if (np.source == "pocket") {
+            val epUuid = np.pocketEpisodeUuid.trim()
+            if (epUuid.isEmpty()) return
+            favoriteMutationGen.incrementAndGet()
+            lastPocketStarCheckedUuid = epUuid
+            lastPocketStarCheckedState = optimisticFav
+            updateOnMain { cur ->
+                cur.copy(nowPlaying = cur.nowPlaying.copy(isFavorite = optimisticFav))
+            }
+            transportExecutor.execute {
+                try {
+                    val resolvedPodUuid = resolvePocketPodcastUuidWithServerFallback(mac, np)
+                    val res = rpc.setPocketEpisodeState(
+                        mac = mac,
+                        podcastUuid = resolvedPodUuid,
+                        episodeUuid = epUuid,
+                        starred = optimisticFav,
+                        durationSec = np.durationSec
+                    )
+                    if (!res.ok) {
+                        lastPocketStarCheckedUuid = epUuid
+                        lastPocketStarCheckedState = wasFav
+                        updateOnMain { cur ->
+                            val revertedNp = if (cur.nowPlaying.pocketEpisodeUuid.trim() == epUuid) {
+                                cur.nowPlaying.copy(isFavorite = wasFav)
+                            } else {
+                                cur.nowPlaying
+                            }
+                            cur.copy(
+                                nowPlaying = revertedNp,
+                                toastMessage = appContext.getString(R.string.ctrl_b9_toast_pocket_star_failed)
+                            )
+                        }
+                        return@execute
+                    }
+                    val newStarred = res.starred
+                    lastPocketStarCheckedUuid = epUuid
+                    lastPocketStarCheckedState = newStarred
+                    if (res.podcastUuid.isNotBlank()) {
+                        pocketPodcastUuidByEpisodeUuid[epUuid] = res.podcastUuid.trim()
+                    }
+                    val toast = if (newStarred) {
+                        appContext.getString(R.string.ctrl_toast_pocket_starred)
+                    } else {
+                        appContext.getString(R.string.ctrl_toast_pocket_unstarred)
+                    }
+                    fun patchStarred(item: PocketEpisode): PocketEpisode =
+                        if (item.uuid == epUuid) {
+                            item.copy(
+                                status = if (res.status > 0) res.status else item.status,
+                                starred = newStarred
+                            )
+                        } else {
+                            item
+                        }
+
+                    updateOnMain { cur ->
+                        val nextNp = if (cur.nowPlaying.source == "pocket" &&
+                            cur.nowPlaying.pocketEpisodeUuid.trim() == epUuid
+                        ) {
+                            cur.nowPlaying.copy(
+                                isFavorite = newStarred,
+                                podcastUuid = cur.nowPlaying.podcastUuid.ifBlank {
+                                    res.podcastUuid.ifBlank { resolvedPodUuid }
+                                }
+                            )
+                        } else {
+                            cur.nowPlaying
+                        }
+                        val nextDetails = cur.pocketEpisodeDetails?.let { d ->
+                            if (d.uuid == epUuid) {
+                                d.copy(
+                                    status = if (res.status > 0) res.status else d.status,
+                                    starred = newStarred
+                                )
+                            } else {
+                                d
+                            }
+                        }
+                        val nextSelected = cur.selectedPocketEpisode?.let(::patchStarred)
+                        val nextPodcastDetail = cur.pocketPodcastDetail?.let { d ->
+                            d.copy(episodes = d.episodes.map(::patchStarred))
+                        }
+                        val nextTabEps = cur.pocketEpisodes.map(::patchStarred).let { list ->
+                            if (cur.pocketTab == "starred" && !newStarred) {
+                                list.filterNot { it.uuid == epUuid }
+                            } else {
+                                list
+                            }
+                        }
+                        val nextActivePlaylist = cur.pocketActivePlaylist?.let { pl ->
+                            pl.copy(episodes = pl.episodes.map(::patchStarred))
+                        }
+                        cur.copy(
+                            nowPlaying = nextNp,
+                            selectedPocketEpisode = nextSelected,
+                            pocketEpisodeDetails = nextDetails,
+                            pocketPodcastDetail = nextPodcastDetail,
+                            pocketSubEpisodes = nextPodcastDetail?.episodes ?: cur.pocketSubEpisodes.map(::patchStarred),
+                            pocketEpisodes = nextTabEps,
+                            pocketActivePlaylist = nextActivePlaylist,
+                            toastMessage = toast
+                        )
+                    }
+                } catch (e: Throwable) {
+                    lastPocketStarCheckedUuid = epUuid
+                    lastPocketStarCheckedState = wasFav
+                    val errMsg = e.message?.takeIf { it.isNotBlank() }
+                        ?: appContext.getString(R.string.ctrl_b9_toast_pocket_star_failed)
+                    updateOnMain { cur ->
+                        val revertedNp = if (cur.nowPlaying.pocketEpisodeUuid.trim() == epUuid) {
+                            cur.nowPlaying.copy(isFavorite = wasFav)
+                        } else {
+                            cur.nowPlaying
+                        }
+                        cur.copy(
+                            nowPlaying = revertedNp,
+                            toastMessage = errMsg
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        val url = np.trackUrl.trim()
+        if (url.isEmpty()) return
+        favoriteMutationGen.incrementAndGet()
+        lastFavoriteCheckedUrl = url
+        lastFavoriteCheckedState = optimisticFav
         updateOnMain { cur ->
             cur.copy(nowPlaying = cur.nowPlaying.copy(isFavorite = optimisticFav))
         }
         transportExecutor.execute {
-            runCatching {
+            try {
                 val newState = rpc.toggleFavorite(mac, url, np.title, wasFav)
                 lastFavoriteCheckedUrl = url
                 lastFavoriteCheckedState = newState
@@ -4777,9 +5195,30 @@ class RoonController(
                     appContext.getString(R.string.ctrl_b9_toast_fav_removed)
                 }
                 updateOnMain { cur ->
+                    val nextNp = if (cur.nowPlaying.trackUrl.trim() == url) {
+                        cur.nowPlaying.copy(isFavorite = newState)
+                    } else {
+                        cur.nowPlaying
+                    }
                     cur.copy(
-                        nowPlaying = cur.nowPlaying.copy(isFavorite = newState),
+                        nowPlaying = nextNp,
                         toastMessage = toast
+                    )
+                }
+            } catch (e: Throwable) {
+                lastFavoriteCheckedUrl = url
+                lastFavoriteCheckedState = wasFav
+                val errMsg = e.message?.takeIf { it.isNotBlank() }
+                    ?: appContext.getString(R.string.ctrl_b9_toast_fav_update_failed)
+                updateOnMain { cur ->
+                    val revertedNp = if (cur.nowPlaying.trackUrl.trim() == url) {
+                        cur.nowPlaying.copy(isFavorite = wasFav)
+                    } else {
+                        cur.nowPlaying
+                    }
+                    cur.copy(
+                        nowPlaying = revertedNp,
+                        toastMessage = errMsg
                     )
                 }
             }
@@ -4787,39 +5226,134 @@ class RoonController(
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { moveQueueItem(fromIndex, toIndex) }
+            return
+        }
         val mac = uiState.selectedMac.ifBlank { return }
-        if (fromIndex == toIndex || fromIndex < 0 || toIndex < 0) return
+        val np = uiState.nowPlaying
+        val currentTracks = np.queueTracks
+        if (fromIndex == toIndex || fromIndex !in currentTracks.indices || toIndex !in currentTracks.indices) return
+
+        val mutable = currentTracks.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        val reindexed = mutable.mapIndexed { idx, item ->
+            if (item.index == idx) item else item.copy(index = idx)
+        }
+        val newCurZeroBased = reindexed.indexOfFirst { it.isCurrent }
+        val nextTotal = maxOf(reindexed.size, np.queueTotal)
+        val nextQueueIndex = when {
+            newCurZeroBased >= 0 -> newCurZeroBased + 1
+            np.queueIndex in 1..currentTracks.size -> {
+                val oldCur = np.queueIndex - 1
+                val shiftedCur = when {
+                    oldCur == fromIndex -> toIndex
+                    fromIndex < oldCur && toIndex >= oldCur -> oldCur - 1
+                    fromIndex > oldCur && toIndex <= oldCur -> oldCur + 1
+                    else -> oldCur
+                }
+                shiftedCur + 1
+            }
+            else -> np.queueIndex
+        }
+        uiState = uiState.copy(
+            nowPlaying = np.copy(
+                queueTracks = reindexed,
+                queueIndex = nextQueueIndex,
+                queueTotal = nextTotal
+            )
+        )
+
+        val myGen = queueMutationSubmittedGen.incrementAndGet()
         transportExecutor.execute {
-            runCatching {
-                rpc.moveQueueItem(mac, fromIndex, toIndex)
-                refreshStatusOnly(mac)
+            try {
+                runCatching { rpc.moveQueueItem(mac, fromIndex, toIndex) }
+            } finally {
+                queueMutationSettledGen.accumulateAndGet(myGen, ::maxOf)
+                if (queueMutationSubmittedGen.get() == myGen) {
+                    runCatching { refreshStatusOnly(mac) }
+                }
             }
         }
     }
 
     fun removeQueueItem(index: Int) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { removeQueueItem(index) }
+            return
+        }
         val mac = uiState.selectedMac.ifBlank { return }
-        if (index < 0) return
+        val np = uiState.nowPlaying
+        val currentTracks = np.queueTracks
+        if (index !in currentTracks.indices) return
+
+        val removedItem = currentTracks[index]
+        val mutable = currentTracks.toMutableList()
+        mutable.removeAt(index)
+        val nextTotal = (np.queueTotal - 1).coerceAtLeast(mutable.size)
+        val nextCurZeroBased = when {
+            mutable.isEmpty() -> -1
+            removedItem.isCurrent -> index.coerceAtMost(mutable.lastIndex)
+            else -> mutable.indexOfFirst { it.isCurrent }
+        }
+        val reindexed = mutable.mapIndexed { idx, item ->
+            val shouldBeCurrent = idx == nextCurZeroBased
+            if (item.index == idx && item.isCurrent == shouldBeCurrent) {
+                item
+            } else {
+                item.copy(index = idx, isCurrent = shouldBeCurrent)
+            }
+        }
+        val nextQueueIndex = when {
+            nextTotal <= 0 || reindexed.isEmpty() -> 0
+            nextCurZeroBased >= 0 -> nextCurZeroBased + 1
+            np.queueIndex > index + 1 -> (np.queueIndex - 1).coerceAtLeast(1)
+            else -> np.queueIndex.coerceAtMost(nextTotal)
+        }
+        uiState = uiState.copy(
+            nowPlaying = np.copy(
+                queueTracks = reindexed,
+                queueIndex = nextQueueIndex,
+                queueTotal = nextTotal
+            )
+        )
+
+        val myGen = queueMutationSubmittedGen.incrementAndGet()
         transportExecutor.execute {
-            runCatching {
-                rpc.removeQueueItem(mac, index)
-                refreshStatusOnly(mac)
+            try {
+                runCatching { rpc.removeQueueItem(mac, index) }
+            } finally {
+                queueMutationSettledGen.accumulateAndGet(myGen, ::maxOf)
+                if (queueMutationSubmittedGen.get() == myGen) {
+                    runCatching { refreshStatusOnly(mac) }
+                }
             }
         }
     }
 
     fun clearQueue() {
         val mac = uiState.selectedMac.ifBlank { return }
+        val myGen = queueMutationSubmittedGen.incrementAndGet()
+        updateOnMain { cur ->
+            cur.copy(
+                showQueueSheet = false,
+                nowPlaying = cur.nowPlaying.copy(
+                    queueTracks = emptyList(),
+                    queueIndex = 0,
+                    queueTotal = 0
+                ),
+                toastMessage = appContext.getString(R.string.ctrl_b9_toast_queue_cleared)
+            )
+        }
         transportExecutor.execute {
-            runCatching {
-                rpc.clearQueue(mac)
-                updateOnMain {
-                    it.copy(
-                        showQueueSheet = false,
-                        toastMessage = appContext.getString(R.string.ctrl_b9_toast_queue_cleared)
-                    )
+            try {
+                runCatching { rpc.clearQueue(mac) }
+            } finally {
+                queueMutationSettledGen.accumulateAndGet(myGen, ::maxOf)
+                if (queueMutationSubmittedGen.get() == myGen) {
+                    runCatching { refreshStatusOnly(mac) }
                 }
-                refreshStatusOnly(mac)
             }
         }
     }
@@ -4976,15 +5510,18 @@ class RoonController(
         ioExecutor.execute {
             try {
                 val enriched = runCatching { rpc.fetchNrkChannelsWithEpg(baseChannels) }.getOrNull()
-                if (enriched != null && enriched != baseChannels) {
-                    updateOnMain { cur ->
-                        val updatedChannelDetail = cur.nrkChannelDetailChannel?.let { det ->
-                            enriched.firstOrNull { it.id.equals(det.id, ignoreCase = true) } ?: det
+                if (enriched != null) {
+                    lastNrkEpgRefreshAtMs = System.currentTimeMillis()
+                    if (enriched != baseChannels) {
+                        updateOnMain { cur ->
+                            val updatedChannelDetail = cur.nrkChannelDetailChannel?.let { det ->
+                                enriched.firstOrNull { it.id.equals(det.id, ignoreCase = true) } ?: det
+                            }
+                            cur.copy(
+                                nrkChannels = enriched,
+                                nrkChannelDetailChannel = updatedChannelDetail
+                            )
                         }
-                        cur.copy(
-                            nrkChannels = enriched,
-                            nrkChannelDetailChannel = updatedChannelDetail
-                        )
                     }
                 }
             } finally {
@@ -4993,7 +5530,112 @@ class RoonController(
         }
     }
 
+    private fun scheduleFavoriteCheckIfNeeded(mac: String, url: String) {
+        val cleanUrl = url.trim()
+        if (!lastTunnelConnected || mac.isBlank() || cleanUrl.isEmpty()) return
+        if (cleanUrl == lastFavoriteCheckedUrl || cleanUrl == favoriteCheckInFlightUrl) return
+        favoriteCheckInFlightUrl = cleanUrl
+        val genAtStart = favoriteMutationGen.get()
+        submitIo {
+            try {
+                val isFav = runCatching { rpc.isFavorite(mac, cleanUrl) }.getOrNull() ?: return@submitIo
+                if (favoriteMutationGen.get() != genAtStart) return@submitIo
+                lastFavoriteCheckedUrl = cleanUrl
+                lastFavoriteCheckedState = isFav
+                updateOnMain { cur ->
+                    if (cur.nowPlaying.source != "pocket" && cur.nowPlaying.trackUrl.trim() == cleanUrl) {
+                        val nextNp = cur.nowPlaying.copy(isFavorite = isFav)
+                        if (cur.selectedMac.equals(mac, ignoreCase = true) && cur.nowPlaying.isFavorite != isFav) {
+                            notifyZoneSnapshot(mac, nextNp, cur.maxVol)
+                        }
+                        cur.copy(nowPlaying = nextNp)
+                    } else {
+                        cur
+                    }
+                }
+            } finally {
+                if (favoriteCheckInFlightUrl == cleanUrl) {
+                    favoriteCheckInFlightUrl = ""
+                }
+            }
+        }
+    }
+
+    private fun lookupCachedPocketStarred(epUuid: String): Boolean? {
+        if (epUuid.isEmpty()) return null
+        val state = uiState
+        state.pocketEpisodeDetails?.takeIf { it.uuid == epUuid }?.starred?.let { return it }
+        state.selectedPocketEpisode?.takeIf { it.uuid == epUuid }?.let { return it.starred }
+        state.pocketEpisodes.firstOrNull { it.uuid == epUuid }?.let { return it.starred }
+        state.pocketSubEpisodes.firstOrNull { it.uuid == epUuid }?.let { return it.starred }
+        state.pocketPodcastDetail?.episodes?.firstOrNull { it.uuid == epUuid }?.let { return it.starred }
+        state.pocketActivePlaylist?.episodes?.firstOrNull { it.uuid == epUuid }?.let { return it.starred }
+        return null
+    }
+
+    private fun schedulePocketStarCheckIfNeeded(mac: String, snap: NowPlayingState) {
+        val epUuid = snap.pocketEpisodeUuid.trim()
+        if (!lastTunnelConnected || mac.isBlank() || epUuid.isEmpty()) return
+        if (epUuid == lastPocketStarCheckedUuid || epUuid == pocketStarCheckInFlightUuid) return
+        pocketStarCheckInFlightUuid = epUuid
+        val genAtStart = favoriteMutationGen.get()
+        submitIo {
+            try {
+                val resolvedPodUuid = resolvePocketPodcastUuidWithServerFallback(mac, snap)
+                val details = runCatching {
+                    rpc.fetchPocketEpisodeDetails(
+                        mac = mac,
+                        podcastUuid = resolvedPodUuid,
+                        episodeUuid = epUuid
+                    )
+                }.getOrNull() ?: return@submitIo
+                if (details.podcastUuid.isNotBlank()) {
+                    pocketPodcastUuidByEpisodeUuid[epUuid] = details.podcastUuid.trim()
+                }
+                if (favoriteMutationGen.get() != genAtStart) return@submitIo
+                val starred = details.starred ?: false
+                lastPocketStarCheckedUuid = epUuid
+                lastPocketStarCheckedState = starred
+                updateOnMain { cur ->
+                    if (cur.nowPlaying.source == "pocket" && cur.nowPlaying.pocketEpisodeUuid.trim() == epUuid) {
+                        val nextNp = cur.nowPlaying.copy(
+                            isFavorite = starred,
+                            podcastUuid = cur.nowPlaying.podcastUuid.ifBlank {
+                                details.podcastUuid.ifBlank { resolvedPodUuid }
+                            }
+                        )
+                        if (cur.selectedMac.equals(mac, ignoreCase = true) && cur.nowPlaying.isFavorite != starred) {
+                            notifyZoneSnapshot(mac, nextNp, cur.maxVol)
+                        }
+                        cur.copy(nowPlaying = nextNp)
+                    } else {
+                        cur
+                    }
+                }
+            } finally {
+                if (pocketStarCheckInFlightUuid == epUuid) {
+                    pocketStarCheckInFlightUuid = ""
+                }
+            }
+        }
+    }
+
     private fun enrichSnapshotLocalMetadata(mac: String, snap: NowPlayingState): NowPlayingState {
+        val stamp = LyrionRpcClient.latestMediaSessionFavoriteStamp
+        if (stamp != null && stamp.seq > lastAppliedMediaSessionFavSeq) {
+            lastAppliedMediaSessionFavSeq = stamp.seq
+            if (stamp.isPocket) {
+                lastPocketStarCheckedUuid = stamp.key
+                lastPocketStarCheckedState = stamp.isFavorite
+                if (stamp.podcastUuid.isNotBlank()) {
+                    pocketPodcastUuidByEpisodeUuid[stamp.key] = stamp.podcastUuid
+                }
+            } else {
+                lastFavoriteCheckedUrl = stamp.key
+                lastFavoriteCheckedState = stamp.isFavorite
+            }
+        }
+
         val cleanMac = mac.trim().lowercase()
         val playersByMac = uiState.players.associateBy { it.id.trim().lowercase() }
         val partnerNames = snap.syncedMacs
@@ -5006,15 +5648,54 @@ class RoonController(
         } else {
             null
         }
-        val favState = if (snap.trackUrl.isNotBlank() && snap.trackUrl == lastFavoriteCheckedUrl) {
-            lastFavoriteCheckedState
+
+        val resolvedPocketPodcastUuid = if (snap.source == "pocket") {
+            resolveActivePocketPodcastUuid(snap)
         } else {
-            snap.isFavorite
+            snap.podcastUuid
+        }
+
+        val favState = if (snap.source == "pocket") {
+            val epUuid = snap.pocketEpisodeUuid.trim()
+            when {
+                epUuid.isEmpty() -> false
+                epUuid == lastPocketStarCheckedUuid -> lastPocketStarCheckedState
+                else -> {
+                    val cached = lookupCachedPocketStarred(epUuid)
+                    if (cached != null) {
+                        lastPocketStarCheckedUuid = epUuid
+                        lastPocketStarCheckedState = cached
+                        cached
+                    } else {
+                        schedulePocketStarCheckIfNeeded(mac, snap)
+                        if (uiState.nowPlaying.pocketEpisodeUuid.trim() == epUuid) {
+                            uiState.nowPlaying.isFavorite
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+        } else {
+            val cleanUrl = snap.trackUrl.trim()
+            when {
+                cleanUrl.isEmpty() -> false
+                cleanUrl == lastFavoriteCheckedUrl -> lastFavoriteCheckedState
+                else -> {
+                    scheduleFavoriteCheckIfNeeded(mac, cleanUrl)
+                    if (uiState.nowPlaying.trackUrl.trim() == cleanUrl) {
+                        uiState.nowPlaying.isFavorite
+                    } else {
+                        false
+                    }
+                }
+            }
         }
 
         return snap.copy(
             syncedPlayerNames = partnerNames,
             isFavorite = favState,
+            podcastUuid = resolvedPocketPodcastUuid,
             epgShowTitle = snap.epgShowTitle.ifBlank { nrkMatch?.currentProgram.orEmpty() },
             epgTimeRange = snap.epgTimeRange.ifBlank { nrkMatch?.currentTimeRange.orEmpty() },
             sleepSecondsRemaining = snap.sleepRemainingSec

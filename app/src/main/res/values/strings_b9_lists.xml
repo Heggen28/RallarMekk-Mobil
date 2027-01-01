@@ -14,6 +14,11 @@
     <string name="b9_lists_action_go_to_channel">Channel EPG &amp; podcasts</string>
     <string name="b9_lists_action_music_info">Music Information</string>
     <string name="b9_lists_action_details">Details</string>
+    <string name="b9_lists_action_add_to_favorites">Add to Favorites</string>
+    <string name="b9_lists_action_remove_from_favorites">Remove from Favorites</string>
+    <string name="b9_lists_action_play_short">Play</string>
+    <string name="b9_lists_action_mix">Mix</string>
+    <string name="b9_lists_action_open_in_service">Open in %1$s</string>
 
     <!-- MusicTab -->
     <string name="b9_lists_music_pill_albums">Albums</string>
@@ -30,12 +35,15 @@
     <string name="b9_lists_nrk_epg_hint">Tap row for EPG &amp; podcasts</string>
     <string name="b9_lists_nrk_playing_now">Playing now</string>
     <string name="b9_lists_nrk_select_series_hint">Select a podcast or program to browse episodes.</string>
+    <string name="b9_lists_nrk_live_card_title">NRK Radio Live</string>
+    <string name="b9_lists_nrk_on_air_now">On air now: %1$s</string>
 
     <!-- StorytelTab -->
     <string name="b9_lists_storytel_book_details">Audiobook details</string>
     <string name="b9_lists_storytel_open_chapters">Open chapters</string>
     <string name="b9_lists_storytel_select_book_hint">Select an audiobook from your shelf to view details.</string>
     <string name="b9_lists_storytel_progress_pct">%1$d%% listened</string>
+    <string name="b9_lists_storytel_more_by_author">More by %1$s</string>
 
     <!-- PocketTab -->
     <string name="b9_lists_pocket_more_library">More</string>

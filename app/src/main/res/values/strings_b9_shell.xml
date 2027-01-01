@@ -24,7 +24,13 @@
     <string name="b9_shell_cd_queue">Queue</string>
     <string name="b9_shell_cd_signal_path">Signal path</string>
     <string name="b9_shell_cd_volume">Volume</string>
+    <string name="b9_shell_cd_shuffle">Shuffle</string>
+    <string name="b9_shell_cd_repeat">Repeat</string>
+    <string name="b9_shell_cd_back">Back</string>
     <string name="b9_shell_live_badge">LIVE</string>
+    <string name="b9_shell_source_nrk_radio">NRK Radio</string>
+    <string name="b9_shell_source_library">Library</string>
+    <string name="b9_shell_source_radio_paradise">Radio Paradise</string>
 
     <!-- Compose setup & settings sheets (MainActivity) -->
     <string name="b9_shell_settings_title">Settings &amp; Setup</string>

@@ -2,6 +2,11 @@
 
 package no.trm.mobil.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -20,9 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -43,6 +50,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,21 +58,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import no.trm.mobil.R
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.QueueMode
 
+internal val RoonContextSheetBg = Color(0xFF16181E)
+
 /**
- * Filter pill descriptor used by [RoonCompactFilterBar].
+ * Filter item descriptor used by [RoonCompactFilterBar].
+ * When [showDot] is true, renders a subtle colored accent dot before the text trigger
+ * (e.g. "• TIDAL", "• Spotify", "• YouTube Music") instead of a plain text tab.
  */
 data class RoonFilterPill(
     val id: String,
@@ -72,6 +88,7 @@ data class RoonFilterPill(
     val selected: Boolean,
     val accentColor: Color = RoonColors.Accent,
     val icon: ImageVector? = null,
+    val showDot: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -87,8 +104,38 @@ data class RoonContextMenuAction(
 )
 
 /**
- * Borderless Roon/TIDAL-style track row with track number or gold active equalizer,
- * crisp typography, optional format badge, duration, and overflow context trigger.
+ * Gapless thin editorial progress line used beneath NRK live channels, audiobooks, and podcast rows.
+ */
+@Composable
+internal fun RoonEditorialProgressBar(
+    progress: Float,
+    color: Color,
+    modifier: Modifier = Modifier,
+    trackColor: Color = Color(0xFF232730),
+    height: Dp = 3.dp
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(99.dp))
+            .background(trackColor)
+    ) {
+        if (clamped > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(clamped)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+/**
+ * Crisp borderless editorial track row on matte graphite with "1." numbering or warm gold
+ * active equalizer bars, subtle "FLAC 24/96" micro-label, duration, and whisper-quiet 0.5.dp hairline.
  */
 @Composable
 fun RoonTrackRow(
@@ -109,12 +156,17 @@ fun RoonTrackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (isPlaying) accentColor.copy(alpha = 0.08f) else Color.Transparent)
+                .background(if (isPlaying) accentColor.copy(alpha = 0.04f) else Color.Transparent)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = { onMoreClick?.invoke() }
                 )
-                .padding(start = 16.dp, end = if (onMoreClick != null) 4.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+                .padding(
+                    start = 16.dp,
+                    end = if (onMoreClick != null) 4.dp else 16.dp,
+                    top = 11.dp,
+                    bottom = 11.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (imagePath != null) {
@@ -123,21 +175,21 @@ fun RoonTrackRow(
                         imagePath = imagePath,
                         fallbackText = title.take(3),
                         modifier = Modifier.size(44.dp),
-                        cornerRadiusDp = 5
+                        cornerRadiusDp = 6
                     )
                     if (isPlaying) {
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color(0xAA0E1014)),
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xAA0D0E11)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = TrmIcons.GraphicEq,
                                 contentDescription = stringResource(R.string.b9_lists_cd_now_playing),
                                 tint = RoonColors.RoonGold,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -153,14 +205,15 @@ fun RoonTrackRow(
                             imageVector = TrmIcons.GraphicEq,
                             contentDescription = stringResource(R.string.b9_lists_cd_now_playing),
                             tint = RoonColors.RoonGold,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     } else if (trackNumber != null && trackNumber > 0) {
                         Text(
-                            text = trackNumber.toString(),
-                            color = RoonColors.TextMuted,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
+                            text = "${trackNumber}.",
+                            color = RoonColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1
                         )
                     }
                 }
@@ -170,13 +223,13 @@ fun RoonTrackRow(
                 Text(
                     text = title,
                     color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 14.5.sp,
+                    fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle.isNotBlank() || formatBadge.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(3.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -192,13 +245,21 @@ fun RoonTrackRow(
                             )
                         }
                         if (formatBadge.isNotBlank()) {
-                            Text(
-                                text = formatBadge,
-                                color = RoonColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(RoonColors.SurfaceElevated)
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = formatBadge,
+                                    color = RoonColors.TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.2.sp,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -208,38 +269,39 @@ fun RoonTrackRow(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = LyrionFormatters.formatHms(durationSec),
-                    color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextMuted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
+                    color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal
                 )
             }
 
             if (onMoreClick != null) {
                 IconButton(
                     onClick = onMoreClick,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.b9_lists_cd_more_options),
-                        tint = RoonColors.TextMuted,
-                        modifier = Modifier.size(18.dp)
+                        tint = RoonColors.TextMuted.copy(alpha = 0.8f),
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
         }
         if (showDivider) {
             HorizontalDivider(
-                color = RoonColors.Hairline.copy(alpha = 0.55f),
+                color = RoonColors.Hairline.copy(alpha = 0.5f),
                 thickness = 0.5.dp,
-                modifier = Modifier.padding(start = if (imagePath != null) 72.dp else 46.dp, end = 16.dp)
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
     }
 }
 
 /**
- * Unified dark ModalBottomSheet context menu for tracks, albums, episodes, and channels.
+ * Matte #16181E ModalBottomSheet context menu with 48.dp rounded cover, bold title/artist header,
+ * subtle hairline divider, and spacious left-aligned icon + label rows.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -257,14 +319,27 @@ fun RoonMediaContextSheet(
     goToSeriesLabel: String? = null,
     onGoToSeries: (() -> Unit)? = null,
     onMusicInfo: (() -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     extraActions: List<RoonContextMenuAction> = emptyList()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
-        contentColor = RoonColors.TextPrimary
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = RoonContextSheetBg,
+        contentColor = RoonColors.TextPrimary,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(RoonColors.Hairline)
+            )
+        }
     ) {
         Column(
             modifier = Modifier
@@ -275,7 +350,7 @@ fun RoonMediaContextSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (imagePath != null) {
@@ -285,13 +360,13 @@ fun RoonMediaContextSheet(
                         modifier = Modifier.size(48.dp),
                         cornerRadiusDp = 6
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(14.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
                         color = RoonColors.TextPrimary,
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -301,7 +376,7 @@ fun RoonMediaContextSheet(
                         Text(
                             text = subtitle,
                             color = RoonColors.TextSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -309,8 +384,12 @@ fun RoonMediaContextSheet(
                 }
             }
 
-            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(
+                color = RoonColors.Hairline.copy(alpha = 0.85f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(Modifier.height(6.dp))
 
             if (onPlayNow != null) {
                 ContextMenuRow(
@@ -343,16 +422,6 @@ fun RoonMediaContextSheet(
                     }
                 )
             }
-            if (onGoToAlbum != null) {
-                ContextMenuRow(
-                    icon = TrmIcons.Album,
-                    label = stringResource(R.string.b9_lists_action_go_to_album),
-                    onClick = {
-                        onDismiss()
-                        onGoToAlbum()
-                    }
-                )
-            }
             if (onGoToArtist != null) {
                 ContextMenuRow(
                     icon = TrmIcons.Person,
@@ -360,6 +429,16 @@ fun RoonMediaContextSheet(
                     onClick = {
                         onDismiss()
                         onGoToArtist()
+                    }
+                )
+            }
+            if (onGoToAlbum != null) {
+                ContextMenuRow(
+                    icon = TrmIcons.Album,
+                    label = stringResource(R.string.b9_lists_action_go_to_album),
+                    onClick = {
+                        onDismiss()
+                        onGoToAlbum()
                     }
                 )
             }
@@ -377,10 +456,23 @@ fun RoonMediaContextSheet(
                 ContextMenuRow(
                     icon = TrmIcons.InfoOutline,
                     label = stringResource(R.string.b9_lists_action_music_info),
-                    tint = RoonColors.RoonGold,
                     onClick = {
                         onDismiss()
                         onMusicInfo()
+                    }
+                )
+            }
+            if (onToggleFavorite != null) {
+                ContextMenuRow(
+                    icon = if (isFavorite) TrmIcons.Favorite else TrmIcons.FavoriteBorder,
+                    label = stringResource(
+                        if (isFavorite) R.string.b9_lists_action_remove_from_favorites
+                        else R.string.b9_lists_action_add_to_favorites
+                    ),
+                    tint = if (isFavorite) RoonColors.RoonGold else RoonColors.TextSecondary,
+                    onClick = {
+                        onDismiss()
+                        onToggleFavorite()
                     }
                 )
             }
@@ -404,7 +496,7 @@ fun RoonMediaContextSheet(
 private fun ContextMenuRow(
     icon: ImageVector,
     label: String,
-    tint: Color = RoonColors.TextPrimary,
+    tint: Color = RoonColors.TextSecondary,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -413,7 +505,7 @@ private fun ContextMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -422,11 +514,11 @@ private fun ContextMenuRow(
             tint = resolvedTint,
             modifier = Modifier.size(20.dp)
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
             text = label,
             color = if (enabled) RoonColors.TextPrimary else RoonColors.TextMuted,
-            fontSize = 14.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -435,7 +527,9 @@ private fun ContextMenuRow(
 }
 
 /**
- * Compact 1-row filter pill strip with an inline expandable search bar so lists maximize vertical space.
+ * Sleek minimal editorial filter bar: borderless clean text tabs separated by subtle vertical
+ * hairlines ("Album | Artister"), dot-accented service triggers ("• TIDAL", "• Spotify",
+ * "• YouTube Music"), and a clean search icon that smoothly expands inline.
  */
 @Composable
 fun RoonCompactFilterBar(
@@ -450,148 +544,228 @@ fun RoonCompactFilterBar(
     trailingChip: (@Composable () -> Unit)? = null
 ) {
     var searchExpanded by remember(searchQuery.isNotEmpty()) { mutableStateOf(searchQuery.isNotEmpty()) }
+    var requestKeyboardOnExpand by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
 
-    if (searchExpanded && showSearchButton) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = {
-                    if (searchQuery.isNotEmpty()) {
-                        onSearchClear()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        AnimatedContent(
+            targetState = searchExpanded && showSearchButton,
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+            label = "roonEditorialFilterSearch"
+        ) { expanded ->
+            if (expanded) {
+                LaunchedEffect(requestKeyboardOnExpand) {
+                    if (requestKeyboardOnExpand) {
+                        runCatching { focusRequester.requestFocus() }
+                        requestKeyboardOnExpand = false
                     }
-                    searchExpanded = false
-                },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.b9_lists_cd_close_search),
-                    tint = RoonColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text(
-                        text = searchPlaceholder,
-                        fontSize = 13.sp,
-                        color = RoonColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = onSearchClear) {
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (searchQuery.isNotEmpty()) {
+                                onSearchClear()
+                            }
+                            requestKeyboardOnExpand = false
+                            searchExpanded = false
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.b9_lists_cd_close_search),
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(RoonColors.Surface)
+                            .border(0.5.dp, RoonColors.Hairline, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = if (accentColor == RoonColors.Accent) RoonColors.RoonGold else accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = searchPlaceholder,
+                                    color = RoonColors.TextMuted,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Normal
+                                ),
+                                cursorBrush = SolidColor(
+                                    if (accentColor == RoonColors.Accent) RoonColors.RoonGold else accentColor
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = onSearchClear,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.tabs_cd_clear),
+                                    tint = RoonColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        itemsIndexed(pills, key = { _, p -> p.id }) { index, pill ->
+                            if (index > 0) {
+                                val prev = pills[index - 1]
+                                if (!pill.showDot && !prev.showDot) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp)
+                                            .width(1.dp)
+                                            .height(12.dp)
+                                            .background(RoonColors.Hairline)
+                                    )
+                                } else {
+                                    Spacer(Modifier.width(14.dp))
+                                }
+                            }
+                            val isGoldNeutral = pill.accentColor == RoonColors.Accent ||
+                                pill.accentColor == RoonColors.RoonGold
+                            val fgColor = when {
+                                pill.selected && pill.showDot -> RoonColors.TextPrimary
+                                pill.selected && isGoldNeutral -> RoonColors.RoonGold
+                                pill.selected -> RoonColors.TextPrimary
+                                pill.showDot -> RoonColors.TextSecondary
+                                else -> RoonColors.TextSecondary.copy(alpha = 0.82f)
+                            }
+                            val showBottomBar = pill.selected && (!isGoldNeutral || pill.showDot)
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = pill.onClick)
+                                    .padding(horizontal = 2.dp, vertical = 7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (pill.showDot) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (pill.selected) pill.accentColor
+                                                    else pill.accentColor.copy(alpha = 0.78f)
+                                                )
+                                        )
+                                    } else if (pill.icon != null) {
+                                        Icon(
+                                            imageVector = pill.icon,
+                                            contentDescription = null,
+                                            tint = if (pill.selected) pill.accentColor else RoonColors.TextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = pill.label,
+                                        color = fgColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (pill.selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (showBottomBar) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height(1.5.dp)
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(pill.accentColor)
+                                    )
+                                }
+                            }
+                        }
+                        if (trailingChip != null) {
+                            item(key = "trailing_chip") {
+                                trailingChip()
+                            }
+                        }
+                    }
+                    if (showSearchButton) {
+                        IconButton(
+                            onClick = {
+                                requestKeyboardOnExpand = true
+                                searchExpanded = true
+                            },
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(34.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.tabs_cd_clear),
+                                imageVector = Icons.Default.Search,
+                                contentDescription = stringResource(R.string.b9_lists_cd_search),
                                 tint = RoonColors.TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = RoonColors.Surface,
-                    unfocusedContainerColor = RoonColors.Surface,
-                    focusedBorderColor = accentColor,
-                    unfocusedBorderColor = RoonColors.Hairline,
-                    focusedTextColor = RoonColors.TextPrimary,
-                    unfocusedTextColor = RoonColors.TextPrimary
-                ),
-                shape = RoundedCornerShape(10.dp)
-            )
-        }
-    } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(pills, key = { it.id }) { pill ->
-                    val bgColor = if (pill.selected) pill.accentColor else RoonColors.Surface
-                    val borderColor = if (pill.selected) pill.accentColor else RoonColors.Hairline
-                    val fgColor = if (pill.selected) Color(0xFF0E1014) else RoonColors.TextPrimary
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(bgColor)
-                            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
-                            .clickable(onClick = pill.onClick)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (pill.icon != null) {
-                            Icon(
-                                imageVector = pill.icon,
-                                contentDescription = null,
-                                tint = if (pill.selected) Color(0xFF0E1014) else pill.accentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = pill.label,
-                            color = fgColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                if (trailingChip != null) {
-                    item(key = "trailing_chip") {
-                        trailingChip()
-                    }
-                }
-            }
-            if (showSearchButton) {
-                Box(
-                    modifier = Modifier
-                        .padding(end = 12.dp)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(RoonColors.Surface)
-                        .border(1.dp, RoonColors.Hairline, CircleShape)
-                        .clickable { searchExpanded = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = stringResource(R.string.b9_lists_cd_search),
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
+        HorizontalDivider(
+            color = RoonColors.Hairline.copy(alpha = 0.6f),
+            thickness = 0.5.dp
+        )
     }
 }
 
@@ -655,10 +829,14 @@ internal fun ServiceSearchBar(
  */
 @Composable
 internal fun QueueMenu(expanded: Boolean, onDismiss: () -> Unit, onPick: (QueueMode) -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = RoonContextSheetBg
+    ) {
         for (mode in QueueMode.entries) {
             DropdownMenuItem(
-                text = { Text(stringResource(mode.labelRes)) },
+                text = { Text(stringResource(mode.labelRes), color = RoonColors.TextPrimary) },
                 onClick = {
                     onDismiss()
                     onPick(mode)

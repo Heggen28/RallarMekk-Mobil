@@ -23,6 +23,38 @@
     <string name="b9_sheets_chapters_tab">Kapitler</string>
     <string name="b9_sheets_epg_tab">Sendeskjema</string>
 
+    <!-- Nano Banana Editorial Now Playing Pills & Docks -->
+    <string name="b9_sheets_signal_path_short">Signalsti</string>
+    <string name="b9_sheets_format_and_signal_path">%1$s · Signalsti</string>
+    <string name="b9_sheets_zone_and_volume">%1$s · %2$d%%</string>
+    <string name="b9_sheets_volume_and_zone">%1$d%% · %2$s</string>
+    <string name="b9_sheets_queue_index_total">Kø · %1$d/%2$d</string>
+    <string name="b9_sheets_queue_count_short">Kø · %1$d</string>
+    <string name="b9_sheets_source_pocket">Pocket Casts</string>
+    <string name="b9_sheets_source_storytel">Storytel</string>
+    <string name="b9_sheets_source_nrk_podcast">NRK Podkast</string>
+    <string name="b9_sheets_source_nrk_live">NRK Direkte</string>
+    <string name="b9_sheets_chapter_short">Kap. %1$d</string>
+    <string name="b9_sheets_dock_chapters">Kapitler</string>
+    <string name="b9_sheets_dock_notes">Omtale</string>
+    <string name="b9_sheets_dock_series">Serie</string>
+    <string name="b9_sheets_dock_sleep">Sovetimer</string>
+    <string name="b9_sheets_dock_star">Stjerne</string>
+    <string name="b9_sheets_action_play_next">Spill neste</string>
+    <string name="b9_sheets_action_add_queue">Legg i kø</string>
+    <string name="b9_sheets_action_done">Ferdig</string>
+    <string name="b9_sheets_nrk_live_pill">DIREKTE</string>
+    <string name="b9_sheets_nrk_minus_3h">-3t</string>
+    <string name="b9_sheets_nrk_now">Nå</string>
+    <string name="b9_sheets_nrk_program_info">Programinfo</string>
+    <string name="b9_sheets_nrk_switch_channel">Bytt kanal</string>
+    <string name="b9_sheets_nrk_radio_live_header">NRK Radio Live</string>
+    <string name="b9_sheets_nrk_on_air_now">På lufta nå: %1$s</string>
+    <string name="b9_sheets_tablet_queue_title">Spillekø</string>
+    <string name="b9_sheets_tablet_queue_up_next">(Neste i køen)</string>
+    <string name="b9_sheets_expand_now_playing">Utvid Spiller nå</string>
+    <string name="b9_sheets_fine_scrub_ruler">Tidslinjal for finspoling</string>
+
     <!-- Editable Queue -->
     <string name="b9_sheets_clear_queue">Tøm kø</string>
     <string name="b9_sheets_move_up">Flytt opp</string>

@@ -12,8 +12,10 @@ import no.trm.mobil.player.AutoCustomAction
 import no.trm.mobil.player.AutoCustomLayoutResolver
 import no.trm.mobil.player.AutoLayoutMode
 import no.trm.mobil.player.AutoMenuCodec
+import no.trm.mobil.player.AutoTileArtworkGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -244,5 +246,83 @@ class Beta9UiAndAutoTest {
         assertTrue(LyrionRpcClient.parseNrkEpgJson("{not-json").isEmpty())
         assertTrue(LyrionRpcClient.parseNrkEpgScheduleJson("").isEmpty())
         assertTrue(LyrionRpcClient.parseNrkEpgScheduleJson("invalid").isEmpty())
+    }
+
+    @Test
+    fun parseNrkPsapiEpgArrayFormatResolvesCurrentNextProgressAndSchedule() {
+        val psapiEpgArrayJson = """
+            [
+              {
+                "channel": {
+                  "id": "p2",
+                  "title": "NRK P2"
+                },
+                "entries": [
+                  {
+                    "title": "NRK Nyheter 00:00",
+                    "description": "Siste nytt fra NRK",
+                    "plannedStart": "/Date(1798758000000+0100)/",
+                    "duration": "PT3M"
+                  },
+                  {
+                    "title": "Gamle greier",
+                    "description": "Arkivgull og kulturhistorie",
+                    "plannedStart": "/Date(1798758180000+0100)/",
+                    "duration": "PT57M"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        // Midpoint of first 3-minute programme (1798758000000 + 90_000 ms)
+        val firstSlotMidMs = 1798758090000L
+        val liveFirst = LyrionRpcClient.parseNrkEpgJson(psapiEpgArrayJson, nowEpochMs = firstSlotMidMs)["p2"]
+        assertNotNull("Expected p2 live EPG entry", liveFirst)
+        assertEquals("NRK Nyheter 00:00", liveFirst?.currentProgram)
+        assertEquals("Gamle greier", liveFirst?.nextProgram)
+        assertEquals("Siste nytt fra NRK", liveFirst?.currentDescription)
+        assertEquals("00:00–00:03", liveFirst?.currentTimeRange)
+        val firstProgress = liveFirst?.programProgress ?: 0f
+        assertTrue("Expected programProgress strictly inside (0f..1f), was $firstProgress", firstProgress > 0f && firstProgress < 1f)
+        assertEquals(0.5f, firstProgress, 0.01f)
+
+        val scheduleFirst = LyrionRpcClient.parseNrkEpgScheduleJson(psapiEpgArrayJson, nowEpochMs = firstSlotMidMs)
+        assertEquals(2, scheduleFirst.size)
+        assertEquals("NRK Nyheter 00:00", scheduleFirst[0].title)
+        assertTrue(scheduleFirst[0].isCurrent)
+        assertEquals("00:00", scheduleFirst[0].startLabel)
+        assertEquals("00:03", scheduleFirst[0].endLabel)
+        assertEquals("Gamle greier", scheduleFirst[1].title)
+        assertFalse(scheduleFirst[1].isCurrent)
+        assertEquals("00:03", scheduleFirst[1].startLabel)
+        assertEquals("01:00", scheduleFirst[1].endLabel)
+
+        // Midpoint of second 57-minute programme (1798758180000 + 1_710_000 ms)
+        val secondSlotMidMs = 1798759890000L
+        val liveSecond = LyrionRpcClient.parseNrkEpgJson(psapiEpgArrayJson, nowEpochMs = secondSlotMidMs)["p2"]
+        assertNotNull("Expected p2 live EPG entry in second slot", liveSecond)
+        assertEquals("Gamle greier", liveSecond?.currentProgram)
+        assertEquals("", liveSecond?.nextProgram)
+        assertEquals("00:03–01:00", liveSecond?.currentTimeRange)
+        val secondProgress = liveSecond?.programProgress ?: 0f
+        assertTrue("Expected second slot programProgress strictly inside (0f..1f), was $secondProgress", secondProgress > 0f && secondProgress < 1f)
+        assertEquals(0.5f, secondProgress, 0.01f)
+
+        val scheduleSecond = LyrionRpcClient.parseNrkEpgScheduleJson(psapiEpgArrayJson, nowEpochMs = secondSlotMidMs)
+        assertEquals(2, scheduleSecond.size)
+        assertFalse(scheduleSecond[0].isCurrent)
+        assertTrue(scheduleSecond[1].isCurrent)
+        assertEquals("00:03", scheduleSecond[1].startLabel)
+        assertEquals("01:00", scheduleSecond[1].endLabel)
+
+        // Canonical NRK EPG channel mapping and Android Auto tile slug resolution
+        assertEquals("p1", LyrionRpcClient.canonicalNrkEpgChannelId("p1_ostlandssendingen"))
+        assertEquals("super", LyrionRpcClient.canonicalNrkEpgChannelId("radio_super"))
+        assertEquals("folkemusikk", LyrionRpcClient.canonicalNrkEpgChannelId("folk"))
+        assertEquals("nrk_p2", AutoTileArtworkGenerator.slugForNrkChannel("p2"))
+        assertEquals("nrk_alltid_nyheter", AutoTileArtworkGenerator.slugForNrkChannel("alltid_nyheter"))
+        assertEquals("nrk_folk", AutoTileArtworkGenerator.slugForNrkChannel("folkemusikk"))
+        assertEquals("nrk_super", AutoTileArtworkGenerator.slugForNrkChannel("radio_super"))
     }
 }

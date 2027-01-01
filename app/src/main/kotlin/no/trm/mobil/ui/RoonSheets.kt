@@ -2,9 +2,11 @@ package no.trm.mobil.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,30 +57,43 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.BoardTile
+import no.trm.mobil.lyrion.ChapterItem
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.LyrionPlayer
 import no.trm.mobil.lyrion.MusicInfoBundle
@@ -90,6 +105,20 @@ import no.trm.mobil.lyrion.OpmlItem
 import no.trm.mobil.lyrion.SignalPathNode
 import no.trm.mobil.player.PhonePlayerPhase
 import no.trm.mobil.player.PhonePlayerStatus
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private val MatteSheetColor = Color(0xFF15171C)
+private val MatteCardColor = Color(0xFF191C23)
+private val TabletPaneBgColor = Color(0xFF121419)
+private val DarkOnGoldColor = Color(0xFF111215)
+
+/**
+ * Latest mounted controller reference so sheets invoked with legacy 3-arg or 7-arg signatures
+ * from RoonMainScreen can still invoke interactive Pocket Casts, chapter seek, and NRK switcher actions.
+ */
+private var latestActiveController: RoonController? = null
 
 /**
  * Compatibility alias for callers referencing Beta 9's responsive Now Playing sheet name.
@@ -119,6 +148,10 @@ fun RoonNowPlayingScreen(
     controller: RoonController,
     deviceLayout: TrmDeviceLayout = TrmDeviceLayout.PHONE_PORTRAIT
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     BackHandler {
         controller.setNowPlayingOpen(false)
     }
@@ -129,151 +162,63 @@ fun RoonNowPlayingScreen(
     val isPlayingNow = np.mode == "play" || (isPhoneZone && phonePlayerStatus.phase == PhonePlayerPhase.PLAYING)
     val isSpokenWord = LyrionFormatters.isSpokenWordSource(np.source)
     val isRadio = np.isLive || np.source == "nrk_live"
+    val zoneName = resolveActiveZoneName(ui = ui, phonePlayerStatus = phonePlayerStatus, isPhoneZone = isPhoneZone)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = RoonColors.Background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            NowPlayingTopBar(
-                ui = ui,
-                tunnelState = tunnelState,
-                phonePlayerStatus = phonePlayerStatus,
-                isPhoneZone = isPhoneZone,
-                controller = controller
-            )
+        when (deviceLayout) {
+            TrmDeviceLayout.PHONE_LANDSCAPE -> {
+                NowPlayingPhoneLandscapeLayout(
+                    ui = ui,
+                    tunnelState = tunnelState,
+                    isPhoneZone = isPhoneZone,
+                    zoneName = zoneName,
+                    isPlayingNow = isPlayingNow,
+                    isRadio = isRadio,
+                    isSpokenWord = isSpokenWord,
+                    controller = controller
+                )
+            }
 
-            when (deviceLayout) {
-                TrmDeviceLayout.PHONE_LANDSCAPE -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(0.42f)
-                                .fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            LyrionArtwork(
-                                imagePath = np.artworkPath,
-                                fallbackImagePath = np.fallbackArtworkPath,
-                                fallbackText = np.badge,
-                                modifier = Modifier
-                                    .widthIn(max = 260.dp)
-                                    .fillMaxWidth(0.92f)
-                                    .aspectRatio(1f),
-                                cornerRadiusDp = 10
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            SignalPathPill(
-                                np = np,
-                                isSpokenWord = isSpokenWord,
-                                tunnelState = tunnelState,
-                                onClick = { controller.setSignalPathOpen(true) }
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(0.58f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            NowPlayingMetadataBlock(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            UndoSeekBanner(ui = ui, controller = controller)
-                            Spacer(Modifier.height(12.dp))
-                            NowPlayingTransportSection(
-                                ui = ui,
-                                isPlayingNow = isPlayingNow,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            NowPlayingSourceToolbar(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                        }
-                    }
-                }
-
-                TrmDeviceLayout.TABLET_LANDSCAPE -> {
+            TrmDeviceLayout.TABLET_LANDSCAPE -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    NowPlayingTopBar(
+                        ui = ui,
+                        tunnelState = tunnelState,
+                        isRadio = isRadio,
+                        isSpokenWord = isSpokenWord,
+                        controller = controller
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 24.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .weight(0.52f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            LyrionArtwork(
-                                imagePath = np.artworkPath,
-                                fallbackImagePath = np.fallbackArtworkPath,
-                                fallbackText = np.badge,
-                                modifier = Modifier
-                                    .widthIn(max = 320.dp)
-                                    .fillMaxWidth(0.76f)
-                                    .aspectRatio(1f),
-                                cornerRadiusDp = 12
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            NowPlayingMetadataBlock(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            SignalPathPill(
-                                np = np,
-                                isSpokenWord = isSpokenWord,
-                                tunnelState = tunnelState,
-                                onClick = { controller.setSignalPathOpen(true) }
-                            )
-                            UndoSeekBanner(ui = ui, controller = controller)
-                            Spacer(Modifier.height(14.dp))
-                            NowPlayingTransportSection(
+                            NowPlayingPortraitContent(
                                 ui = ui,
+                                isPhoneZone = isPhoneZone,
+                                zoneName = zoneName,
                                 isPlayingNow = isPlayingNow,
                                 isRadio = isRadio,
                                 isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            NowPlayingSourceToolbar(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
+                                isTablet = true,
                                 controller = controller
                             )
                         }
-
-                        // Right pane: interactive Queue or Chapters/EPG side panel
                         NowPlayingTabletSidePane(
                             ui = ui,
                             isRadio = isRadio,
@@ -285,67 +230,400 @@ fun RoonNowPlayingScreen(
                         )
                     }
                 }
+            }
 
-                TrmDeviceLayout.PHONE_PORTRAIT, TrmDeviceLayout.TABLET_PORTRAIT -> {
-                    val maxContentWidth = if (deviceLayout == TrmDeviceLayout.TABLET_PORTRAIT) 560.dp else 460.dp
+            TrmDeviceLayout.PHONE_PORTRAIT, TrmDeviceLayout.TABLET_PORTRAIT -> {
+                val maxContentWidth = if (deviceLayout == TrmDeviceLayout.TABLET_PORTRAIT) 540.dp else 460.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    NowPlayingTopBar(
+                        ui = ui,
+                        tunnelState = tunnelState,
+                        isRadio = isRadio,
+                        isSpokenWord = isSpokenWord,
+                        controller = controller
+                    )
                     Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
+                        modifier = Modifier
+                            .widthIn(max = maxContentWidth)
+                            .weight(1f)
+                            .fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = maxContentWidth)
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Spacer(Modifier.height(8.dp))
-                            LyrionArtwork(
-                                imagePath = np.artworkPath,
-                                fallbackImagePath = np.fallbackArtworkPath,
-                                fallbackText = np.badge,
-                                modifier = Modifier
-                                    .widthIn(max = if (deviceLayout.isTablet) 360.dp else 300.dp)
-                                    .fillMaxWidth(0.82f)
-                                    .aspectRatio(1f),
-                                cornerRadiusDp = 10
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            NowPlayingMetadataBlock(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            SignalPathPill(
-                                np = np,
-                                isSpokenWord = isSpokenWord,
-                                tunnelState = tunnelState,
-                                onClick = { controller.setSignalPathOpen(true) }
-                            )
-                            UndoSeekBanner(ui = ui, controller = controller)
-                            Spacer(Modifier.height(16.dp))
-                            NowPlayingTransportSection(
-                                ui = ui,
-                                isPlayingNow = isPlayingNow,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            NowPlayingSourceToolbar(
-                                np = np,
-                                isRadio = isRadio,
-                                isSpokenWord = isSpokenWord,
-                                controller = controller
-                            )
-                            Spacer(Modifier.height(12.dp))
-                        }
+                        NowPlayingPortraitContent(
+                            ui = ui,
+                            isPhoneZone = isPhoneZone,
+                            zoneName = zoneName,
+                            isPlayingNow = isPlayingNow,
+                            isRadio = isRadio,
+                            isSpokenWord = isSpokenWord,
+                            isTablet = deviceLayout.isTablet,
+                            controller = controller
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Persistent embedded right-hand Now Playing & Play Queue panel for TABLET_LANDSCAPE.
+ */
+@Composable
+fun RoonTabletEmbeddedNowPlayingPane(
+    ui: RoonUiState,
+    tunnelState: TunnelState,
+    phonePlayerStatus: PhonePlayerStatus,
+    controller: RoonController,
+    modifier: Modifier = Modifier
+) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
+    val np = ui.nowPlaying
+    val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
+        ui.selectedMac.equals(phonePlayerStatus.virtualMac, ignoreCase = true)
+    val isPlayingNow = np.mode == "play" || (isPhoneZone && phonePlayerStatus.phase == PhonePlayerPhase.PLAYING)
+    val isSpokenWord = LyrionFormatters.isSpokenWordSource(np.source)
+    val isRadio = np.isLive || np.source == "nrk_live"
+    val hasTrack = np.mode != "stop" || !NowPlayingState.isIdleTitle(np.title)
+    val connected = tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh
+
+    val displayTitle = when {
+        np.isLiveRadioSong && np.liveSongTitle.isNotBlank() -> np.liveSongTitle
+        NowPlayingState.isIdleTitle(np.title) -> stringResource(R.string.models_nothing_playing)
+        else -> np.title
+    }
+    val displayArtist = when {
+        np.isLiveRadioSong && np.liveSongArtist.isNotBlank() -> np.liveSongArtist
+        isRadio -> listOfNotNull(
+            np.channelName.takeIf { it.isNotBlank() },
+            np.epgShowTitle.takeIf { it.isNotBlank() }
+        ).joinToString(" · ").ifBlank { np.subtitle.ifBlank { np.badge } }
+        isSpokenWord -> np.podcastTitle.ifBlank { np.artist.ifBlank { np.subtitle } }
+        else -> np.artist.ifBlank { np.subtitle }
+    }
+    val compactFormat = formatCompactHiFiLabel(np)
+    val glowColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
+
+    var showChaptersMode by remember(np.chapters.size) { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .background(TabletPaneBgColor)
+    ) {
+        // Panel header: "Spiller nå" + More (⋯) + Expand full-screen icon
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.sheets_now_playing),
+                color = RoonColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { controller.openNowPlayingMoreSheet() },
+                modifier = Modifier.size(34.dp)
+            ) {
+                HorizontalMoreDotsIcon(
+                    tint = RoonColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = { controller.setNowPlayingOpen(true) },
+                modifier = Modifier.size(34.dp)
+            ) {
+                ExpandFullScreenIcon(
+                    tint = RoonColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                    contentDescription = stringResource(R.string.b9_sheets_expand_now_playing)
+                )
+            }
+        }
+
+        HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+
+        // Compact horizontal Now Playing card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AmbientGlowArtwork(
+                imagePath = np.artworkPath,
+                fallbackImagePath = np.fallbackArtworkPath,
+                fallbackText = np.badge,
+                glowColor = glowColor,
+                cornerRadiusDp = 10,
+                glowAlpha = 0.20f,
+                modifier = Modifier
+                    .size(92.dp)
+                    .clickable { controller.setNowPlayingOpen(true) }
+            )
+
+            Spacer(Modifier.width(16.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = displayTitle,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 20.sp,
+                    lineHeight = 25.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
+                )
+
+                if (displayArtist.isNotBlank()) {
+                    Text(
+                        text = displayArtist,
+                        color = if (np.isLiveRadioSong || !isRadio) RoonColors.TextSecondary else RoonColors.NrkBlue,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingArtistClick() } else Modifier)
+                    )
+                }
+
+                // Compact Hi-Fi format / Signal Path pill
+                Row(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatteCardColor)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(6.dp))
+                        .clickable { controller.setSignalPathOpen(true) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (connected) RoonColors.RoonGold else RoonColors.TextMuted)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = compactFormat,
+                        color = RoonColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
+                // Inline transport row: ⏮ [40.dp GOLD ⏸/▶] ⏭   🔁 ☰
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            when {
+                                isRadio -> controller.seekLiveLag((np.lagSec + 30).coerceAtMost(10_590))
+                                isSpokenWord -> controller.jumpChapterDelta(-1)
+                                else -> controller.skipTrack(-1)
+                            }
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = TrmIcons.SkipPrevious,
+                            contentDescription = stringResource(R.string.sheets_previous),
+                            tint = RoonColors.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(RoonColors.RoonGold)
+                            .clickable { controller.togglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlayingNow) {
+                                stringResource(R.string.sheets_pause)
+                            } else {
+                                stringResource(R.string.sheets_play)
+                            },
+                            tint = DarkOnGoldColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    IconButton(
+                        onClick = {
+                            when {
+                                isRadio -> controller.seekLiveLag((np.lagSec - 30).coerceAtLeast(0))
+                                isSpokenWord -> controller.jumpChapterDelta(1)
+                                else -> controller.skipTrack(1)
+                            }
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = TrmIcons.SkipNext,
+                            contentDescription = stringResource(R.string.sheets_next),
+                            tint = RoonColors.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    if (!isRadio && !isSpokenWord) {
+                        IconButton(
+                            onClick = { controller.toggleRepeat() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (np.repeatMode == 1) TrmIcons.RepeatOne else TrmIcons.Repeat,
+                                contentDescription = stringResource(R.string.b9_sheets_repeat),
+                                tint = if (np.repeatMode != 0) RoonColors.RoonGold else RoonColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (np.chapters.isNotEmpty() && isSpokenWord) {
+                                showChaptersMode = !showChaptersMode
+                            } else {
+                                controller.setQueueSheetOpen(true)
+                            }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showChaptersMode) TrmIcons.MenuBook else TrmIcons.QueueMusic,
+                            contentDescription = stringResource(R.string.b9_sheets_queue_tab),
+                            tint = RoonColors.RoonGold,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+
+        // Queue / Chapters section header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showChaptersMode && np.chapters.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.b9_sheets_chapters_tab),
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.b9_sheets_tablet_queue_title),
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.b9_sheets_tablet_queue_up_next),
+                    color = RoonColors.TextMuted,
+                    fontSize = 13.sp
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (np.chapters.isNotEmpty()) {
+                Text(
+                    text = if (showChaptersMode) {
+                        stringResource(R.string.b9_sheets_queue_tab)
+                    } else {
+                        stringResource(R.string.b9_sheets_chapters_tab)
+                    },
+                    color = RoonColors.RoonGold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showChaptersMode = !showChaptersMode }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+
+            if (!showChaptersMode && np.queueTracks.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.b9_sheets_clear_queue),
+                    color = RoonColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { controller.clearQueue() }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        if (showChaptersMode && np.chapters.isNotEmpty()) {
+            InlineChaptersList(
+                chapters = np.chapters,
+                posSec = np.posSec,
+                durationSec = np.durationSec,
+                accentColor = RoonColors.RoonGold,
+                onSeekChapter = { controller.seekTo(it.startSec) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 18.dp)
+            )
+        } else {
+            TabletInteractiveQueueList(
+                ui = ui,
+                controller = controller,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
         }
     }
 }
@@ -354,8 +632,8 @@ fun RoonNowPlayingScreen(
 private fun NowPlayingTopBar(
     ui: RoonUiState,
     tunnelState: TunnelState,
-    phonePlayerStatus: PhonePlayerStatus,
-    isPhoneZone: Boolean,
+    isRadio: Boolean,
+    isSpokenWord: Boolean,
     controller: RoonController
 ) {
     val np = ui.nowPlaying
@@ -372,113 +650,84 @@ private fun NowPlayingTopBar(
             Icon(
                 imageVector = Icons.Default.KeyboardArrowDown,
                 contentDescription = stringResource(R.string.sheets_close_now_playing),
-                tint = RoonColors.TextPrimary
+                tint = RoonColors.TextPrimary,
+                modifier = Modifier.size(26.dp)
             )
         }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { controller.setZoneSheetOpen(true) }
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = if (isPhoneZone) {
-                    stringResource(R.string.sheets_this_phone_upper)
-                } else {
-                    stringResource(R.string.sheets_remote_control_upper)
-                },
-                fontSize = 10.sp,
-                letterSpacing = 1.2.sp,
-                fontWeight = if (isPhoneZone) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.TextMuted
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (connected) RoonColors.SignalViolet else RoonColors.TextMuted)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = if (isPhoneZone) {
-                        phonePlayerStatus.playerName
-                    } else {
-                        ui.selectedPlayer?.name ?: stringResource(R.string.sheets_no_zone)
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = RoonColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.sheets_switch_or_transfer_zone),
-                    tint = RoonColors.TextSecondary,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-
-        // Compact Signal Path quick pill in top bar
+        // Center pill: filled colored source pill for Spoken Word; Signal Path format pill for Music & NRK Live
         Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(RoonColors.Surface)
-                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                .clickable { controller.setSignalPathOpen(true) }
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.weight(1f),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = TrmIcons.GraphicEq,
-                contentDescription = stringResource(R.string.sheets_signal_path),
-                tint = if (connected) RoonColors.SignalViolet else RoonColors.TextMuted,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-
-        Spacer(Modifier.width(4.dp))
-
-        // Sleep Timer button with active countdown badge
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (sleepSec > 0) RoonColors.SurfaceElevated else Color.Transparent)
-                .then(
-                    if (sleepSec > 0) {
-                        Modifier.border(1.dp, RoonColors.RoonGold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    } else {
-                        Modifier
-                    }
-                )
-                .clickable { controller.openSleepTimerSheet() }
-                .padding(horizontal = if (sleepSec > 0) 8.dp else 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = TrmIcons.Bedtime,
-                contentDescription = stringResource(R.string.b9_sheets_sleep_timer),
-                tint = if (sleepSec > 0) RoonColors.RoonGold else RoonColors.TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            if (sleepSec > 0) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = formatSleepShort(sleepSec),
-                    color = RoonColors.RoonGold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (isSpokenWord) {
+                val pillColor = resolveSpokenWordAccent(np.source)
+                val pillLabel = when (np.source) {
+                    "storytel" -> stringResource(R.string.b9_sheets_source_storytel)
+                    "nrk_prog" -> stringResource(R.string.b9_sheets_source_nrk_podcast)
+                    else -> stringResource(R.string.b9_sheets_source_pocket)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillColor)
+                        .clickable { controller.openCurrentPodcastOrChannelPage() }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = pillLabel,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                val shortFormat = if (isRadio) {
+                    np.audioFormatLabel.takeIf { it.isNotBlank() }?.let { formatCompactHiFiLabel(np) }
+                        ?: stringResource(R.string.b9_sheets_source_nrk_live)
+                } else {
+                    formatCompactHiFiLabel(np)
+                }
+                val dotColor = when {
+                    !connected -> RoonColors.TextMuted
+                    isRadio -> RoonColors.NrkBlue
+                    else -> RoonColors.RoonGold
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                        .clickable { controller.setSignalPathOpen(true) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = stringResource(R.string.b9_sheets_format_and_signal_path, shortFormat),
+                        color = RoonColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
-        // More options menu button (replaces the accidental red Stop trap button)
+        SleepTimerTopAction(
+            sleepSecondsRemaining = sleepSec,
+            onClick = { controller.openSleepTimerSheet() }
+        )
+
         IconButton(onClick = { controller.openNowPlayingMoreSheet() }) {
             Icon(
                 imageVector = Icons.Default.MoreVert,
@@ -490,215 +739,1370 @@ private fun NowPlayingTopBar(
 }
 
 @Composable
-private fun NowPlayingMetadataBlock(
-    np: NowPlayingState,
+private fun SleepTimerTopAction(
+    sleepSecondsRemaining: Int,
+    onClick: () -> Unit
+) {
+    val active = sleepSecondsRemaining > 0
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (active) RoonColors.SurfaceElevated else Color.Transparent)
+            .then(
+                if (active) {
+                    Modifier.border(1.dp, RoonColors.RoonGold.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (active) 9.dp else 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = TrmIcons.Bedtime,
+            contentDescription = stringResource(R.string.b9_sheets_sleep_timer),
+            tint = if (active) RoonColors.RoonGold else RoonColors.TextSecondary,
+            modifier = Modifier.size(19.dp)
+        )
+        if (active) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = formatSleepShort(sleepSecondsRemaining),
+                color = RoonColors.RoonGold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingPortraitContent(
+    ui: RoonUiState,
+    isPhoneZone: Boolean,
+    zoneName: String,
+    isPlayingNow: Boolean,
+    isRadio: Boolean,
+    isSpokenWord: Boolean,
+    isTablet: Boolean,
+    controller: RoonController
+) {
+    val np = ui.nowPlaying
+    val glowColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
+    val maxArtSize = if (isTablet) 360.dp else 326.dp
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Spacer(Modifier.height(4.dp))
+
+            AmbientGlowArtwork(
+                imagePath = np.artworkPath,
+                fallbackImagePath = np.fallbackArtworkPath,
+                fallbackText = np.badge,
+                glowColor = glowColor,
+                cornerRadiusDp = if (isSpokenWord || isRadio) 16 else 14,
+                modifier = Modifier
+                    .widthIn(max = maxArtSize)
+                    .fillMaxWidth(if (isSpokenWord || isRadio) 0.80f else 0.88f)
+                    .aspectRatio(1f)
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            when {
+                isRadio -> {
+                    NrkLiveMetadataAndTransport(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        controller = controller
+                    )
+                }
+
+                isSpokenWord -> {
+                    SpokenWordMetadataAndTransport(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        controller = controller
+                    )
+                }
+
+                else -> {
+                    MusicEditorialMetadataBlock(
+                        np = np,
+                        controller = controller
+                    )
+                    UndoSeekBanner(ui = ui, controller = controller)
+                    Spacer(Modifier.height(14.dp))
+                    MusicEditorialTransportBlock(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        playButtonSize = 64.dp,
+                        controller = controller
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    MusicBottomCornerPills(
+                        np = np,
+                        isPhoneZone = isPhoneZone,
+                        zoneName = zoneName,
+                        queueFirst = false,
+                        controller = controller
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Docked bottom bars for Spoken Word & NRK Direkte
+        when {
+            isSpokenWord -> {
+                SpokenWordBottomDock(
+                    np = np,
+                    controller = controller
+                )
+            }
+
+            isRadio -> {
+                NrkLiveBottomDock(
+                    np = np,
+                    controller = controller
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingPhoneLandscapeLayout(
+    ui: RoonUiState,
+    tunnelState: TunnelState,
+    isPhoneZone: Boolean,
+    zoneName: String,
+    isPlayingNow: Boolean,
     isRadio: Boolean,
     isSpokenWord: Boolean,
     controller: RoonController
 ) {
+    val np = ui.nowPlaying
+    val connected = tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh
+    val glowColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left column: Rounded cover + compact format / source pill directly below
+        Column(
+            modifier = Modifier
+                .weight(0.42f)
+                .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AmbientGlowArtwork(
+                imagePath = np.artworkPath,
+                fallbackImagePath = np.fallbackArtworkPath,
+                fallbackText = np.badge,
+                glowColor = glowColor,
+                cornerRadiusDp = 14,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .widthIn(max = 228.dp)
+                    .aspectRatio(1f)
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            if (isSpokenWord) {
+                val pillColor = resolveSpokenWordAccent(np.source)
+                val pillLabel = when (np.source) {
+                    "storytel" -> stringResource(R.string.b9_sheets_source_storytel)
+                    "nrk_prog" -> stringResource(R.string.b9_sheets_source_nrk_podcast)
+                    else -> stringResource(R.string.b9_sheets_source_pocket)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillColor)
+                        .clickable { controller.openCurrentPodcastOrChannelPage() }
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = pillLabel,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                        .clickable { controller.setSignalPathOpen(true) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    !connected -> RoonColors.TextMuted
+                                    isRadio -> RoonColors.NrkBlue
+                                    else -> RoonColors.RoonGold
+                                }
+                            )
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = formatCompactHiFiLabel(np),
+                        color = RoonColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Right column: Top actions (⌄ left, 🌙 + ⋮ right), metadata, timeline, transport, bottom pills
+        Column(
+            modifier = Modifier
+                .weight(0.58f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { controller.setNowPlayingOpen(false) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.sheets_close_now_playing),
+                        tint = RoonColors.TextSecondary
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                SleepTimerTopAction(
+                    sleepSecondsRemaining = np.sleepSecondsRemaining,
+                    onClick = { controller.openSleepTimerSheet() }
+                )
+                IconButton(
+                    onClick = { controller.openNowPlayingMoreSheet() },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.b9_sheets_more_options),
+                        tint = RoonColors.TextPrimary
+                    )
+                }
+            }
+
+            when {
+                isRadio -> {
+                    NrkLiveMetadataAndTransport(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        compactLandscape = true,
+                        controller = controller
+                    )
+                    NrkLiveBottomDock(
+                        np = np,
+                        compact = true,
+                        controller = controller
+                    )
+                }
+
+                isSpokenWord -> {
+                    SpokenWordMetadataAndTransport(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        compactLandscape = true,
+                        controller = controller
+                    )
+                    SpokenWordBottomDock(
+                        np = np,
+                        compact = true,
+                        controller = controller
+                    )
+                }
+
+                else -> {
+                    MusicEditorialMetadataBlock(
+                        np = np,
+                        compact = true,
+                        controller = controller
+                    )
+                    UndoSeekBanner(ui = ui, controller = controller)
+                    MusicEditorialTransportBlock(
+                        ui = ui,
+                        isPlayingNow = isPlayingNow,
+                        playButtonSize = 54.dp,
+                        controller = controller
+                    )
+                    MusicBottomCornerPills(
+                        np = np,
+                        isPhoneZone = isPhoneZone,
+                        zoneName = zoneName,
+                        queueFirst = true,
+                        controller = controller
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. Music Now Playing — Editorial Metadata, Gold Scrubber, 5-Icon Transport & Corner Pills
+// ============================================================================
+
+@Composable
+private fun MusicEditorialMetadataBlock(
+    np: NowPlayingState,
+    compact: Boolean = false,
+    controller: RoonController
+) {
     val hasTrack = np.mode != "stop" || !NowPlayingState.isIdleTitle(np.title)
-    val isPodcast = np.source == "pocket" || np.source == "nrk_prog"
-    val isRadioMetadata = isRadio || (np.source == "music" && np.isLiveRadioSong)
+    val isLiveRadioSong = np.source == "music" && np.isLiveRadioSong
+
+    val primaryTitle = when {
+        isLiveRadioSong && np.liveSongTitle.isNotBlank() -> np.liveSongTitle
+        NowPlayingState.isIdleTitle(np.title) -> stringResource(R.string.models_nothing_playing)
+        else -> np.title
+    }
+    val artistText = when {
+        isLiveRadioSong && np.liveSongArtist.isNotBlank() -> np.liveSongArtist
+        else -> np.artist.ifBlank { np.subtitle }
+    }
+    val albumOrShowText = when {
+        isLiveRadioSong -> np.epgShowTitle.ifBlank { np.album }
+        else -> np.album.takeIf { it.isNotBlank() && !it.equals(artistText, ignoreCase = true) }.orEmpty()
+    }
     val activeChapter = LyrionFormatters.findCurrentChapter(np.chapters, np.posSec)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.Start
+    ) {
+        // Preserve clear station header chip when an internet radio station (e.g. Radio Paradise) plays a song
+        if (isLiveRadioSong) {
+            val channelLabel = np.channelName.ifBlank { np.subtitle.ifBlank { np.badge } }
+            if (channelLabel.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(RoonColors.Surface)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                        .clickable { controller.onNowPlayingTitleClick() }
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = TrmIcons.Radio,
+                        contentDescription = null,
+                        tint = RoonColors.RoonGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = channelLabel,
+                        color = RoonColors.RoonGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Top Row: Left-aligned clickable Serif title + Favorite heart IconButton on right
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = primaryTitle,
+                fontFamily = FontFamily.Serif,
+                fontSize = if (compact) 22.sp else 24.sp,
+                lineHeight = if (compact) 27.sp else 30.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = RoonColors.TextPrimary,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = { controller.toggleFavorite() },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = if (np.isFavorite) TrmIcons.Favorite else TrmIcons.FavoriteBorder,
+                    contentDescription = if (np.isFavorite) {
+                        stringResource(R.string.b9_sheets_unfavorite)
+                    } else {
+                        stringResource(R.string.b9_sheets_favorite)
+                    },
+                    tint = if (np.isFavorite) RoonColors.RoonGold else RoonColors.TextSecondary,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+        }
+
+        // Directly underneath: clickable Artist in RoonGold + " · " + clickable Album in TextSecondary
+        if (artistText.isNotBlank() || albumOrShowText.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (artistText.isNotBlank()) {
+                    Text(
+                        text = artistText,
+                        color = RoonColors.RoonGold,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(4.dp))
+                            .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingArtistClick() } else Modifier)
+                    )
+                }
+                if (artistText.isNotBlank() && albumOrShowText.isNotBlank()) {
+                    Text(
+                        text = " · ",
+                        color = RoonColors.TextMuted,
+                        fontSize = 15.sp
+                    )
+                }
+                if (albumOrShowText.isNotBlank()) {
+                    Text(
+                        text = albumOrShowText,
+                        color = RoonColors.TextSecondary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(4.dp))
+                            .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
+                    )
+                }
+            }
+        }
+
+        if (activeChapter != null && activeChapter.title.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = activeChapter.title,
+                color = RoonColors.TextMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { controller.setChaptersOpen(true) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MusicEditorialTransportBlock(
+    ui: RoonUiState,
+    isPlayingNow: Boolean,
+    playButtonSize: Dp,
+    controller: RoonController
+) {
+    val np = ui.nowPlaying
+    val dur = np.durationSec.coerceAtLeast(0)
+    var dragging by remember { mutableStateOf(false) }
+    var dragVal by remember(np.posSec) { mutableFloatStateOf(np.posSec.toFloat()) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (dur > 0) {
+            Slider(
+                value = if (dragging) dragVal else np.posSec.toFloat().coerceIn(0f, dur.toFloat()),
+                onValueChange = {
+                    dragging = true
+                    dragVal = it
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    controller.seekTo(dragVal.toInt())
+                },
+                valueRange = 0f..dur.toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = RoonColors.RoonGold,
+                    activeTrackColor = RoonColors.RoonGold,
+                    inactiveTrackColor = RoonColors.Hairline
+                )
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = LyrionFormatters.formatHms(if (dragging) dragVal.toInt() else np.posSec),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = RoonColors.TextMuted
+                )
+                Text(
+                    text = LyrionFormatters.formatHms(dur),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = RoonColors.TextMuted
+                )
+            }
+        } else {
+            LinearProgressIndicator(
+                progress = { if (isPlayingNow) 1f else 0f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = RoonColors.RoonGold,
+                trackColor = RoonColors.Hairline
+            )
+            if (np.posSec > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = LyrionFormatters.formatHms(np.posSec),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = RoonColors.TextMuted
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Single clean 5-icon transport row: [Shuffle] [Prev] [Gold Play/Pause] [Next] [Repeat]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { controller.toggleShuffle() },
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    imageVector = TrmIcons.Shuffle,
+                    contentDescription = if (np.shuffleMode != 0) {
+                        stringResource(R.string.b9_sheets_shuffle_on)
+                    } else {
+                        stringResource(R.string.b9_sheets_shuffle)
+                    },
+                    tint = if (np.shuffleMode != 0) RoonColors.RoonGold else RoonColors.TextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            IconButton(
+                onClick = { controller.skipTrack(-1) },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = TrmIcons.SkipPrevious,
+                    contentDescription = stringResource(R.string.sheets_previous),
+                    tint = RoonColors.TextPrimary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(playButtonSize)
+                    .clip(CircleShape)
+                    .background(RoonColors.RoonGold)
+                    .clickable { controller.togglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
+                    contentDescription = stringResource(R.string.sheets_play_pause),
+                    tint = DarkOnGoldColor,
+                    modifier = Modifier.size(playButtonSize * 0.48f)
+                )
+            }
+
+            IconButton(
+                onClick = { controller.skipTrack(1) },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = TrmIcons.SkipNext,
+                    contentDescription = stringResource(R.string.sheets_next),
+                    tint = RoonColors.TextPrimary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+
+            IconButton(
+                onClick = { controller.toggleRepeat() },
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    imageVector = if (np.repeatMode == 1) TrmIcons.RepeatOne else TrmIcons.Repeat,
+                    contentDescription = when (np.repeatMode) {
+                        1 -> stringResource(R.string.b9_sheets_repeat_one)
+                        2 -> stringResource(R.string.b9_sheets_repeat_all)
+                        else -> stringResource(R.string.b9_sheets_repeat)
+                    },
+                    tint = if (np.repeatMode != 0) RoonColors.RoonGold else RoonColors.TextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicBottomCornerPills(
+    np: NowPlayingState,
+    isPhoneZone: Boolean,
+    zoneName: String,
+    queueFirst: Boolean,
+    controller: RoonController
+) {
+    val queueLabel = when {
+        np.queueTotal > 0 && np.queueIndex > 0 -> stringResource(
+            R.string.b9_sheets_queue_index_total,
+            np.queueIndex,
+            np.queueTotal
+        )
+        np.queueTotal > 0 -> stringResource(R.string.b9_sheets_queue_count_short, np.queueTotal)
+        else -> stringResource(R.string.b9_sheets_queue_tab)
+    }
+    val zoneLabel = if (queueFirst) {
+        stringResource(R.string.b9_sheets_volume_and_zone, np.volume, zoneName)
+    } else {
+        stringResource(R.string.b9_sheets_zone_and_volume, zoneName, np.volume)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (queueFirst) {
+            BottomCornerPill(
+                icon = TrmIcons.QueueMusic,
+                iconTint = RoonColors.TextSecondary,
+                label = queueLabel,
+                onClick = { controller.setQueueSheetOpen(true) }
+            )
+            Spacer(Modifier.width(10.dp))
+            BottomCornerPill(
+                icon = if (isPhoneZone) TrmIcons.Smartphone else TrmIcons.Speaker,
+                iconTint = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.TextSecondary,
+                label = zoneLabel,
+                onClick = { controller.setZoneSheetOpen(true) }
+            )
+        } else {
+            BottomCornerPill(
+                icon = if (isPhoneZone) TrmIcons.Smartphone else TrmIcons.Speaker,
+                iconTint = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.TextSecondary,
+                label = zoneLabel,
+                onClick = { controller.setZoneSheetOpen(true) }
+            )
+            Spacer(Modifier.width(10.dp))
+            BottomCornerPill(
+                icon = TrmIcons.QueueMusic,
+                iconTint = RoonColors.TextSecondary,
+                label = queueLabel,
+                onClick = { controller.setQueueSheetOpen(true) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomCornerPill(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .widthIn(max = 200.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(RoonColors.Surface)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = RoonColors.TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ============================================================================
+// 2. Spoken Word Now Playing — Waveform Ruler, Circular Seek & Docked Action Bar
+// ============================================================================
+
+@Composable
+private fun SpokenWordMetadataAndTransport(
+    ui: RoonUiState,
+    isPlayingNow: Boolean,
+    compactLandscape: Boolean = false,
+    controller: RoonController
+) {
+    val np = ui.nowPlaying
+    val hasTrack = np.mode != "stop" || !NowPlayingState.isIdleTitle(np.title)
+    val accent = resolveSpokenWordAccent(np.source)
+    val dur = np.durationSec.coerceAtLeast(0)
+
+    val displayTitle = if (NowPlayingState.isIdleTitle(np.title)) {
+        stringResource(R.string.models_nothing_playing)
+    } else {
+        np.title
+    }
+    val seriesTitle = if (np.source == "storytel") {
+        np.artist.ifBlank { np.album.ifBlank { np.subtitle } }
+    } else {
+        np.podcastTitle.ifBlank { np.album.ifBlank { np.subtitle } }
+    }
+    val distinctSongArtist = when {
+        np.isLiveRadioSong && np.liveSongArtist.isNotBlank() -> np.liveSongArtist
+        np.source != "storytel" &&
+            np.artist.isNotBlank() &&
+            !np.artist.equals(seriesTitle, ignoreCase = true) &&
+            !np.artist.equals(np.subtitle, ignoreCase = true) -> np.artist
+        else -> ""
+    }
+
+    val activeChapter = LyrionFormatters.findCurrentChapter(np.chapters, np.posSec)
+    val chapterIdx = if (activeChapter != null) np.chapters.indexOf(activeChapter) + 1 else 0
+    val chapterLabel = when {
+        activeChapter != null && activeChapter.title.isNotBlank() -> activeChapter.title
+        chapterIdx > 0 -> stringResource(R.string.b9_sheets_chapter_short, chapterIdx)
+        else -> null
+    }
+
+    var draggingCoarse by remember { mutableStateOf(false) }
+    var coarseVal by remember(np.posSec) { mutableFloatStateOf(np.posSec.toFloat()) }
+    var fineScrubActive by remember { mutableStateOf(false) }
+    var fineScrubPos by remember { mutableFloatStateOf(0f) }
+
+    val effectivePosSec = when {
+        draggingCoarse -> coarseVal.roundToInt()
+        fineScrubActive -> fineScrubPos.roundToInt()
+        else -> np.posSec
+    }.coerceIn(0, dur.coerceAtLeast(1))
+
+    val remainingText = if (dur > 0) {
+        LyrionFormatters.formatRemaining(effectivePosSec, dur).takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val subStatusLine = listOfNotNull(chapterLabel, remainingText).joinToString(" · ")
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        when {
-            isRadioMetadata -> {
-                // Radio: clearly separate Channel/Programme from Song/Artist when music plays
-                val channelLabel = np.channelName.ifBlank {
-                    np.subtitle.ifBlank { np.badge }
-                }
-                val showTitle = np.epgShowTitle.ifBlank {
-                    if (np.isLiveRadioSong) "" else np.title.takeUnless { NowPlayingState.isIdleTitle(it) }.orEmpty()
-                }
+        // Centered Serif title
+        Text(
+            text = displayTitle,
+            fontFamily = FontFamily.Serif,
+            fontSize = if (compactLandscape) 20.sp else 23.sp,
+            lineHeight = if (compactLandscape) 25.sp else 29.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = RoonColors.TextPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
 
-                // Channel & Programme block (tapping opens Channel EPG & podcasts)
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { controller.onNowPlayingTitleClick() }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = TrmIcons.Radio,
-                            contentDescription = null,
-                            tint = RoonColors.NrkBlue,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = channelLabel,
-                            color = RoonColors.NrkBlue,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(
-                            imageVector = TrmIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = RoonColors.NrkBlue,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    if (showTitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = showTitle,
-                            fontFamily = if (np.isLiveRadioSong) FontFamily.SansSerif else FontFamily.Serif,
-                            fontSize = if (np.isLiveRadioSong) 14.sp else 21.sp,
-                            lineHeight = if (np.isLiveRadioSong) 19.sp else 27.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (np.isLiveRadioSong) RoonColors.TextSecondary else RoonColors.TextPrimary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (np.epgTimeRange.isNotBlank()) {
-                        Text(
-                            text = np.epgTimeRange,
-                            color = RoonColors.TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
+        // Always-visible clickable series / author subtitle
+        Spacer(Modifier.height(3.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { controller.openCurrentPodcastOrChannelPage() }
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = seriesTitle.ifBlank { stringResource(R.string.b9_sheets_go_to_series) },
+                color = RoonColors.TextSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = TrmIcons.ChevronRight,
+                contentDescription = null,
+                tint = RoonColors.TextMuted,
+                modifier = Modifier.size(15.dp)
+            )
+        }
 
-                // Live Song / Artist block when music is playing on radio
-                if (np.isLiveRadioSong && (np.liveSongTitle.isNotBlank() || np.liveSongArtist.isNotBlank())) {
-                    Spacer(Modifier.height(8.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(RoonColors.Surface)
-                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        if (np.liveSongTitle.isNotBlank()) {
-                            Text(
-                                text = np.liveSongTitle,
-                                fontFamily = FontFamily.Serif,
-                                fontSize = 19.sp,
-                                lineHeight = 24.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RoonColors.TextPrimary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+        // Active chapter + remaining time ("Kap. X · Y min igjen")
+        if (subStatusLine.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subStatusLine,
+                color = RoonColors.TextMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .then(
+                        if (np.chapters.isNotEmpty()) {
+                            Modifier.clickable { controller.openNowPlayingShowNotes() }
+                        } else {
+                            Modifier
                         }
-                        if (np.liveSongArtist.isNotBlank()) {
-                            Spacer(Modifier.height(3.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { controller.onNowPlayingArtistClick() }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = np.liveSongArtist,
-                                    color = RoonColors.RoonGold,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textDecoration = TextDecoration.Underline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = TrmIcons.ChevronRight,
-                                    contentDescription = stringResource(R.string.b9_sheets_go_to_artist),
-                                    tint = RoonColors.RoonGold,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                    )
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+
+        // Distinct gold artist chip when music plays inside a spoken-word programme
+        if (distinctSongArtist.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.RoonGold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                    .clickable { controller.onNowPlayingArtistClick() }
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = distinctSongArtist,
+                    color = RoonColors.RoonGold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = TrmIcons.ChevronRight,
+                    contentDescription = stringResource(R.string.b9_sheets_go_to_artist),
+                    tint = RoonColors.RoonGold,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        UndoSeekBanner(ui = ui, controller = controller)
+
+        Spacer(Modifier.height(if (compactLandscape) 8.dp else 14.dp))
+
+        if (dur > 0) {
+            Slider(
+                value = effectivePosSec.toFloat().coerceIn(0f, dur.toFloat()),
+                onValueChange = {
+                    draggingCoarse = true
+                    coarseVal = it
+                },
+                onValueChangeFinished = {
+                    draggingCoarse = false
+                    controller.seekTo(coarseVal.roundToInt())
+                },
+                valueRange = 0f..dur.toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = RoonColors.Hairline
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = LyrionFormatters.formatHms(effectivePosSec),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (fineScrubActive) accent else RoonColors.TextSecondary
+                )
+                Text(
+                    text = LyrionFormatters.formatHms(dur),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = RoonColors.TextSecondary
+                )
             }
 
-            isPodcast -> {
-                // Podcasts (Pocket Casts & NRK Podcasts)
-                val displayTitle = if (NowPlayingState.isIdleTitle(np.title)) {
-                    stringResource(R.string.models_nothing_playing)
-                } else {
-                    np.title
-                }
-                val seriesTitle = np.podcastTitle.ifBlank { np.album.ifBlank { np.subtitle } }
-                val distinctSongArtist = when {
-                    np.isLiveRadioSong && np.liveSongArtist.isNotBlank() -> np.liveSongArtist
-                    np.artist.isNotBlank() &&
-                        !np.artist.equals(seriesTitle, ignoreCase = true) &&
-                        !np.artist.equals(np.subtitle, ignoreCase = true) -> np.artist
-                    else -> ""
-                }
+            Spacer(Modifier.height(if (compactLandscape) 4.dp else 8.dp))
 
-                // Episode title (tapping opens Podcast/Series page)
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // Canvas fine-tick waveform ruler directly underneath timestamps (horizontal drag = fine scrub)
+            SpokenWordWaveformRuler(
+                seedKey = np.pocketEpisodeUuid.ifBlank { np.storytelBookId.ifBlank { np.title } },
+                progress = (effectivePosSec.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
+                accentColor = accent,
+                onFineDragStart = {
+                    fineScrubActive = true
+                    fineScrubPos = np.posSec.toFloat()
+                },
+                onFineDragDeltaSec = { deltaSec ->
+                    fineScrubPos = (fineScrubPos + deltaSec).coerceIn(0f, dur.toFloat())
+                },
+                onFineDragEnd = {
+                    val target = fineScrubPos.roundToInt().coerceIn(0, dur)
+                    fineScrubActive = false
+                    controller.seekTo(target)
+                },
+                onFineDragCancel = {
+                    fineScrubActive = false
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compactLandscape) 20.dp else 26.dp)
+            )
+        }
+
+        Spacer(Modifier.height(if (compactLandscape) 10.dp else 16.dp))
+
+        // Transport row: [⏮] [44.dp circular -15s] [64.dp accent ⏸/▶] [44.dp circular +30s] [⏭]
+        val mainPlaySize = if (compactLandscape) 54.dp else 64.dp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { controller.jumpChapterDelta(-1) }) {
+                Icon(
+                    imageVector = TrmIcons.SkipPrevious,
+                    contentDescription = if (np.chapters.isNotEmpty()) {
+                        stringResource(R.string.sheets_prev_chapter)
+                    } else {
+                        stringResource(R.string.sheets_minus_5_min)
+                    },
+                    tint = RoonColors.TextPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            CircularSeekButton(
+                label = stringResource(R.string.sheets_minus_15s),
+                clockwise = false,
+                size = 44.dp,
+                onClick = { controller.seekRelativeSeconds(-15) }
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(mainPlaySize)
+                    .clip(CircleShape)
+                    .background(accent)
+                    .clickable { controller.togglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlayingNow) {
+                        stringResource(R.string.sheets_pause)
+                    } else {
+                        stringResource(R.string.sheets_play)
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(mainPlaySize * 0.48f)
+                )
+            }
+
+            CircularSeekButton(
+                label = stringResource(R.string.sheets_plus_30s),
+                clockwise = true,
+                size = 44.dp,
+                onClick = { controller.seekRelativeSeconds(30) }
+            )
+
+            IconButton(onClick = { controller.jumpChapterDelta(1) }) {
+                Icon(
+                    imageVector = TrmIcons.SkipNext,
+                    contentDescription = if (np.chapters.isNotEmpty()) {
+                        stringResource(R.string.sheets_next_chapter)
+                    } else {
+                        stringResource(R.string.sheets_plus_5_min)
+                    },
+                    tint = RoonColors.TextPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpokenWordWaveformRuler(
+    seedKey: String,
+    progress: Float,
+    accentColor: Color,
+    onFineDragStart: () -> Unit,
+    onFineDragDeltaSec: (Float) -> Unit,
+    onFineDragEnd: () -> Unit,
+    onFineDragCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tickCount = 56
+    val heights = remember(seedKey) {
+        val hash = seedKey.hashCode()
+        FloatArray(tickCount) { idx ->
+            val phaseA = ((hash and 0xFF) * 0.07f) + idx * 0.63f
+            val phaseB = (((hash ushr 8) and 0xFF) * 0.05f) + idx * 1.37f
+            val pauseDip = if ((idx + (hash and 7)) % 10 == 0) 0.22f else 1f
+            val raw = (0.48f + 0.30f * sin(phaseA) + 0.22f * cos(phaseB)) * pauseDip
+            raw.coerceIn(0.18f, 1.0f)
+        }
+    }
+    val unplayedColor = RoonColors.TextMuted.copy(alpha = 0.34f)
+    val playedColor = accentColor.copy(alpha = 0.72f)
+    val axisColor = RoonColors.Hairline.copy(alpha = 0.65f)
+
+    // Keep the long-lived pointerInput coroutine pointed at the latest callbacks and state
+    val latestOnStart by rememberUpdatedState(onFineDragStart)
+    val latestOnDelta by rememberUpdatedState(onFineDragDeltaSec)
+    val latestOnEnd by rememberUpdatedState(onFineDragEnd)
+    val latestOnCancel by rememberUpdatedState(onFineDragCancel)
+
+    Canvas(
+        modifier = modifier.pointerInput(seedKey) {
+            detectHorizontalDragGestures(
+                onDragStart = { latestOnStart() },
+                onDragEnd = { latestOnEnd() },
+                onDragCancel = { latestOnCancel() },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    val dpDelta = dragAmount / density
+                    latestOnDelta(dpDelta * 0.45f)
+                }
+            )
+        }
+    ) {
+        val w = size.width
+        val h = size.height
+        val cy = h / 2f
+        val strokePx = 1.4.dp.toPx()
+
+        drawLine(
+            color = axisColor,
+            start = Offset(0f, cy),
+            end = Offset(w, cy),
+            strokeWidth = 0.75.dp.toPx()
+        )
+
+        if (w <= 0f) return@Canvas
+        val step = w / (tickCount - 1).coerceAtLeast(1)
+        for (i in 0 until tickCount) {
+            val x = i * step
+            val frac = i.toFloat() / (tickCount - 1).coerceAtLeast(1)
+            val halfTick = (h * 0.46f) * heights[i]
+            drawLine(
+                color = if (frac <= progress) playedColor else unplayedColor,
+                start = Offset(x, cy - halfTick),
+                end = Offset(x, cy + halfTick),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpokenWordBottomDock(
+    np: NowPlayingState,
+    compact: Boolean = false,
+    controller: RoonController
+) {
+    val accent = resolveSpokenWordAccent(np.source)
+    val sleepActive = np.sleepSecondsRemaining > 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (compact) Color.Transparent else RoonColors.FooterBg)
+    ) {
+        if (!compact) {
+            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = if (compact) 4.dp else 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DockActionItem(
+                icon = TrmIcons.Notes,
+                label = stringResource(R.string.b9_sheets_dock_chapters),
+                tint = if (np.chapters.isNotEmpty()) RoonColors.TextPrimary else RoonColors.TextSecondary,
+                onClick = {
+                    if (np.chapters.isNotEmpty() && np.source != "pocket") {
+                        controller.setChaptersOpen(true)
+                    } else {
+                        controller.openNowPlayingShowNotes()
+                    }
+                }
+            )
+            DockActionItem(
+                icon = TrmIcons.MenuBook,
+                label = stringResource(R.string.b9_sheets_dock_notes),
+                tint = RoonColors.TextSecondary,
+                onClick = { controller.openNowPlayingShowNotes() }
+            )
+            DockActionItem(
+                icon = if (np.source == "storytel") TrmIcons.MenuBook else TrmIcons.Podcasts,
+                label = stringResource(R.string.b9_sheets_dock_series),
+                tint = RoonColors.TextSecondary,
+                onClick = { controller.openCurrentPodcastOrChannelPage() }
+            )
+            DockActionItem(
+                icon = TrmIcons.Bedtime,
+                label = if (sleepActive) {
+                    formatSleepShort(np.sleepSecondsRemaining)
+                } else {
+                    stringResource(R.string.b9_sheets_dock_sleep)
+                },
+                tint = if (sleepActive) RoonColors.RoonGold else RoonColors.TextSecondary,
+                onClick = { controller.openSleepTimerSheet() }
+            )
+            DockActionItem(
+                icon = if (np.isFavorite) TrmIcons.Star else TrmIcons.StarOutline,
+                label = stringResource(R.string.b9_sheets_dock_star),
+                tint = if (np.isFavorite) accent else RoonColors.TextSecondary,
+                onClick = { controller.toggleFavorite() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockActionItem(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ============================================================================
+// 3. NRK Direkte Now Playing — Live Pill, 3h Timeshift Scrubber & 3-Item Bottom Dock
+// ============================================================================
+
+@Composable
+private fun NrkLiveMetadataAndTransport(
+    ui: RoonUiState,
+    isPlayingNow: Boolean,
+    compactLandscape: Boolean = false,
+    controller: RoonController
+) {
+    val np = ui.nowPlaying
+    val maxWindowSec = 10_590f
+    var dragging by remember { mutableStateOf(false) }
+    var sliderPos by remember(np.lagSec) {
+        mutableFloatStateOf((maxWindowSec - np.lagSec).coerceIn(0f, maxWindowSec))
+    }
+
+    val channelLabel = np.channelName.ifBlank { np.subtitle.ifBlank { np.badge } }
+    val showTitle = np.epgShowTitle.ifBlank {
+        if (np.isLiveRadioSong) "" else np.title.takeUnless { NowPlayingState.isIdleTitle(it) }.orEmpty()
+    }
+    val combinedHeader = when {
+        channelLabel.isNotBlank() && showTitle.isNotBlank() && !showTitle.equals(channelLabel, ignoreCase = true) ->
+            "$channelLabel · $showTitle"
+        showTitle.isNotBlank() -> showTitle
+        else -> channelLabel.ifBlank { stringResource(R.string.b9_sheets_source_nrk_live) }
+    }
+    val isAtLiveEdge = np.lagSec <= 5
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Filled NrkBlue "● DIREKTE" pill (tapping jumps back to live)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (isAtLiveEdge) RoonColors.NrkBlue else RoonColors.NrkBlue.copy(alpha = 0.18f)
+                )
+                .then(
+                    if (!isAtLiveEdge) {
+                        Modifier.border(1.dp, RoonColors.NrkBlue, RoundedCornerShape(999.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+                .clickable { controller.jumpNrkLive() }
+                .padding(horizontal = 14.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (isAtLiveEdge) Color.White else RoonColors.WarningAmber)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (isAtLiveEdge) {
+                    stringResource(R.string.b9_sheets_nrk_live_pill)
+                } else {
+                    "-${LyrionFormatters.formatHms(np.lagSec)} · ${stringResource(R.string.b9_sheets_nrk_live_pill)}"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Bold clickable "NRK P2 · Program"
+        Text(
+            text = combinedHeader,
+            color = RoonColors.TextPrimary,
+            fontSize = if (compactLandscape) 18.sp else 20.sp,
+            lineHeight = if (compactLandscape) 23.sp else 26.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { controller.onNowPlayingTitleClick() }
+                .padding(horizontal = 10.dp, vertical = 2.dp)
+        )
+
+        if (np.epgTimeRange.isNotBlank()) {
+            Text(
+                text = np.epgTimeRange,
+                color = RoonColors.TextMuted,
+                fontSize = 12.sp
+            )
+        }
+
+        // Separated live song + gold clickable artist when music plays on NRK radio
+        if (np.isLiveRadioSong && (np.liveSongTitle.isNotBlank() || np.liveSongArtist.isNotBlank())) {
+            Spacer(Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(RoonColors.Surface)
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (np.liveSongTitle.isNotBlank()) {
                     Text(
-                        text = displayTitle,
+                        text = np.liveSongTitle,
                         fontFamily = FontFamily.Serif,
-                        fontSize = 21.sp,
-                        lineHeight = 27.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = RoonColors.TextPrimary,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                if (seriesTitle.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { controller.onNowPlayingTitleClick() }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = seriesTitle,
-                            color = RoonColors.TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(
-                            imageVector = TrmIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = RoonColors.TextSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-
-                if (distinctSongArtist.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                if (np.liveSongArtist.isNotBlank()) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { controller.onNowPlayingArtistClick() }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = distinctSongArtist,
+                            text = np.liveSongArtist,
                             color = RoonColors.RoonGold,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -709,202 +2113,389 @@ private fun NowPlayingMetadataBlock(
                             imageVector = TrmIcons.ChevronRight,
                             contentDescription = stringResource(R.string.b9_sheets_go_to_artist),
                             tint = RoonColors.RoonGold,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                    }
-                }
-
-                if (activeChapter != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = activeChapter.title,
-                        color = RoonColors.TextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Always render explicit "Go to series" chip for podcasts
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(RoonColors.SurfaceElevated)
-                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                        .clickable { controller.openCurrentPodcastOrChannelPage() }
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = TrmIcons.Podcasts,
-                        contentDescription = null,
-                        tint = if (np.source == "pocket") RoonColors.PocketCoral else RoonColors.NrkBlue,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.b9_sheets_go_to_series),
-                        color = RoonColors.TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Icon(
-                        imageVector = TrmIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = RoonColors.TextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            else -> {
-                // Music and Storytel
-                val displayTitle = if (NowPlayingState.isIdleTitle(np.title)) {
-                    stringResource(R.string.models_nothing_playing)
-                } else {
-                    np.title
-                }
-
-                // 1. Track title -> opens Album (for music) or Series/Book
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingTitleClick() } else Modifier)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = displayTitle,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 22.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RoonColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // 2. Artist / Author -> opens Artist discography
-                val artistLine = np.artist.ifBlank { np.subtitle }
-                if (artistLine.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(if (hasTrack) Modifier.clickable { controller.onNowPlayingArtistClick() } else Modifier)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = artistLine,
-                            color = RoonColors.RoonGold,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (hasTrack) {
-                            Spacer(Modifier.width(2.dp))
-                            Icon(
-                                imageVector = TrmIcons.ChevronRight,
-                                contentDescription = stringResource(R.string.b9_sheets_go_to_artist),
-                                tint = RoonColors.RoonGold.copy(alpha = 0.8f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 3. Album / Chapter -> opens Album
-                val line3 = listOfNotNull(
-                    np.album.takeIf { it.isNotBlank() && it != artistLine },
-                    activeChapter?.title
-                ).joinToString(" · ")
-                if (line3.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(
-                                if (hasTrack && (np.album.isNotBlank() || np.chapters.isNotEmpty())) {
-                                    Modifier.clickable { controller.onNowPlayingTitleClick() }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = line3,
-                            color = RoonColors.TextSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (hasTrack && np.album.isNotBlank()) {
-                            Spacer(Modifier.width(2.dp))
-                            Icon(
-                                imageVector = TrmIcons.ChevronRight,
-                                contentDescription = stringResource(R.string.b9_sheets_go_to_album),
-                                tint = RoonColors.TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
                     }
                 }
             }
+        }
+
+        Spacer(Modifier.height(if (compactLandscape) 10.dp else 16.dp))
+
+        // "-3t ────────● Nå" NrkBlue timeshift scrubber
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.b9_sheets_nrk_minus_3h),
+                color = RoonColors.TextSecondary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = stringResource(R.string.b9_sheets_nrk_now),
+                color = if (isAtLiveEdge) RoonColors.TextPrimary else RoonColors.NrkBlue,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { controller.jumpNrkLive() }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+
+        Slider(
+            value = if (dragging) sliderPos else (maxWindowSec - np.lagSec).coerceIn(0f, maxWindowSec),
+            onValueChange = {
+                dragging = true
+                sliderPos = it
+            },
+            onValueChangeFinished = {
+                dragging = false
+                val targetLag = (maxWindowSec - sliderPos).roundToInt().coerceIn(0, 10_590)
+                controller.seekLiveLag(targetLag)
+            },
+            valueRange = 0f..maxWindowSec,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = RoonColors.NrkBlue,
+                activeTrackColor = RoonColors.NrkBlue,
+                inactiveTrackColor = RoonColors.Hairline
+            )
+        )
+
+        Spacer(Modifier.height(if (compactLandscape) 8.dp else 14.dp))
+
+        // Transport row: [44.dp circular -30s]   [64.dp NRK-Blue ⏸/▶]   [44.dp circular +30s]
+        val mainPlaySize = if (compactLandscape) 54.dp else 64.dp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularSeekButton(
+                label = stringResource(R.string.sheets_minus_30s),
+                clockwise = false,
+                size = 44.dp,
+                onClick = { controller.seekLiveLag((np.lagSec + 30).coerceAtMost(10_590)) }
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(mainPlaySize)
+                    .clip(CircleShape)
+                    .background(RoonColors.NrkBlue)
+                    .clickable { controller.togglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
+                    contentDescription = stringResource(R.string.sheets_pause_play),
+                    tint = Color.White,
+                    modifier = Modifier.size(mainPlaySize * 0.48f)
+                )
+            }
+
+            CircularSeekButton(
+                label = stringResource(R.string.sheets_plus_30s),
+                clockwise = true,
+                size = 44.dp,
+                enabled = np.lagSec > 0,
+                onClick = { controller.seekLiveLag((np.lagSec - 30).coerceAtLeast(0)) }
+            )
         }
     }
 }
 
 @Composable
-private fun SignalPathPill(
+private fun NrkLiveBottomDock(
     np: NowPlayingState,
-    isSpokenWord: Boolean,
-    tunnelState: TunnelState,
-    onClick: () -> Unit
+    compact: Boolean = false,
+    controller: RoonController
 ) {
-    val baseFormat = np.audioFormatLabel.ifBlank { np.badge }
-    val formatLabel = if (!np.isLive && !isSpokenWord && np.queueTotal > 1 && np.queueIndex > 0) {
-        stringResource(R.string.sheets_format_with_track, baseFormat, np.queueIndex, np.queueTotal)
-    } else {
-        baseFormat
-    }
+    val sleepActive = np.sleepSecondsRemaining > 0
     Row(
         modifier = Modifier
+            .fillMaxWidth()
+            .background(if (compact) Color.Transparent else RoonColors.FooterBg)
+            .padding(horizontal = 14.dp, vertical = if (compact) 4.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        NrkBottomDockPill(
+            icon = TrmIcons.InfoOutline,
+            label = stringResource(R.string.b9_sheets_nrk_program_info),
+            tint = RoonColors.TextPrimary,
+            onClick = { controller.openCurrentPodcastOrChannelPage() },
+            modifier = Modifier.weight(1f)
+        )
+        NrkBottomDockPill(
+            icon = TrmIcons.SwapHoriz,
+            label = stringResource(R.string.b9_sheets_nrk_switch_channel),
+            tint = RoonColors.TextPrimary,
+            onClick = { controller.openCurrentPodcastOrChannelPage() },
+            modifier = Modifier.weight(1f)
+        )
+        NrkBottomDockPill(
+            icon = TrmIcons.Bedtime,
+            label = if (sleepActive) {
+                formatSleepShort(np.sleepSecondsRemaining)
+            } else {
+                stringResource(R.string.b9_sheets_dock_sleep)
+            },
+            tint = if (sleepActive) RoonColors.RoonGold else RoonColors.TextPrimary,
+            onClick = { controller.openSleepTimerSheet() },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun NrkBottomDockPill(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(RoonColors.Surface)
             .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(
-                    if (tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh) {
-                        RoonColors.SignalViolet
-                    } else {
-                        RoonColors.TextMuted
-                    }
-                )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(14.dp)
         )
-        Spacer(Modifier.width(7.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
-            text = formatLabel,
-            fontSize = 12.sp,
-            color = RoonColors.TextPrimary,
-            fontWeight = FontWeight.Medium
+            text = label,
+            color = tint,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+// ============================================================================
+// Shared Visual Primitives — Ambient Glow Artwork, Circular Seek Arc & Canvas Icons
+// ============================================================================
+
+@Composable
+private fun AmbientGlowArtwork(
+    imagePath: String?,
+    fallbackImagePath: String?,
+    fallbackText: String,
+    glowColor: Color,
+    cornerRadiusDp: Int,
+    glowAlpha: Float = 0.24f,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawBehind {
+            val radius = size.minDimension * 0.72f
+            if (radius > 0f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glowColor.copy(alpha = glowAlpha),
+                            glowColor.copy(alpha = glowAlpha * 0.35f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            }
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        LyrionArtwork(
+            imagePath = imagePath,
+            fallbackImagePath = fallbackImagePath,
+            fallbackText = fallbackText,
+            cornerRadiusDp = cornerRadiusDp,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/**
+ * 44.dp circular outline seek button (-15s / +30s / -30s / +30s) with Canvas arc & arrowhead.
+ */
+@Composable
+private fun CircularSeekButton(
+    label: String,
+    clockwise: Boolean,
+    size: Dp = 44.dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val ringColor = if (enabled) {
+        RoonColors.TextSecondary.copy(alpha = 0.72f)
+    } else {
+        RoonColors.TextMuted.copy(alpha = 0.32f)
+    }
+    val textColor = if (enabled) RoonColors.TextPrimary else RoonColors.TextMuted.copy(alpha = 0.45f)
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 1.4.dp.toPx()
+            val inset = 3.5.dp.toPx()
+            val diameter = this.size.minDimension - inset * 2f
+            val r = diameter / 2f
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+
+            if (clockwise) {
+                drawArc(
+                    color = ringColor,
+                    startAngle = -52f,
+                    sweepAngle = 316f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r, cy - r),
+                    size = Size(diameter, diameter),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+                val tipRad = Math.toRadians(-80.0)
+                val baseRad = Math.toRadians(-95.0)
+                val wing = 2.7.dp.toPx()
+                val path = Path().apply {
+                    moveTo(
+                        cx + (r * cos(tipRad)).toFloat(),
+                        cy + (r * sin(tipRad)).toFloat()
+                    )
+                    lineTo(
+                        cx + ((r - wing) * cos(baseRad)).toFloat(),
+                        cy + ((r - wing) * sin(baseRad)).toFloat()
+                    )
+                    lineTo(
+                        cx + ((r + wing) * cos(baseRad)).toFloat(),
+                        cy + ((r + wing) * sin(baseRad)).toFloat()
+                    )
+                    close()
+                }
+                drawPath(path = path, color = ringColor)
+            } else {
+                drawArc(
+                    color = ringColor,
+                    startAngle = -128f,
+                    sweepAngle = -316f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r, cy - r),
+                    size = Size(diameter, diameter),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+                val tipRad = Math.toRadians(-100.0)
+                val baseRad = Math.toRadians(-85.0)
+                val wing = 2.7.dp.toPx()
+                val path = Path().apply {
+                    moveTo(
+                        cx + (r * cos(tipRad)).toFloat(),
+                        cy + (r * sin(tipRad)).toFloat()
+                    )
+                    lineTo(
+                        cx + ((r - wing) * cos(baseRad)).toFloat(),
+                        cy + ((r - wing) * sin(baseRad)).toFloat()
+                    )
+                    lineTo(
+                        cx + ((r + wing) * cos(baseRad)).toFloat(),
+                        cy + ((r + wing) * sin(baseRad)).toFloat()
+                    )
+                    close()
+                }
+                drawPath(path = path, color = ringColor)
+            }
+        }
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun HorizontalMoreDotsIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val cy = size.height / 2f
+        val r = 1.6.dp.toPx()
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.2f, cy))
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.5f, cy))
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.8f, cy))
+    }
+}
+
+@Composable
+private fun ExpandFullScreenIcon(
+    tint: Color,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    val semanticsModifier = if (!contentDescription.isNullOrBlank()) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+    Canvas(modifier = semanticsModifier) {
+        val stroke = 1.6.dp.toPx()
+        val pad = 2.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val arm = (size.minDimension - pad * 2f) * 0.34f
+
+        // Top-right expand corner + diagonal
+        drawLine(tint, Offset(w - pad - arm, pad), Offset(w - pad, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w - pad, pad), Offset(w - pad, pad + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w - pad, pad), Offset(w * 0.58f, h * 0.42f), strokeWidth = stroke, cap = StrokeCap.Round)
+
+        // Bottom-left expand corner + diagonal
+        drawLine(tint, Offset(pad, h - pad - arm), Offset(pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(pad, h - pad), Offset(pad + arm, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(pad, h - pad), Offset(w * 0.42f, h * 0.58f), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun QueueGripDots(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val r = 1.15.dp.toPx()
+        val xLeft = size.width * 0.30f
+        val xRight = size.width * 0.70f
+        for (row in 0..2) {
+            val y = size.height * (0.22f + row * 0.28f)
+            drawCircle(color = tint, radius = r, center = Offset(xLeft, y))
+            drawCircle(color = tint, radius = r, center = Offset(xRight, y))
+        }
     }
 }
 
@@ -915,7 +2506,7 @@ private fun UndoSeekBanner(
 ) {
     val np = ui.nowPlaying
     if (ui.undoPosSec != null && !np.isLive) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -961,288 +2552,9 @@ private fun UndoSeekBanner(
     }
 }
 
-@Composable
-private fun NowPlayingTransportSection(
-    ui: RoonUiState,
-    isPlayingNow: Boolean,
-    isRadio: Boolean,
-    isSpokenWord: Boolean,
-    controller: RoonController
-) {
-    when {
-        isRadio -> NrkLiveTransportBlock(ui = ui, isPlayingOverride = isPlayingNow, controller = controller)
-        isSpokenWord -> SpokenWordTransportBlock(ui = ui, isPlayingOverride = isPlayingNow, controller = controller)
-        else -> StandardMusicTransportBlock(ui = ui, isPlayingOverride = isPlayingNow, controller = controller)
-    }
-}
-
-@Composable
-private fun NowPlayingSourceToolbar(
-    np: NowPlayingState,
-    isRadio: Boolean,
-    isSpokenWord: Boolean,
-    controller: RoonController
-) {
-    when {
-        isRadio -> {
-            // NRK Live Radio toolbar: EPG & Podcasts, Sleep Timer, Favorite, Volume
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ToolbarChip(
-                    icon = TrmIcons.Radio,
-                    label = stringResource(R.string.b9_sheets_epg_and_podcasts),
-                    tint = RoonColors.NrkBlue,
-                    borderColor = RoonColors.NrkBlue.copy(alpha = 0.6f),
-                    onClick = { controller.openCurrentPodcastOrChannelPage() }
-                )
-                ToolbarChip(
-                    icon = TrmIcons.Bedtime,
-                    label = if (np.sleepSecondsRemaining > 0) {
-                        formatSleepShort(np.sleepSecondsRemaining)
-                    } else {
-                        stringResource(R.string.b9_sheets_sleep_timer)
-                    },
-                    tint = if (np.sleepSecondsRemaining > 0) RoonColors.RoonGold else RoonColors.TextPrimary,
-                    onClick = { controller.openSleepTimerSheet() }
-                )
-                ToolbarChip(
-                    icon = if (np.isFavorite) TrmIcons.Favorite else TrmIcons.FavoriteBorder,
-                    label = stringResource(R.string.b9_sheets_favorite),
-                    tint = if (np.isFavorite) RoonColors.ErrorRed else RoonColors.TextPrimary,
-                    onClick = { controller.toggleFavorite() }
-                )
-                ToolbarChip(
-                    icon = TrmIcons.Speaker,
-                    label = stringResource(R.string.sheets_volume_percent, np.volume),
-                    tint = RoonColors.TextPrimary,
-                    onClick = { controller.setZoneSheetOpen(true) }
-                )
-            }
-        }
-
-        isSpokenWord -> {
-            // Spoken Word (Storytel & Podcasts) dedicated toolbar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (np.chapters.isNotEmpty()) {
-                    ToolbarChip(
-                        icon = TrmIcons.MenuBook,
-                        label = if (np.source == "nrk_prog") {
-                            stringResource(R.string.sheets_segments)
-                        } else {
-                            stringResource(R.string.sheets_chapters)
-                        },
-                        tint = RoonColors.TextPrimary,
-                        onClick = { controller.setChaptersOpen(true) }
-                    )
-                }
-                ToolbarChip(
-                    icon = TrmIcons.Notes,
-                    label = stringResource(R.string.b9_sheets_show_notes),
-                    tint = RoonColors.TextPrimary,
-                    onClick = { controller.openNowPlayingShowNotes() }
-                )
-                ToolbarChip(
-                    icon = TrmIcons.Podcasts,
-                    label = stringResource(R.string.b9_sheets_go_to_series),
-                    tint = if (np.source == "storytel") RoonColors.StorytelOrange else RoonColors.PocketCoral,
-                    onClick = { controller.openCurrentPodcastOrChannelPage() }
-                )
-                ToolbarChip(
-                    icon = TrmIcons.Bedtime,
-                    label = if (np.sleepSecondsRemaining > 0) {
-                        formatSleepShort(np.sleepSecondsRemaining)
-                    } else {
-                        stringResource(R.string.b9_sheets_sleep_timer)
-                    },
-                    tint = if (np.sleepSecondsRemaining > 0) RoonColors.RoonGold else RoonColors.TextPrimary,
-                    onClick = { controller.openSleepTimerSheet() }
-                )
-                ToolbarChip(
-                    icon = if (np.isFavorite) TrmIcons.Star else TrmIcons.StarOutline,
-                    label = stringResource(R.string.b9_sheets_favorite),
-                    tint = if (np.isFavorite) RoonColors.RoonGold else RoonColors.TextPrimary,
-                    onClick = { controller.toggleFavorite() }
-                )
-                if (np.queueTotal > 0 || np.queueTracks.isNotEmpty()) {
-                    ToolbarChip(
-                        icon = TrmIcons.QueueMusic,
-                        label = stringResource(R.string.sheets_queue_with_count, np.queueTotal),
-                        tint = RoonColors.TextPrimary,
-                        onClick = { controller.setQueueSheetOpen(true) }
-                    )
-                }
-                if (np.source == "pocket") {
-                    ToolbarChip(
-                        icon = Icons.Default.Check,
-                        label = stringResource(R.string.sheets_done),
-                        tint = RoonColors.PocketCoral,
-                        borderColor = RoonColors.PocketCoral,
-                        onClick = { controller.markPocketDone() }
-                    )
-                }
-                ToolbarChip(
-                    icon = TrmIcons.Speaker,
-                    label = stringResource(R.string.sheets_volume_percent, np.volume),
-                    tint = RoonColors.TextPrimary,
-                    onClick = { controller.setZoneSheetOpen(true) }
-                )
-            }
-        }
-
-        else -> {
-            // Music toolbar: Shuffle, Repeat, Favorite, Queue (never hidden), Volume
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { controller.toggleShuffle() }) {
-                        Icon(
-                            imageVector = TrmIcons.Shuffle,
-                            contentDescription = if (np.shuffleMode != 0) {
-                                stringResource(R.string.b9_sheets_shuffle_on)
-                            } else {
-                                stringResource(R.string.b9_sheets_shuffle)
-                            },
-                            tint = if (np.shuffleMode != 0) RoonColors.RoonGold else RoonColors.TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = { controller.toggleRepeat() }) {
-                        Icon(
-                            imageVector = if (np.repeatMode == 1) TrmIcons.RepeatOne else TrmIcons.Repeat,
-                            contentDescription = when (np.repeatMode) {
-                                1 -> stringResource(R.string.b9_sheets_repeat_one)
-                                2 -> stringResource(R.string.b9_sheets_repeat_all)
-                                else -> stringResource(R.string.b9_sheets_repeat)
-                            },
-                            tint = if (np.repeatMode != 0) RoonColors.RoonGold else RoonColors.TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = { controller.toggleFavorite() }) {
-                        Icon(
-                            imageVector = if (np.isFavorite) TrmIcons.Favorite else TrmIcons.FavoriteBorder,
-                            contentDescription = if (np.isFavorite) {
-                                stringResource(R.string.b9_sheets_unfavorite)
-                            } else {
-                                stringResource(R.string.b9_sheets_favorite)
-                            },
-                            tint = if (np.isFavorite) RoonColors.ErrorRed else RoonColors.TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = { controller.setQueueSheetOpen(true) }) {
-                        Icon(
-                            imageVector = TrmIcons.QueueMusic,
-                            contentDescription = stringResource(R.string.sheets_queue_with_count, np.queueTotal),
-                            tint = RoonColors.TextPrimary,
-                            modifier = Modifier.size(23.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { controller.setQueueSheetOpen(true) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, RoonColors.Hairline),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Icon(TrmIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(15.dp), tint = RoonColors.TextPrimary)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            stringResource(R.string.sheets_queue_with_count, np.queueTotal),
-                            fontSize = 12.sp,
-                            color = RoonColors.TextPrimary,
-                            maxLines = 1
-                        )
-                    }
-                    if (np.chapters.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = { controller.setChaptersOpen(true) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, RoonColors.Hairline),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) {
-                            Icon(TrmIcons.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp), tint = RoonColors.TextPrimary)
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.sheets_chapters), fontSize = 12.sp, color = RoonColors.TextPrimary, maxLines = 1)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { controller.setZoneSheetOpen(true) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, RoonColors.Hairline),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.sheets_volume_percent, np.volume),
-                            fontSize = 12.sp,
-                            color = RoonColors.TextPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolbarChip(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    borderColor: Color = RoonColors.Hairline,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(RoonColors.Surface)
-            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(15.dp)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = label,
-            color = tint,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-    }
-}
+// ============================================================================
+// Tablet Side Pane & Interactive Queue Lists
+// ============================================================================
 
 @Composable
 private fun NowPlayingTabletSidePane(
@@ -1263,9 +2575,9 @@ private fun NowPlayingTabletSidePane(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(RoonColors.Surface)
-            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(TabletPaneBgColor)
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1312,46 +2624,14 @@ private fun NowPlayingTabletSidePane(
 
         when (selectedPane) {
             1 -> {
-                val currentChapter = LyrionFormatters.findCurrentChapter(np.chapters, np.posSec)
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(np.chapters) { ch ->
-                        val active = ch == currentChapter
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) RoonColors.SurfaceElevated else RoonColors.Background)
-                                .border(
-                                    1.dp,
-                                    if (active) RoonColors.TunnelCyan else RoonColors.Hairline,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .clickable { controller.seekTo(ch.startSec) }
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = ch.title,
-                                color = RoonColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = LyrionFormatters.formatHms(ch.startSec),
-                                color = if (active) RoonColors.TunnelCyan else RoonColors.TextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
+                InlineChaptersList(
+                    chapters = np.chapters,
+                    posSec = np.posSec,
+                    durationSec = np.durationSec,
+                    accentColor = if (isSpokenWord) resolveSpokenWordAccent(np.source) else RoonColors.RoonGold,
+                    onSeekChapter = { controller.seekTo(it.startSec) },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             2 -> {
@@ -1399,7 +2679,7 @@ private fun NowPlayingTabletSidePane(
             }
 
             else -> {
-                EditableQueueList(
+                TabletInteractiveQueueList(
                     ui = ui,
                     controller = controller,
                     modifier = Modifier.fillMaxSize()
@@ -1433,184 +2713,128 @@ private fun SidePaneTabChip(
     )
 }
 
+/**
+ * Clean borderless interactive queue list for Tablet Embedded Pane (Image 3 Left).
+ */
 @Composable
-private fun SpokenWordTransportBlock(
+private fun TabletInteractiveQueueList(
     ui: RoonUiState,
-    isPlayingOverride: Boolean,
-    controller: RoonController
+    controller: RoonController,
+    modifier: Modifier = Modifier
 ) {
-    val np = ui.nowPlaying
-    val dur = np.durationSec.coerceAtLeast(0)
-    val accent = when (np.source) {
-        "storytel" -> RoonColors.StorytelOrange
-        "pocket" -> RoonColors.PocketCoral
-        "nrk_prog" -> RoonColors.NrkBlue
-        else -> RoonColors.Accent
-    }
-    var draggingCoarse by remember { mutableStateOf(false) }
-    var coarseVal by remember(np.posSec) { mutableFloatStateOf(np.posSec.toFloat()) }
-
-    var showFineSlider by remember { mutableStateOf(false) }
-    val fineHalfWindow = minOf(300, (dur.coerceAtLeast(120) / 4).coerceAtLeast(60))
-    val fineMin = (np.posSec - fineHalfWindow).coerceAtLeast(0)
-    val fineMax = (fineMin + fineHalfWindow * 2).coerceAtMost(dur.coerceAtLeast(fineMin + 1))
-    var draggingFine by remember { mutableStateOf(false) }
-    var fineVal by remember(np.posSec) { mutableFloatStateOf(np.posSec.toFloat()) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (dur > 0) {
-            Slider(
-                value = if (draggingCoarse) coarseVal else np.posSec.toFloat().coerceIn(0f, dur.toFloat()),
-                onValueChange = {
-                    draggingCoarse = true
-                    coarseVal = it
-                },
-                onValueChangeFinished = {
-                    draggingCoarse = false
-                    controller.seekTo(coarseVal.toInt())
-                },
-                valueRange = 0f..dur.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = accent,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = RoonColors.Hairline
-                )
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = LyrionFormatters.formatHms(if (draggingCoarse) coarseVal.toInt() else np.posSec),
-                    fontSize = 12.sp,
-                    color = RoonColors.TextSecondary
-                )
-                val rem = LyrionFormatters.formatRemaining(if (draggingCoarse) coarseVal.toInt() else np.posSec, dur)
-                if (rem.isNotBlank()) {
-                    Text(rem, fontSize = 12.sp, color = accent, fontWeight = FontWeight.Medium)
-                }
-                Text(LyrionFormatters.formatHms(dur), fontSize = 12.sp, color = RoonColors.TextSecondary)
-            }
-        }
-
-        // Storytel / Pocket Casts style: prev chapter · -15s · play/pause · +30s · next chapter
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+    val tracks = ui.nowPlaying.queueTracks
+    if (tracks.isEmpty()) {
+        Box(
+            modifier = modifier.padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
-            IconButton(onClick = { controller.jumpChapterDelta(-1) }) {
-                Icon(
-                    imageVector = TrmIcons.SkipPrevious,
-                    contentDescription = if (np.chapters.isNotEmpty()) {
-                        stringResource(R.string.sheets_prev_chapter)
-                    } else {
-                        stringResource(R.string.sheets_minus_5_min)
-                    },
-                    tint = RoonColors.TextSecondary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            OutlinedButton(
-                onClick = { controller.seekRelativeSeconds(-15) },
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, RoonColors.Hairline),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(stringResource(R.string.sheets_minus_15s), color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            IconButton(
-                onClick = { controller.togglePlayPause() },
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            ) {
-                Icon(
-                    imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlayingOverride) stringResource(R.string.sheets_pause) else stringResource(R.string.sheets_play),
-                    tint = Color(0xFF111215),
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            OutlinedButton(
-                onClick = { controller.seekRelativeSeconds(30) },
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, RoonColors.Hairline),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(stringResource(R.string.sheets_plus_30s), color = RoonColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            IconButton(onClick = { controller.jumpChapterDelta(1) }) {
-                Icon(
-                    imageVector = TrmIcons.SkipNext,
-                    contentDescription = if (np.chapters.isNotEmpty()) {
-                        stringResource(R.string.sheets_next_chapter)
-                    } else {
-                        stringResource(R.string.sheets_plus_5_min)
-                    },
-                    tint = RoonColors.TextSecondary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            Text(
+                text = stringResource(R.string.sheets_queue_empty),
+                color = RoonColors.TextSecondary,
+                fontSize = 13.sp
+            )
         }
+    } else {
+        LazyColumn(modifier = modifier) {
+            items(tracks, key = { "${it.index}|${it.title}" }) { tr ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (tr.isCurrent) RoonColors.RoonGold.copy(alpha = 0.08f) else Color.Transparent)
+                            .clickable { controller.jumpToQueueIndex(tr.index) }
+                            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Subtle 6-dot grip handle (tapping moves track up when possible)
+                        Box(
+                            modifier = Modifier
+                                .size(width = 18.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(enabled = tr.index > 0) {
+                                    controller.moveQueueItem(tr.index, tr.index - 1)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            QueueGripDots(
+                                tint = RoonColors.TextMuted.copy(alpha = 0.65f),
+                                modifier = Modifier.size(width = 10.dp, height = 16.dp)
+                            )
+                        }
 
-        if (dur > 600) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (showFineSlider) RoonColors.SurfaceElevated else RoonColors.Surface)
-                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
-                    .clickable { showFineSlider = !showFineSlider }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(TrmIcons.Tune, contentDescription = null, tint = RoonColors.TextSecondary, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (showFineSlider) stringResource(R.string.sheets_hide_fine_scrub) else stringResource(R.string.sheets_fine_scrub),
-                    color = RoonColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                        Spacer(Modifier.width(6.dp))
 
-            if (showFineSlider) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(RoonColors.Surface)
-                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-                        .padding(12.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(LyrionFormatters.formatHms(fineMin), fontSize = 11.sp, color = RoonColors.TextMuted)
-                        Text(
-                            text = LyrionFormatters.formatHms(if (draggingFine) fineVal.toInt() else np.posSec),
-                            fontSize = 12.sp,
-                            color = RoonColors.LosslessGreen,
-                            fontWeight = FontWeight.SemiBold
+                        LyrionArtwork(
+                            imagePath = tr.imagePath,
+                            fallbackText = (tr.index + 1).toString(),
+                            modifier = Modifier.size(38.dp),
+                            cornerRadiusDp = 5
                         )
-                        Text(LyrionFormatters.formatHms(fineMax), fontSize = 11.sp, color = RoonColors.TextMuted)
+
+                        Spacer(Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${tr.index + 1}. ${tr.title}",
+                                color = if (tr.isCurrent) RoonColors.RoonGold else RoonColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (tr.isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (tr.artist.isNotBlank()) {
+                                Text(
+                                    text = tr.artist,
+                                    color = RoonColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { controller.moveQueueItem(tr.index, tr.index - 1) },
+                            enabled = tr.index > 0,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.ArrowUpward,
+                                contentDescription = stringResource(R.string.b9_sheets_move_up),
+                                tint = if (tr.index > 0) RoonColors.TextMuted else RoonColors.TextMuted.copy(alpha = 0.25f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { controller.moveQueueItem(tr.index, tr.index + 1) },
+                            enabled = tr.index < tracks.lastIndex,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.ArrowDownward,
+                                contentDescription = stringResource(R.string.b9_sheets_move_down),
+                                tint = if (tr.index < tracks.lastIndex) RoonColors.TextMuted else RoonColors.TextMuted.copy(alpha = 0.25f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { controller.removeQueueItem(tr.index) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.b9_sheets_remove_from_queue),
+                                tint = RoonColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                    Slider(
-                        value = if (draggingFine) fineVal else np.posSec.toFloat().coerceIn(fineMin.toFloat(), fineMax.toFloat()),
-                        onValueChange = {
-                            draggingFine = true
-                            fineVal = it
-                        },
-                        onValueChangeFinished = {
-                            draggingFine = false
-                            controller.seekTo(fineVal.toInt())
-                        },
-                        valueRange = fineMin.toFloat()..fineMax.toFloat().coerceAtLeast(fineMin + 1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = RoonColors.LosslessGreen,
-                            activeTrackColor = RoonColors.LosslessGreen,
-                            inactiveTrackColor = RoonColors.Hairline
-                        )
+
+                    HorizontalDivider(
+                        color = RoonColors.Hairline.copy(alpha = 0.55f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(start = 74.dp, end = 14.dp)
                     )
                 }
             }
@@ -1618,201 +2842,8 @@ private fun SpokenWordTransportBlock(
     }
 }
 
-@Composable
-private fun NrkLiveTransportBlock(
-    ui: RoonUiState,
-    isPlayingOverride: Boolean,
-    controller: RoonController
-) {
-    val np = ui.nowPlaying
-    val maxWindowSec = 10_590f
-    var dragging by remember { mutableStateOf(false) }
-    var sliderPos by remember(np.lagSec) { mutableFloatStateOf((maxWindowSec - np.lagSec).coerceIn(0f, maxWindowSec)) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(RoonColors.Surface)
-            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (np.lagSec > 0) {
-                    stringResource(R.string.sheets_timeshift_lag, LyrionFormatters.formatHms(np.lagSec))
-                } else {
-                    stringResource(R.string.sheets_live_badge)
-                },
-                color = if (np.lagSec > 0) RoonColors.WarningAmber else RoonColors.NrkBlue,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(stringResource(R.string.sheets_live_window_3h), color = RoonColors.TextMuted, fontSize = 11.sp)
-        }
-
-        Slider(
-            value = if (dragging) sliderPos else (maxWindowSec - np.lagSec).coerceIn(0f, maxWindowSec),
-            onValueChange = {
-                dragging = true
-                sliderPos = it
-            },
-            onValueChangeFinished = {
-                dragging = false
-                val targetLag = (maxWindowSec - sliderPos).toInt().coerceIn(0, 10_590)
-                controller.seekLiveLag(targetLag)
-            },
-            valueRange = 0f..maxWindowSec,
-            colors = SliderDefaults.colors(
-                thumbColor = RoonColors.NrkBlue,
-                activeTrackColor = RoonColors.NrkBlue,
-                inactiveTrackColor = RoonColors.Hairline
-            )
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = { controller.seekLiveLag(0, fromStart = true) },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, RoonColors.Hairline),
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
-            ) {
-                Text(stringResource(R.string.sheets_from_start), fontSize = 11.sp, color = RoonColors.TextPrimary)
-            }
-            OutlinedButton(
-                onClick = { controller.seekLiveLag(np.lagSec + 30) },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, RoonColors.Hairline),
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
-            ) {
-                Text(stringResource(R.string.sheets_minus_30s), fontSize = 11.sp, color = RoonColors.TextPrimary)
-            }
-            IconButton(
-                onClick = { controller.togglePlayPause() },
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(RoonColors.NrkBlue)
-            ) {
-                Icon(
-                    imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = stringResource(R.string.sheets_pause_play),
-                    tint = Color(0xFF0A1018),
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            if (np.lagSec >= 30) {
-                OutlinedButton(
-                    onClick = { controller.seekLiveLag((np.lagSec - 30).coerceAtLeast(0)) },
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, RoonColors.Hairline),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(stringResource(R.string.sheets_plus_30s), fontSize = 11.sp, color = RoonColors.TextPrimary)
-                }
-            }
-            OutlinedButton(
-                onClick = { controller.jumpNrkLive() },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (np.lagSec > 0) RoonColors.ErrorRed else RoonColors.Hairline
-                ),
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    stringResource(R.string.b9_sheets_jump_to_live),
-                    fontSize = 11.sp,
-                    color = if (np.lagSec > 0) RoonColors.ErrorRed else RoonColors.TextSecondary,
-                    fontWeight = if (np.lagSec > 0) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StandardMusicTransportBlock(
-    ui: RoonUiState,
-    isPlayingOverride: Boolean,
-    controller: RoonController
-) {
-    val np = ui.nowPlaying
-    val dur = np.durationSec.coerceAtLeast(0)
-    var dragging by remember { mutableStateOf(false) }
-    var dragVal by remember(np.posSec) { mutableFloatStateOf(np.posSec.toFloat()) }
-
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (dur > 0) {
-            Slider(
-                value = if (dragging) dragVal else np.posSec.toFloat().coerceIn(0f, dur.toFloat()),
-                onValueChange = {
-                    dragging = true
-                    dragVal = it
-                },
-                onValueChangeFinished = {
-                    dragging = false
-                    controller.seekTo(dragVal.toInt())
-                },
-                valueRange = 0f..dur.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = RoonColors.Accent,
-                    activeTrackColor = RoonColors.Accent,
-                    inactiveTrackColor = RoonColors.Hairline
-                )
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(LyrionFormatters.formatHms(if (dragging) dragVal.toInt() else np.posSec), fontSize = 12.sp, color = RoonColors.TextSecondary)
-                Text(LyrionFormatters.formatHms(dur), fontSize = 12.sp, color = RoonColors.TextSecondary)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { controller.skipTrack(-1) },
-                modifier = Modifier.size(52.dp)
-            ) {
-                Icon(TrmIcons.SkipPrevious, contentDescription = stringResource(R.string.sheets_previous), tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
-            }
-            IconButton(
-                onClick = { controller.togglePlayPause() },
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(RoonColors.Accent)
-            ) {
-                Icon(
-                    imageVector = if (isPlayingOverride) TrmIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = stringResource(R.string.sheets_play_pause),
-                    tint = Color(0xFF111215),
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            IconButton(
-                onClick = { controller.skipTrack(1) },
-                modifier = Modifier.size(52.dp)
-            ) {
-                Icon(TrmIcons.SkipNext, contentDescription = stringResource(R.string.sheets_next), tint = RoonColors.TextPrimary, modifier = Modifier.size(34.dp))
-            }
-        }
-    }
-}
-
 /**
- * Editable play queue sheet: reorder (move up/down), remove track, clear queue, and open Music Information.
+ * Editable play queue modal sheet: reorder (move up/down), remove track (✕), clear queue, and Music Information.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1820,12 +2851,16 @@ fun RoonQueueSheet(
     ui: RoonUiState,
     controller: RoonController
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val np = ui.nowPlaying
     ModalBottomSheet(
         onDismissRequest = { controller.setQueueSheetOpen(false) },
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -1863,12 +2898,13 @@ fun RoonQueueSheet(
                     }
                 }
             }
+            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
             EditableQueueList(
                 ui = ui,
                 controller = controller,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -1890,117 +2926,112 @@ private fun EditableQueueList(
             modifier = Modifier.padding(bottom = 16.dp)
         )
     } else {
-        LazyColumn(
-            modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        LazyColumn(modifier = modifier) {
             items(tracks, key = { "${it.index}|${it.title}" }) { tr ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (tr.isCurrent) RoonColors.SurfaceElevated else RoonColors.Background)
-                        .border(
-                            1.dp,
-                            if (tr.isCurrent) RoonColors.SignalViolet else RoonColors.Hairline,
-                            RoundedCornerShape(8.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (tr.isCurrent) RoonColors.RoonGold.copy(alpha = 0.10f) else Color.Transparent)
+                            .clickable { controller.jumpToQueueIndex(tr.index) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LyrionArtwork(
+                            imagePath = tr.imagePath,
+                            fallbackText = (tr.index + 1).toString(),
+                            modifier = Modifier.size(40.dp),
+                            cornerRadiusDp = 5
                         )
-                        .clickable { controller.jumpToQueueIndex(tr.index) }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LyrionArtwork(
-                        imagePath = tr.imagePath,
-                        fallbackText = (tr.index + 1).toString(),
-                        modifier = Modifier.size(38.dp),
-                        cornerRadiusDp = 4
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr.title,
-                            color = if (tr.isCurrent) RoonColors.SignalViolet else RoonColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = if (tr.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val sub = listOfNotNull(
-                            tr.artist.takeIf { it.isNotBlank() },
-                            tr.durationSec.takeIf { it > 0 }?.let { LyrionFormatters.formatHms(it) }
-                        ).joinToString(" · ")
-                        if (sub.isNotBlank()) {
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = sub,
-                                color = RoonColors.TextSecondary,
-                                fontSize = 11.sp,
+                                text = "${tr.index + 1}. ${tr.title}",
+                                color = if (tr.isCurrent) RoonColors.RoonGold else RoonColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (tr.isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val sub = listOfNotNull(
+                                tr.artist.takeIf { it.isNotBlank() },
+                                tr.durationSec.takeIf { it > 0 }?.let { LyrionFormatters.formatHms(it) }
+                            ).joinToString(" · ")
+                            if (sub.isNotBlank()) {
+                                Text(
+                                    text = sub,
+                                    color = RoonColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { controller.moveQueueItem(tr.index, tr.index - 1) },
+                            enabled = tr.index > 0,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.ArrowUpward,
+                                contentDescription = stringResource(R.string.b9_sheets_move_up),
+                                tint = if (tr.index > 0) RoonColors.TextSecondary else RoonColors.TextMuted.copy(alpha = 0.30f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { controller.moveQueueItem(tr.index, tr.index + 1) },
+                            enabled = tr.index < tracks.lastIndex,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.ArrowDownward,
+                                contentDescription = stringResource(R.string.b9_sheets_move_down),
+                                tint = if (tr.index < tracks.lastIndex) RoonColors.TextSecondary else RoonColors.TextMuted.copy(alpha = 0.30f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { controller.removeQueueItem(tr.index) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.b9_sheets_remove_from_queue),
+                                tint = RoonColors.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                controller.openMusicInformation(
+                                    artist = tr.artist,
+                                    album = "",
+                                    track = tr.title,
+                                    trackId = "",
+                                    playlistIndex = tr.index
+                                )
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.b9_sheets_music_info),
+                                tint = RoonColors.TextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                     }
-
-                    // Move up
-                    IconButton(
-                        onClick = { controller.moveQueueItem(tr.index, tr.index - 1) },
-                        enabled = tr.index > 0,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = TrmIcons.ArrowUpward,
-                            contentDescription = stringResource(R.string.b9_sheets_move_up),
-                            tint = if (tr.index > 0) RoonColors.TextSecondary else RoonColors.TextMuted.copy(alpha = 0.35f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Move down
-                    IconButton(
-                        onClick = { controller.moveQueueItem(tr.index, tr.index + 1) },
-                        enabled = tr.index < tracks.lastIndex,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = TrmIcons.ArrowDownward,
-                            contentDescription = stringResource(R.string.b9_sheets_move_down),
-                            tint = if (tr.index < tracks.lastIndex) RoonColors.TextSecondary else RoonColors.TextMuted.copy(alpha = 0.35f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Remove track from queue
-                    IconButton(
-                        onClick = { controller.removeQueueItem(tr.index) },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = TrmIcons.DeleteOutline,
-                            contentDescription = stringResource(R.string.b9_sheets_remove_from_queue),
-                            tint = RoonColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Music Information menu action
-                    IconButton(
-                        onClick = {
-                            controller.openMusicInformation(
-                                artist = tr.artist,
-                                album = "",
-                                track = tr.title,
-                                trackId = "",
-                                playlistIndex = tr.index
-                            )
-                        },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = stringResource(R.string.b9_sheets_music_info),
-                            tint = RoonColors.TextPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                    HorizontalDivider(
+                        color = RoonColors.Hairline.copy(alpha = 0.5f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(start = 56.dp)
+                    )
                 }
             }
         }
@@ -2017,7 +3048,7 @@ fun RoonSignalPathSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -2037,7 +3068,7 @@ fun RoonSignalPathSheet(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(RoonColors.SignalViolet)
+                            .background(RoonColors.RoonGold)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -2059,9 +3090,9 @@ fun RoonSignalPathSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(RoonColors.Background)
-                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2071,7 +3102,7 @@ fun RoonSignalPathSheet(
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    node.isHighlight -> RoonColors.SignalViolet
+                                    node.isHighlight -> RoonColors.RoonGold
                                     node.isEncrypted -> RoonColors.TunnelCyan
                                     else -> RoonColors.LosslessGreen
                                 }
@@ -2118,6 +3149,10 @@ fun RoonZoneVolumeSheet(
     onOpenBluetoothPanel: () -> Unit,
     onOpenPhonePlayerInfo: () -> Unit
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     BackHandler {
         controller.setZoneSheetOpen(false)
     }
@@ -2126,7 +3161,6 @@ fun RoonZoneVolumeSheet(
     var volDraft by remember(np.volume) { mutableFloatStateOf(np.volume.toFloat()) }
     var draggingVol by remember { mutableStateOf(false) }
 
-    // Resolve partner MACs currently synced with the active player
     val activeMacLower = ui.selectedMac.lowercase()
     val syncedWithActive = remember(ui.zoneSyncMap, activeMacLower, np.syncedMacs) {
         buildSet {
@@ -2186,13 +3220,12 @@ fun RoonZoneVolumeSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(RoonColors.Surface)
-                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    // The phone may be selected while its player is off, and is then not in the server's player list.
                     val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
                         ui.selectedMac.equals(phonePlayerStatus.virtualMac, ignoreCase = true)
                     Text(
@@ -2207,7 +3240,7 @@ fun RoonZoneVolumeSheet(
                     )
                     Text(
                         text = stringResource(R.string.sheets_percent_value, if (draggingVol) volDraft.toInt() else np.volume),
-                        color = RoonColors.Accent,
+                        color = RoonColors.RoonGold,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
@@ -2264,8 +3297,8 @@ fun RoonZoneVolumeSheet(
                         valueRange = 0f..ui.maxVol.toFloat().coerceAtLeast(10f),
                         modifier = Modifier.weight(1f),
                         colors = SliderDefaults.colors(
-                            thumbColor = RoonColors.Accent,
-                            activeTrackColor = RoonColors.Accent,
+                            thumbColor = RoonColors.RoonGold,
+                            activeTrackColor = RoonColors.RoonGold,
                             inactiveTrackColor = RoonColors.Hairline
                         )
                     )
@@ -2299,12 +3332,12 @@ fun RoonZoneVolumeSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(RoonColors.SurfaceElevated)
                     .border(
                         1.dp,
                         if (phonePlayerStatus.isEnabled) phoneTint.copy(alpha = 0.7f) else RoonColors.Hairline,
-                        RoundedCornerShape(8.dp)
+                        RoundedCornerShape(10.dp)
                     )
                     .clickable {
                         when (phonePlayerStatus.phase) {
@@ -2552,9 +3585,9 @@ fun RoonZoneVolumeSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(RoonColors.Surface)
-                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                                 .clickable { otherZonesExpanded = !otherZonesExpanded }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -2630,7 +3663,7 @@ private fun ZonePlayerRow(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (p.connected) 1f else 0.58f)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) RoonColors.SurfaceElevated else RoonColors.Surface)
             .border(
                 1.dp,
@@ -2639,7 +3672,7 @@ private fun ZonePlayerRow(
                     isSyncedWithActive -> RoonColors.SignalViolet.copy(alpha = 0.7f)
                     else -> RoonColors.Hairline
                 },
-                RoundedCornerShape(8.dp)
+                RoundedCornerShape(10.dp)
             )
             .clickable {
                 if (isThisPhone && !p.connected && !phonePlayerStatus.isEnabled) {
@@ -2720,7 +3753,6 @@ private fun ZonePlayerRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Zone Sync / Unsync toggle button
                 if (ui.selectedMac.isNotBlank()) {
                     Row(
                         modifier = Modifier
@@ -2814,14 +3846,22 @@ fun RoonChaptersSheet(
     ui: RoonUiState,
     controller: RoonController
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val np = ui.nowPlaying
-    val current = LyrionFormatters.findCurrentChapter(np.chapters, np.posSec)
+    val accent = if (LyrionFormatters.isSpokenWordSource(np.source)) {
+        resolveSpokenWordAccent(np.source)
+    } else {
+        RoonColors.RoonGold
+    }
 
     ModalBottomSheet(
         onDismissRequest = { controller.setChaptersOpen(false) },
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -2842,50 +3882,101 @@ fun RoonChaptersSheet(
                 fontWeight = FontWeight.SemiBold,
                 color = RoonColors.TextPrimary
             )
-            LazyColumn(
+            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+            InlineChaptersList(
+                chapters = np.chapters,
+                posSec = np.posSec,
+                durationSec = np.durationSec,
+                accentColor = accent,
+                onSeekChapter = { ch ->
+                    controller.setChaptersOpen(false)
+                    controller.seekTo(ch.startSec)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(320.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .heightIn(max = 360.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun InlineChaptersList(
+    chapters: List<ChapterItem>,
+    posSec: Int,
+    durationSec: Int,
+    accentColor: Color,
+    onSeekChapter: (ChapterItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val current = LyrionFormatters.findCurrentChapter(chapters, posSec)
+    LazyColumn(modifier = modifier) {
+        items(chapters.size) { idx ->
+            val ch = chapters[idx]
+            val active = ch == current
+            val nextStart = chapters.getOrNull(idx + 1)?.startSec ?: durationSec
+            val chProgress = if (active && nextStart > ch.startSec) {
+                ((posSec - ch.startSec).toFloat() / (nextStart - ch.startSec).toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSeekChapter(ch) }
+                    .padding(vertical = 9.dp)
             ) {
-                items(np.chapters) { ch ->
-                    val active = ch == current
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) RoonColors.SurfaceElevated else RoonColors.Background)
-                            .border(
-                                1.dp,
-                                if (active) RoonColors.TunnelCyan else RoonColors.Hairline,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .clickable {
-                                controller.setChaptersOpen(false)
-                                controller.seekTo(ch.startSec)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = ch.title,
-                            color = RoonColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = LyrionFormatters.formatHms(ch.startSec),
-                            color = if (active) RoonColors.TunnelCyan else RoonColors.TextSecondary,
-                            fontSize = 12.sp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = LyrionFormatters.formatHms(ch.startSec),
+                        color = if (active) accentColor else RoonColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.width(54.dp)
+                    )
+                    Text(
+                        text = ch.title,
+                        color = if (active) RoonColors.TextPrimary else RoonColors.TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
+                if (active && nextStart > ch.startSec) {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { chProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 54.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = accentColor,
+                        trackColor = RoonColors.Hairline
+                    )
+                }
             }
+            HorizontalDivider(
+                color = RoonColors.Hairline.copy(alpha = 0.55f),
+                thickness = 0.5.dp
+            )
         }
     }
 }
@@ -2896,12 +3987,16 @@ fun RoonTrackInfoSheet(
     ui: RoonUiState,
     controller: RoonController
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val np = ui.nowPlaying
     ModalBottomSheet(
         onDismissRequest = { controller.setTrackInfoOpen(false) },
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -2938,7 +4033,7 @@ fun RoonTrackInfoSheet(
                         Text(
                             text = np.audioFormatLabel,
                             fontSize = 12.sp,
-                            color = RoonColors.SignalViolet,
+                            color = RoonColors.RoonGold,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -3003,9 +4098,9 @@ private fun TrackInfoMetaRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(RoonColors.Background)
-            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -3017,7 +4112,7 @@ private fun TrackInfoMetaRow(
         }
         if (!actionLabel.isNullOrBlank() && onClick != null) {
             Spacer(Modifier.width(8.dp))
-            Text(actionLabel, fontSize = 12.sp, color = RoonColors.TunnelCyan, fontWeight = FontWeight.SemiBold)
+            Text(actionLabel, fontSize = 12.sp, color = RoonColors.RoonGold, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -3036,7 +4131,7 @@ fun RoonTileManageSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -3142,7 +4237,7 @@ fun RoonArchivedTilesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -3171,7 +4266,7 @@ fun RoonArchivedTilesSheet(
                         border = BorderStroke(1.dp, RoonColors.Hairline),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(stringResource(R.string.sheets_show_all), fontSize = 12.sp, color = RoonColors.TunnelCyan)
+                        Text(stringResource(R.string.sheets_show_all), fontSize = 12.sp, color = RoonColors.RoonGold)
                     }
                 }
             }
@@ -3185,9 +4280,9 @@ fun RoonArchivedTilesSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(RoonColors.Background)
-                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -3213,7 +4308,7 @@ fun RoonArchivedTilesSheet(
                             border = BorderStroke(1.dp, RoonColors.Hairline),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text(stringResource(R.string.sheets_show_again), fontSize = 12.sp, color = RoonColors.TunnelCyan)
+                            Text(stringResource(R.string.sheets_show_again), fontSize = 12.sp, color = RoonColors.RoonGold)
                         }
                     }
                 }
@@ -3223,12 +4318,9 @@ fun RoonArchivedTilesSheet(
 }
 
 // ============================================================================
-// Beta 9 New Sheets
+// Beta 9 Sheets — Sleep Timer, More Options, Music Info, NRK EPG & Show Notes
 // ============================================================================
 
-/**
- * Sleep timer selector sheet with standard presets (15, 30, 45, 60, 90 min) and Cancel when active.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoonSleepTimerSheet(
@@ -3242,7 +4334,7 @@ fun RoonSleepTimerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -3282,9 +4374,9 @@ fun RoonSleepTimerSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(RoonColors.SurfaceElevated)
-                        .border(1.dp, RoonColors.RoonGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .border(1.dp, RoonColors.RoonGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -3327,9 +4419,9 @@ fun RoonSleepTimerSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(RoonColors.Background)
-                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                         .clickable {
                             onSelectMinutes(minutes)
                             onDismiss()
@@ -3357,10 +4449,6 @@ fun RoonSleepTimerSheet(
     }
 }
 
-/**
- * Now Playing overflow menu sheet: contextual navigation, Music Information, Signal Path,
- * Sleep Timer, and deliberate Stop Playback.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoonNowPlayingMoreSheet(
@@ -3368,6 +4456,10 @@ fun RoonNowPlayingMoreSheet(
     controller: RoonController,
     onDismiss: () -> Unit
 ) {
+    SideEffect {
+        latestActiveController = controller
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val np = state.nowPlaying
     val isRadio = np.isLive || np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong)
@@ -3377,7 +4469,7 @@ fun RoonNowPlayingMoreSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -3406,7 +4498,6 @@ fun RoonNowPlayingMoreSheet(
 
             HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
 
-            // Context-aware navigation actions
             when {
                 isRadio -> {
                     MoreMenuRow(
@@ -3485,7 +4576,17 @@ fun RoonNowPlayingMoreSheet(
                 }
             }
 
-            // Music Information (Lyrion musicartistinfo + trackinfo)
+            MoreMenuRow(
+                icon = TrmIcons.Speaker,
+                title = stringResource(R.string.sheets_zones_volume),
+                subtitle = stringResource(R.string.sheets_volume_percent, np.volume),
+                tint = RoonColors.TextPrimary,
+                onClick = {
+                    onDismiss()
+                    controller.setZoneSheetOpen(true)
+                }
+            )
+
             MoreMenuRow(
                 icon = TrmIcons.InfoOutline,
                 title = stringResource(R.string.b9_sheets_more_music_info),
@@ -3528,7 +4629,7 @@ fun RoonNowPlayingMoreSheet(
                 icon = TrmIcons.GraphicEq,
                 title = stringResource(R.string.b9_sheets_more_signal_path),
                 subtitle = null,
-                tint = RoonColors.SignalViolet,
+                tint = RoonColors.RoonGold,
                 onClick = {
                     onDismiss()
                     controller.setSignalPathOpen(true)
@@ -3555,7 +4656,6 @@ fun RoonNowPlayingMoreSheet(
 
             HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
 
-            // Deliberate Stop Playback menu action
             MoreMenuRow(
                 icon = TrmIcons.Stop,
                 title = stringResource(R.string.b9_sheets_more_stop_playback),
@@ -3583,11 +4683,11 @@ private fun MoreMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(RoonColors.Background)
-            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -3625,9 +4725,6 @@ private fun MoreMenuRow(
     }
 }
 
-/**
- * Tabbed Music Information sheet: Artist biography, Album review, Lyrics, and interactive Lyrion Track Info drill-down.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoonMusicInfoSheet(
@@ -3644,7 +4741,7 @@ fun RoonMusicInfoSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
@@ -3686,7 +4783,6 @@ fun RoonMusicInfoSheet(
                 }
             }
 
-            // Tab selector chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3748,7 +4844,6 @@ fun RoonMusicInfoSheet(
                     )
 
                     else -> {
-                        // Interactive Lyrion Track Info drill-down using submenuStack
                         val activeItems = if (submenuStack.isNotEmpty()) {
                             submenuStack.last().second
                         } else {
@@ -3768,7 +4863,7 @@ fun RoonMusicInfoSheet(
                                 Icon(
                                     imageVector = TrmIcons.ChevronRight,
                                     contentDescription = stringResource(R.string.b9_sheets_music_info_back),
-                                    tint = RoonColors.TunnelCyan,
+                                    tint = RoonColors.RoonGold,
                                     modifier = Modifier
                                         .size(16.dp)
                                         .rotate(180f)
@@ -3776,7 +4871,7 @@ fun RoonMusicInfoSheet(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "${stringResource(R.string.b9_sheets_music_info_back)} · ${submenuStack.last().first}",
-                                    color = RoonColors.TunnelCyan,
+                                    color = RoonColors.RoonGold,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -3812,9 +4907,9 @@ fun RoonMusicInfoSheet(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(RoonColors.Background)
-                                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
+                                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
                                             .then(if (canDrill) Modifier.clickable { onOpenSubmenu(item) } else Modifier)
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -3885,8 +4980,9 @@ private fun MusicInfoTextBody(
 }
 
 /**
- * NRK Channel EPG Detail sheet: channel header, Play channel button, full schedule with active highlight,
- * and NRK Podcasts list.
+ * NRK Channel EPG Detail & Live Channel Switcher sheet (Image 2 Right):
+ * Rounded dark "NRK Radio Live" card with monogram badges (P1/P2/P3/AN/etc.), "På lufta nå: ...",
+ * thin NrkBlue EPG progress bar (programProgress), full today schedule, and NRK Podcasts.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -3897,290 +4993,491 @@ fun RoonNrkChannelDetailSheet(
     nrkPodcasts: List<NrkPodcast>,
     onPlayChannel: (NrkChannel) -> Unit,
     onOpenPodcast: (NrkPodcast) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    controller: RoonController? = null
 ) {
+    if (controller != null) {
+        SideEffect { latestActiveController = controller }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ctrl = controller ?: latestActiveController
+    val liveNrkChannels = ctrl?.uiState?.nrkChannels.orEmpty()
+    val switcherChannels = remember(channel, liveNrkChannels) {
+        if (liveNrkChannels.isEmpty()) {
+            listOf(channel)
+        } else if (liveNrkChannels.any { it.id.equals(channel.id, ignoreCase = true) }) {
+            liveNrkChannels
+        } else {
+            listOf(channel) + liveNrkChannels
+        }
+    }
+    var switcherExpanded by remember(channel.id) { mutableStateOf(switcherChannels.size <= 5) }
+    val visibleChannels = if (switcherExpanded) {
+        switcherChannels
+    } else {
+        val top = switcherChannels.take(4).toMutableList()
+        if (top.none { it.id.equals(channel.id, ignoreCase = true) }) {
+            top.add(0, channel)
+        }
+        top.distinctBy { it.id.lowercase() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .heightIn(max = 580.dp)
+                .padding(horizontal = 18.dp, vertical = 6.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LyrionArtwork(
-                    imagePath = channel.imageUrl ?: channel.imagePath,
-                    fallbackText = channel.name.take(4),
-                    modifier = Modifier.size(56.dp),
-                    cornerRadiusDp = 8
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = channel.name,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RoonColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            // Top rounded dark "NRK Radio Live" card with monogram badges & EPG progress bars
+            item(key = "nrk_live_switcher_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MatteCardColor)
+                        .border(1.dp, RoonColors.Hairline, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.b9_sheets_nrk_radio_live_header),
+                            color = RoonColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (switcherChannels.size > 4) {
+                                Text(
+                                    text = if (switcherExpanded) {
+                                        stringResource(R.string.sheets_close)
+                                    } else {
+                                        stringResource(R.string.sheets_show_all)
+                                    },
+                                    color = RoonColors.NrkBlue,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { switcherExpanded = !switcherExpanded }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.sheets_close),
+                                    tint = RoonColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    visibleChannels.forEachIndexed { idx, ch ->
+                        val isSelected = ch.id.equals(channel.id, ignoreCase = true)
+                        NrkLiveChannelProgressRow(
+                            channel = ch,
+                            isSelected = isSelected,
+                            onSelect = {
+                                if (!isSelected && ctrl != null) {
+                                    ctrl.openNrkChannelDetail(ch)
+                                } else {
+                                    onPlayChannel(ch)
+                                }
+                            },
+                            onPlay = { onPlayChannel(ch) }
+                        )
+                        if (idx < visibleChannels.lastIndex) {
+                            HorizontalDivider(
+                                color = RoonColors.Hairline.copy(alpha = 0.6f),
+                                thickness = 0.5.dp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Primary Play button for the inspected channel
+            item(key = "nrk_play_selected_button") {
+                Button(
+                    onClick = { onPlayChannel(channel) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RoonColors.NrkBlue,
+                        contentColor = Color.White
                     )
-                    if (channel.currentProgram.isNotBlank()) {
-                        Text(
-                            text = channel.currentProgram,
-                            color = RoonColors.NrkBlue,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (channel.currentTimeRange.isNotBlank()) {
-                        Text(
-                            text = channel.currentTimeRange,
-                            color = RoonColors.TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sheets_close), tint = RoonColors.TextSecondary)
-                }
-            }
-
-            Button(
-                onClick = { onPlayChannel(channel) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = RoonColors.NrkBlue,
-                    contentColor = Color(0xFF0A1018)
-                )
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.b9_sheets_nrk_play_channel, channel.name),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item(key = "schedule_header") {
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.b9_sheets_nrk_schedule_title),
+                        text = stringResource(R.string.b9_sheets_nrk_play_channel, channel.name),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+
+            // Full today EPG schedule
+            item(key = "schedule_header") {
+                Text(
+                    text = "${stringResource(R.string.b9_sheets_nrk_schedule_title)} · ${channel.name}",
+                    color = RoonColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+
+            if (loading && schedule.isEmpty()) {
+                item(key = "schedule_loading") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = RoonColors.NrkBlue
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.b9_sheets_nrk_schedule_loading),
+                            color = RoonColors.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            } else if (schedule.isEmpty()) {
+                item(key = "schedule_empty") {
+                    Text(
+                        text = stringResource(R.string.b9_sheets_nrk_schedule_empty),
+                        color = RoonColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                items(schedule) { entry ->
+                    val timeRange = listOfNotNull(
+                        entry.startLabel.takeIf { it.isNotBlank() },
+                        entry.endLabel.takeIf { it.isNotBlank() }
+                    ).joinToString("–")
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (entry.isCurrent) MatteCardColor else RoonColors.Background)
+                            .border(
+                                1.dp,
+                                if (entry.isCurrent) RoonColors.NrkBlue else RoonColors.Hairline,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = timeRange,
+                                color = if (entry.isCurrent) RoonColors.NrkBlue else RoonColors.TextMuted,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (entry.isCurrent) {
+                                Text(
+                                    text = stringResource(R.string.b9_sheets_nrk_now_on_air),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(RoonColors.NrkBlue)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = entry.title,
+                            color = RoonColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = if (entry.isCurrent) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                        if (entry.description.isNotBlank()) {
+                            Text(
+                                text = stripHtmlTags(entry.description),
+                                color = RoonColors.TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (entry.isCurrent && channel.programProgress > 0f) {
+                            Spacer(Modifier.height(2.dp))
+                            LinearProgressIndicator(
+                                progress = { channel.programProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = RoonColors.NrkBlue,
+                                trackColor = RoonColors.Hairline
+                            )
+                        }
+                    }
+                }
+            }
+
+            // NRK Podcasts list
+            if (nrkPodcasts.isNotEmpty()) {
+                item(key = "nrk_podcasts_header") {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.b9_sheets_nrk_podcasts_section),
                         color = RoonColors.TextMuted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp
                     )
                 }
-
-                if (loading && schedule.isEmpty()) {
-                    item(key = "schedule_loading") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = RoonColors.NrkBlue
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.b9_sheets_nrk_schedule_loading),
-                                color = RoonColors.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                } else if (schedule.isEmpty()) {
-                    item(key = "schedule_empty") {
-                        Text(
-                            text = stringResource(R.string.b9_sheets_nrk_schedule_empty),
-                            color = RoonColors.TextSecondary,
-                            fontSize = 13.sp
+                items(nrkPodcasts, key = { "${it.kind}|${it.id}" }) { pod ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(RoonColors.Background)
+                            .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
+                            .clickable { onOpenPodcast(pod) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LyrionArtwork(
+                            imagePath = pod.imagePath,
+                            fallbackText = pod.title.take(3),
+                            modifier = Modifier.size(40.dp),
+                            cornerRadiusDp = 6
                         )
-                    }
-                } else {
-                    items(schedule) { entry ->
-                        val timeRange = listOfNotNull(
-                            entry.startLabel.takeIf { it.isNotBlank() },
-                            entry.endLabel.takeIf { it.isNotBlank() }
-                        ).joinToString("–")
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (entry.isCurrent) RoonColors.SurfaceElevated else RoonColors.Background)
-                                .border(
-                                    1.dp,
-                                    if (entry.isCurrent) RoonColors.NrkBlue else RoonColors.Hairline,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = timeRange,
-                                    color = if (entry.isCurrent) RoonColors.NrkBlue else RoonColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (entry.isCurrent) {
-                                    Text(
-                                        text = stringResource(R.string.b9_sheets_nrk_now_on_air),
-                                        color = Color(0xFF0A1018),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(RoonColors.NrkBlue)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = entry.title,
+                                text = pod.title,
                                 color = RoonColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = if (entry.isCurrent) FontWeight.SemiBold else FontWeight.Medium
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            if (entry.description.isNotBlank()) {
+                            if (pod.section.isNotBlank()) {
                                 Text(
-                                    text = stripHtmlTags(entry.description),
+                                    text = pod.section,
                                     color = RoonColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (nrkPodcasts.isNotEmpty()) {
-                    item(key = "nrk_podcasts_header") {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.b9_sheets_nrk_podcasts_section),
-                            color = RoonColors.TextMuted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                    items(nrkPodcasts, key = { "${it.kind}|${it.id}" }) { pod ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(RoonColors.Background)
-                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(8.dp))
-                                .clickable { onOpenPodcast(pod) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LyrionArtwork(
-                                imagePath = pod.imagePath,
-                                fallbackText = pod.title.take(3),
-                                modifier = Modifier.size(40.dp),
-                                cornerRadiusDp = 6
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = pod.title,
-                                    color = RoonColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (pod.section.isNotBlank()) {
-                                    Text(
-                                        text = pod.section,
-                                        color = RoonColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
-                            Icon(
-                                imageVector = TrmIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = RoonColors.TextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
+                        Icon(
+                            imageVector = TrmIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = RoonColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+
+            item(key = "nrk_bottom_spacer") {
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NrkLiveChannelProgressRow(
+    channel: NrkChannel,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onPlay: () -> Unit
+) {
+    val monogram = remember(channel.id, channel.name) { nrkChannelMonogram(channel) }
+    val progress = channel.programProgress.coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onSelect)
+            .padding(vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 30.dp, minHeight = 22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (isSelected) RoonColors.NrkBlue else Color(0xFF2A2F3A))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = monogram,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val onAirLine = when {
+                    channel.currentProgram.isNotBlank() ->
+                        stringResource(R.string.b9_sheets_nrk_on_air_now, channel.currentProgram)
+                    channel.currentTimeRange.isNotBlank() -> channel.currentTimeRange
+                    else -> ""
+                }
+                if (onAirLine.isNotBlank()) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = onAirLine,
+                        color = RoonColors.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = RoonColors.NrkBlue,
+                    trackColor = RoonColors.Hairline
+                )
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            IconButton(
+                onClick = onPlay,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = stringResource(R.string.b9_sheets_nrk_play_channel, channel.name),
+                    tint = if (isSelected) RoonColors.NrkBlue else RoonColors.TextSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
     }
 }
 
 /**
- * Show notes / book description sheet for the currently playing podcast episode or audiobook,
- * with an always-visible "Go to series" button.
+ * Show notes & inline Chapters modal sheet for Spoken Word (Image 2 Middle):
+ * Dark #15171C sheet with cover + title header, 4–5 quick action icon-above-label buttons,
+ * non-stale loading indicator (state.nowPlayingShowNotesLoading), clean Omtale text,
+ * and inline Kapitler list with active coral/gold highlight.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoonNowPlayingPocketNotesSheet(
     state: RoonUiState,
     onOpenSeries: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    controller: RoonController? = null
 ) {
+    if (controller != null) {
+        SideEffect { latestActiveController = controller }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ctrl = controller ?: latestActiveController
     val np = state.nowPlaying
-    val rawNotes = state.pocketEpisodeDetails?.showNotes?.takeIf { it.isNotBlank() }
-        ?: np.epgShowDescription.takeIf { it.isNotBlank() }
-        ?: ""
+    val accent = if (LyrionFormatters.isSpokenWordSource(np.source)) {
+        resolveSpokenWordAccent(np.source)
+    } else {
+        RoonColors.RoonGold
+    }
+
+    // Strict anti-stale guard: only accept pocketEpisodeDetails for active Pocket playback with a matching non-blank UUID
+    val matchingDetails = state.pocketEpisodeDetails?.takeIf { details ->
+        np.source == "pocket" &&
+            np.pocketEpisodeUuid.isNotBlank() &&
+            details.uuid.equals(np.pocketEpisodeUuid, ignoreCase = true)
+    }
+    val isLoadingNotes = state.nowPlayingShowNotesLoading ||
+        (np.source == "pocket" && state.isPocketEpisodeDetailLoading && matchingDetails == null)
+
+    val rawNotes = if (isLoadingNotes) {
+        ""
+    } else {
+        matchingDetails?.showNotes?.takeIf { it.isNotBlank() }
+            ?: np.epgShowDescription.takeIf { it.isNotBlank() }
+            ?: ""
+    }
     val cleanNotes = remember(rawNotes) { stripHtmlTags(rawNotes) }
+    val chapters = np.chapters.ifEmpty { matchingDetails?.chapters.orEmpty() }
+    val isPocket = np.source == "pocket"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoonColors.Surface,
+        containerColor = MatteSheetColor,
         contentColor = RoonColors.TextPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = 20.dp, vertical = 6.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Cover + Title Header
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LyrionArtwork(
                     imagePath = np.artworkPath,
                     fallbackImagePath = np.fallbackArtworkPath,
                     fallbackText = np.badge,
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.size(48.dp),
                     cornerRadiusDp = 8
                 )
                 Spacer(Modifier.width(12.dp))
@@ -4192,7 +5489,7 @@ fun RoonNowPlayingPocketNotesSheet(
                             np.title
                         },
                         fontFamily = FontFamily.Serif,
-                        fontSize = 17.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = RoonColors.TextPrimary,
                         maxLines = 2,
@@ -4210,50 +5507,105 @@ fun RoonNowPlayingPocketNotesSheet(
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sheets_close), tint = RoonColors.TextSecondary)
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.sheets_close),
+                        tint = RoonColors.TextSecondary
+                    )
                 }
             }
 
-            // Always-visible "Go to series" button
-            OutlinedButton(
-                onClick = onOpenSeries,
+            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+
+            // 4–5 quick action icon-above-label buttons
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, RoonColors.RoonGold.copy(alpha = 0.7f))
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(TrmIcons.Podcasts, contentDescription = null, tint = RoonColors.RoonGold, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.b9_sheets_go_to_series),
-                    color = RoonColors.RoonGold,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                if (isPocket && ctrl != null) {
+                    DockActionItem(
+                        icon = TrmIcons.QueuePlayNext,
+                        label = stringResource(R.string.b9_sheets_action_play_next),
+                        tint = RoonColors.TextSecondary,
+                        onClick = { ctrl.queueNowPlayingPocket(true) }
+                    )
+                    DockActionItem(
+                        icon = TrmIcons.PlaylistAdd,
+                        label = stringResource(R.string.b9_sheets_action_add_queue),
+                        tint = RoonColors.TextSecondary,
+                        onClick = { ctrl.queueNowPlayingPocket(false) }
+                    )
+                }
+                if (ctrl != null) {
+                    DockActionItem(
+                        icon = if (np.isFavorite) TrmIcons.Star else TrmIcons.StarOutline,
+                        label = stringResource(R.string.b9_sheets_dock_star),
+                        tint = if (np.isFavorite) accent else RoonColors.TextSecondary,
+                        onClick = { ctrl.toggleFavorite() }
+                    )
+                }
+                if (isPocket && ctrl != null) {
+                    DockActionItem(
+                        icon = Icons.Default.Check,
+                        label = stringResource(R.string.b9_sheets_action_done),
+                        tint = RoonColors.TextSecondary,
+                        onClick = {
+                            onDismiss()
+                            ctrl.markPocketDone()
+                        }
+                    )
+                } else if (ctrl != null) {
+                    DockActionItem(
+                        icon = TrmIcons.Bedtime,
+                        label = stringResource(R.string.b9_sheets_dock_sleep),
+                        tint = if (np.sleepSecondsRemaining > 0) RoonColors.RoonGold else RoonColors.TextSecondary,
+                        onClick = {
+                            onDismiss()
+                            ctrl.openSleepTimerSheet()
+                        }
+                    )
+                }
+                DockActionItem(
+                    icon = if (np.source == "storytel") TrmIcons.MenuBook else TrmIcons.Podcasts,
+                    label = stringResource(R.string.b9_sheets_dock_series),
+                    tint = RoonColors.TextSecondary,
+                    onClick = onOpenSeries
                 )
             }
 
             HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
 
-            Box(
+            // Scrollable Omtale & inline Kapitler body
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 380.dp)
-                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = 140.dp, max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = stringResource(R.string.b9_sheets_notes_title),
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
                 when {
-                    state.isPocketEpisodeDetailLoading && cleanNotes.isBlank() -> {
+                    isLoadingNotes -> {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 24.dp),
+                                .padding(vertical = 20.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = RoonColors.RoonGold
+                                color = accent
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.b9_sheets_notes_loading),
                                 color = RoonColors.TextSecondary,
@@ -4266,22 +5618,207 @@ fun RoonNowPlayingPocketNotesSheet(
                         Text(
                             text = stringResource(R.string.b9_sheets_notes_empty),
                             color = RoonColors.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            fontSize = 13.sp
                         )
                     }
 
                     else -> {
                         Text(
                             text = cleanNotes,
-                            color = RoonColors.TextPrimary,
+                            color = RoonColors.TextSecondary,
                             fontSize = 14.sp,
                             lineHeight = 21.sp
                         )
                     }
                 }
+
+                if (chapters.isNotEmpty()) {
+                    HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+
+                    Text(
+                        text = stringResource(R.string.b9_sheets_dock_chapters),
+                        color = RoonColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    val currentChapter = LyrionFormatters.findCurrentChapter(chapters, np.posSec)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        chapters.forEachIndexed { idx, ch ->
+                            val active = ch == currentChapter
+                            val nextStart = chapters.getOrNull(idx + 1)?.startSec ?: np.durationSec
+                            val chProgress = if (active && nextStart > ch.startSec) {
+                                ((np.posSec - ch.startSec).toFloat() / (nextStart - ch.startSec).toFloat())
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = ctrl != null) {
+                                        ctrl?.seekTo(ch.startSec)
+                                    }
+                                    .padding(vertical = 9.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = LyrionFormatters.formatHms(ch.startSec),
+                                        color = if (active) accent else RoonColors.TextMuted,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.width(54.dp)
+                                    )
+                                    Text(
+                                        text = ch.title,
+                                        color = if (active) RoonColors.TextPrimary else RoonColors.TextSecondary,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (active) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (active && nextStart > ch.startSec) {
+                                    Spacer(Modifier.height(6.dp))
+                                    LinearProgressIndicator(
+                                        progress = { chProgress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 54.dp)
+                                            .height(2.5.dp)
+                                            .clip(RoundedCornerShape(999.dp)),
+                                        color = accent,
+                                        trackColor = RoonColors.Hairline
+                                    )
+                                }
+                            }
+                            if (idx < chapters.lastIndex) {
+                                HorizontalDivider(
+                                    color = RoonColors.Hairline.copy(alpha = 0.55f),
+                                    thickness = 0.5.dp
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(8.dp))
+
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+// ============================================================================
+// Pure Formatting & Monogram Helpers
+// ============================================================================
+
+@Composable
+private fun resolveActiveZoneName(
+    ui: RoonUiState,
+    phonePlayerStatus: PhonePlayerStatus,
+    isPhoneZone: Boolean
+): String {
+    return if (isPhoneZone) {
+        phonePlayerStatus.playerName.ifBlank { stringResource(R.string.sheets_this_phone) }
+    } else {
+        ui.selectedPlayer?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sheets_no_zone)
+    }
+}
+
+private fun resolveSpokenWordAccent(source: String): Color = when (source) {
+    "storytel" -> RoonColors.StorytelOrange
+    "nrk_prog" -> RoonColors.NrkBlue
+    else -> RoonColors.PocketCoral
+}
+
+private fun resolveSourceGlowColor(
+    np: NowPlayingState,
+    isRadio: Boolean,
+    isSpokenWord: Boolean
+): Color = when {
+    isRadio -> RoonColors.NrkBlue
+    isSpokenWord -> resolveSpokenWordAccent(np.source)
+    else -> RoonColors.RoonGold
+}
+
+private val HIFI_RATE_BITS_RE = Regex("""(\d+(?:\.\d+)?)\s*kHz\s*/\s*(\d+)-bit""", RegexOption.IGNORE_CASE)
+private val HIFI_BITS_RATE_RE = Regex("""(\d+)-bit\s*/\s*(\d+(?:\.\d+)?)\s*kHz""", RegexOption.IGNORE_CASE)
+private val HIFI_RATE_ONLY_RE = Regex("""(\d+(?:\.\d+)?)\s*kHz""", RegexOption.IGNORE_CASE)
+private val HIFI_KBPS_RE = Regex("""(\d+\s*kbps)""", RegexOption.IGNORE_CASE)
+
+/**
+ * Formats Lyrion audio format strings into a compact audiophile pill label such as "FLAC 24/96".
+ */
+private fun formatCompactHiFiLabel(np: NowPlayingState): String {
+    val raw = np.audioFormatLabel.trim()
+    if (raw.isEmpty()) return np.badge.ifBlank { "Lyrion" }
+
+    val parts = raw.split("·").map { it.trim() }.filter { it.isNotEmpty() }
+    val codec = parts.firstOrNull().orEmpty().ifBlank { np.badge.ifBlank { "Lyrion" } }
+
+    HIFI_RATE_BITS_RE.find(raw)?.let { m ->
+        val khz = m.groupValues[1]
+        val bits = m.groupValues[2]
+        return "$codec $bits/$khz"
+    }
+    HIFI_BITS_RATE_RE.find(raw)?.let { m ->
+        val bits = m.groupValues[1]
+        val khz = m.groupValues[2]
+        return "$codec $bits/$khz"
+    }
+    HIFI_KBPS_RE.find(raw)?.let { m ->
+        val kbps = m.groupValues[1]
+        return if (codec.equals(kbps, ignoreCase = true)) kbps else "$codec $kbps"
+    }
+    HIFI_RATE_ONLY_RE.find(raw)?.let { m ->
+        val khz = m.groupValues[1]
+        return "$codec ${khz}kHz"
+    }
+    return if (parts.size >= 2) "${parts[0]} ${parts[1]}" else codec
+}
+
+/**
+ * Derives a compact 2-3 character monogram badge ("P1", "P2", "P3", "AN", "KL", etc.) for NRK channels.
+ */
+private fun nrkChannelMonogram(channel: NrkChannel): String {
+    val id = channel.id.trim().lowercase()
+    return when {
+        id.startsWith("p1pluss") || id.startsWith("p1+") -> "P1+"
+        id.startsWith("p1") -> "P1"
+        id == "p2" -> "P2"
+        id == "p3" -> "P3"
+        id.contains("nyheter") -> "AN"
+        id.contains("mp3") -> "mP3"
+        id.contains("klassisk") -> "KL"
+        id.contains("jazz") -> "JZ"
+        id.contains("sport") -> "SP"
+        id.contains("super") -> "SU"
+        id.contains("sapmi") -> "SÁ"
+        id.contains("folk") -> "FM"
+        else -> {
+            val stripped = channel.name.removePrefix("NRK").removePrefix("nrk").trim()
+            val words = stripped.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            when {
+                words.size >= 2 -> "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+                stripped.length >= 2 -> stripped.take(2).uppercase()
+                stripped.isNotEmpty() -> stripped.uppercase()
+                else -> "NRK"
+            }
         }
     }
 }

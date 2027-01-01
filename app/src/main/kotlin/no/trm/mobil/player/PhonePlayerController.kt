@@ -966,29 +966,8 @@ class PhonePlayerController(
         val snap = latestSnapshot
         transportExecutor.execute {
             runCatching {
-                if (snap.source == "pocket" && snap.pocketEpisodeUuid.isNotBlank()) {
-                    rpc.call(mac, listOf("trm", "pc_star", "uuid:${snap.pocketEpisodeUuid}"))
-                } else if (snap.trackUrl.isNotBlank()) {
-                    val exists = rpc.call(mac, listOf("favorites", "exists", snap.trackUrl))
-                    val isFav = exists.optInt("exists", 0) != 0
-                    if (isFav) {
-                        val favId = exists.optString("id", "").trim()
-                        if (favId.isNotEmpty()) {
-                            rpc.call(mac, listOf("favorites", "delete", "item_id:$favId"))
-                        }
-                    } else {
-                        rpc.call(
-                            mac,
-                            listOf(
-                                "favorites",
-                                "add",
-                                "url:${snap.trackUrl}",
-                                "title:${snap.title.ifBlank { snap.artist }}"
-                            )
-                        )
-                    }
-                }
-                fetchAndPushSnapshotNow(mac)
+                val newFav = rpc.toggleSnapshotFavoriteOnServer(mac, snap)
+                fetchAndPushSnapshotNow(mac, favoriteOverride = newFav)
                 mainHandler.post { uiRefreshCallback?.invoke() }
             }
         }
@@ -1431,7 +1410,7 @@ class PhonePlayerController(
         pollFuture = null
     }
 
-    private fun fetchAndPushSnapshotNow(mac: String) {
+    private fun fetchAndPushSnapshotNow(mac: String, favoriteOverride: Boolean? = null) {
         val rawSnap = runCatching { rpc.fetchPlayerSnapshot(mac, latestMaxVol) }.getOrNull() ?: return
         val hintFresh = (SystemClock.elapsedRealtime() - activeAutoHintElapsedMs) < 15_000L
         val persisted = playbackPersistence.recordSnapshot(
@@ -1440,7 +1419,20 @@ class PhonePlayerController(
             pocketUuidHint = if (hintFresh) activePocketUuidHint else "",
             storytelBookIdHint = if (hintFresh) activeStorytelBookIdHint else ""
         )
-        val snap = PhonePlaybackStateCodec.applyPreservedPosToSnapshot(rawSnap, persisted)
+        val prev = latestSnapshot
+        val snap = PhonePlaybackStateCodec.applyPreservedPosToSnapshot(rawSnap, persisted).let { s ->
+            when {
+                favoriteOverride != null -> s.copy(isFavorite = favoriteOverride)
+                s.source == "pocket" && s.pocketEpisodeUuid.isNotBlank() && s.pocketEpisodeUuid == prev.pocketEpisodeUuid ->
+                    s.copy(
+                        isFavorite = prev.isFavorite,
+                        podcastUuid = s.podcastUuid.ifBlank { prev.podcastUuid }
+                    )
+                s.source != "pocket" && s.trackUrl.isNotBlank() && s.trackUrl == prev.trackUrl ->
+                    s.copy(isFavorite = prev.isFavorite)
+                else -> s
+            }
+        }
         latestSnapshot = snap
         val (artUri, artBytes) = resolveArtworkForSnapshot(snap, active = true)
         mainHandler.post {

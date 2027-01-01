@@ -24,7 +24,13 @@
     <string name="b9_shell_cd_queue">Spillekø</string>
     <string name="b9_shell_cd_signal_path">Signalvei</string>
     <string name="b9_shell_cd_volume">Volum</string>
+    <string name="b9_shell_cd_shuffle">Tilfeldig rekkefølge</string>
+    <string name="b9_shell_cd_repeat">Gjenta</string>
+    <string name="b9_shell_cd_back">Tilbake</string>
     <string name="b9_shell_live_badge">DIREKTE</string>
+    <string name="b9_shell_source_nrk_radio">NRK Radio</string>
+    <string name="b9_shell_source_library">Bibliotek</string>
+    <string name="b9_shell_source_radio_paradise">Radio Paradise</string>
 
     <!-- Compose setup & settings sheets (MainActivity) -->
     <string name="b9_shell_settings_title">Innstillinger og oppsett</string>

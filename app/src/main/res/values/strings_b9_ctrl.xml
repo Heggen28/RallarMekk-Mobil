@@ -11,4 +11,7 @@
     <string name="ctrl_b9_toast_searching_artist_in">Searching for %1$s in %2$s…</string>
     <string name="ctrl_b9_toast_jumping_live">Jumping to live</string>
     <string name="ctrl_b9_toast_no_info_available">No additional information available</string>
+    <string name="ctrl_b9_toast_fav_update_failed">Could not update favourite</string>
+    <string name="ctrl_b9_toast_pocket_star_failed">Could not update episode star</string>
+    <string name="ctrl_b9_toast_pocket_queue_failed">Could not update Up Next queue</string>
 </resources>

@@ -26,8 +26,8 @@ object AutoTileArtworkGenerator {
     private const val SIZE = 1024
     private const val BASE_COORD = 384f
 
-    /** Økes når tegningene endres. */
-    private const val ART_VERSION = 31
+    /** Bumped when cached tile JPEGs on disk must be regenerated (32 = Beta 9 frosted-glass neon-rim tiles). */
+    private const val ART_VERSION = 32
     private const val PREFS_NAME = "trm_tile_art"
     private const val KEY_ART_VERSION = "art_version"
     private const val KEY_ART_LANG = "art_lang"
@@ -40,6 +40,7 @@ object AutoTileArtworkGenerator {
         "local_library",
         "tidal",
         "spotify",
+        "youtubemusic",
         "listen_later",
         "pocket",
         "pocket_next",
@@ -86,6 +87,7 @@ object AutoTileArtworkGenerator {
             if (redraw) {
                 ArtworkContentProvider.invalidateLocalTileFiles(appCtx)
             }
+            // Generate unified frosted-glass neon-rim JPEGs for all core Android Auto Coolwalk tiles.
             for (slug in CORE_SLUGS) {
                 runCatching {
                     ArtworkContentProvider.seedCachedJpeg(
@@ -142,6 +144,7 @@ object AutoTileArtworkGenerator {
     private enum class IconKind {
         SOUND_BARS,
         NOTES,
+        YOUTUBE_MUSIC,
         HEADPHONES,
         MICROPHONE,
         BOOK,
@@ -172,72 +175,80 @@ object AutoTileArtworkGenerator {
                 iconKind = IconKind.SOUND_BARS,
                 accentHex = Color.parseColor("#38BDF8"),
                 accentSoftHex = Color.parseColor("#660EA5E9"),
-                bgTopHex = Color.parseColor("#0D1522"),
-                bgBottomHex = Color.parseColor("#111B2E"),
+                bgTopHex = Color.parseColor("#132030"),
+                bgBottomHex = Color.parseColor("#0D131D"),
                 label = "TIDAL"
             )
             "spotify" -> TileVisualSpec(
                 iconKind = IconKind.NOTES,
                 accentHex = Color.parseColor("#1ED760"),
                 accentSoftHex = Color.parseColor("#661DB954"),
-                bgTopHex = Color.parseColor("#0B1A13"),
-                bgBottomHex = Color.parseColor("#0F241A"),
+                bgTopHex = Color.parseColor("#11241A"),
+                bgBottomHex = Color.parseColor("#0C1511"),
                 label = "Spotify"
+            )
+            "youtubemusic", "ytmusic" -> TileVisualSpec(
+                iconKind = IconKind.YOUTUBE_MUSIC,
+                accentHex = Color.parseColor("#FF4E45"),
+                accentSoftHex = Color.parseColor("#66FF4E45"),
+                bgTopHex = Color.parseColor("#251417"),
+                bgBottomHex = Color.parseColor("#130D10"),
+                label = "YouTube Music"
             )
             "pocket" -> TileVisualSpec(
                 iconKind = IconKind.HEADPHONES,
                 accentHex = Color.parseColor("#F43E37"),
                 accentSoftHex = Color.parseColor("#66F43E37"),
-                bgTopHex = Color.parseColor("#1E1013"),
-                bgBottomHex = Color.parseColor("#2A1418"),
+                bgTopHex = Color.parseColor("#261418"),
+                bgBottomHex = Color.parseColor("#140D11"),
                 label = "Pocket Casts"
             )
             "nrk" -> TileVisualSpec(
                 iconKind = IconKind.MICROPHONE,
                 accentHex = Color.parseColor("#3B82F6"),
                 accentSoftHex = Color.parseColor("#662563EB"),
-                bgTopHex = Color.parseColor("#0D1529"),
-                bgBottomHex = Color.parseColor("#131E3A"),
+                bgTopHex = Color.parseColor("#131D34"),
+                bgBottomHex = Color.parseColor("#0D1220"),
                 label = "NRK Radio"
             )
             "storytel" -> TileVisualSpec(
                 iconKind = IconKind.BOOK,
                 accentHex = Color.parseColor("#FF6B2C"),
                 accentSoftHex = Color.parseColor("#66FF5500"),
-                bgTopHex = Color.parseColor("#1F130E"),
-                bgBottomHex = Color.parseColor("#2D1910"),
+                bgTopHex = Color.parseColor("#281812"),
+                bgBottomHex = Color.parseColor("#151010"),
                 label = "Storytel"
             )
             "history" -> TileVisualSpec(
                 iconKind = IconKind.HISTORY,
                 accentHex = Color.parseColor("#F59E0B"),
                 accentSoftHex = Color.parseColor("#66D97706"),
-                bgTopHex = Color.parseColor("#1B150C"),
-                bgBottomHex = Color.parseColor("#261C0E"),
+                bgTopHex = Color.parseColor("#241B10"),
+                bgBottomHex = Color.parseColor("#14110D"),
                 label = context.getString(R.string.tileart_listening_history)
             )
             "radioparadise" -> TileVisualSpec(
                 iconKind = IconKind.SOUND_WAVES,
                 accentHex = Color.parseColor("#22D3EE"),
                 accentSoftHex = Color.parseColor("#6606B6D4"),
-                bgTopHex = Color.parseColor("#0A1A22"),
-                bgBottomHex = Color.parseColor("#102935"),
+                bgTopHex = Color.parseColor("#11242D"),
+                bgBottomHex = Color.parseColor("#0C141A"),
                 label = "Radio Paradise"
             )
             "library" -> TileVisualSpec(
                 iconKind = IconKind.LIBRARY,
                 accentHex = Color.parseColor("#A78BFA"),
                 accentSoftHex = Color.parseColor("#667C3AED"),
-                bgTopHex = Color.parseColor("#141024"),
-                bgBottomHex = Color.parseColor("#1D1734"),
+                bgTopHex = Color.parseColor("#1B1630"),
+                bgBottomHex = Color.parseColor("#110F1D"),
                 label = context.getString(R.string.tileart_library)
             )
             "listen_later" -> TileVisualSpec(
                 iconKind = IconKind.LISTEN_LATER,
                 accentHex = Color.parseColor("#2DD4BF"),
-                accentSoftHex = Color.parseColor("#668B5CF6"),
-                bgTopHex = Color.parseColor("#161127"),
-                bgBottomHex = Color.parseColor("#12232B"),
+                accentSoftHex = Color.parseColor("#6614B8A6"),
+                bgTopHex = Color.parseColor("#122426"),
+                bgBottomHex = Color.parseColor("#0D1418"),
                 label = "Listen Later"
             )
             else -> {
@@ -257,12 +268,13 @@ object AutoTileArtworkGenerator {
                     ch == "sport" -> Triple("SPT", "NRK Sport", "#22C55E")
                     else -> Triple("NRK", "NRK Radio", "#3B82F6")
                 }
+                val parsedAccent = Color.parseColor(accent)
                 TileVisualSpec(
                     iconKind = IconKind.NRK_CHANNEL,
-                    accentHex = Color.parseColor(accent),
-                    accentSoftHex = Color.argb(96, Color.red(Color.parseColor(accent)), Color.green(Color.parseColor(accent)), Color.blue(Color.parseColor(accent))),
-                    bgTopHex = Color.parseColor("#0D1526"),
-                    bgBottomHex = Color.parseColor("#131E34"),
+                    accentHex = parsedAccent,
+                    accentSoftHex = withAlpha(parsedAccent, 96),
+                    bgTopHex = Color.parseColor("#131C30"),
+                    bgBottomHex = Color.parseColor("#0D121F"),
                     label = label,
                     channelCode = code
                 )
@@ -270,52 +282,110 @@ object AutoTileArtworkGenerator {
         }
     }
 
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
     private fun drawGlassTile(canvas: Canvas, spec: TileVisualSpec) {
         val w = BASE_COORD
         val h = BASE_COORD
 
-        // 1. Dyp mørk gradientbakgrunn
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w, h, spec.bgTopHex, spec.bgBottomHex, Shader.TileMode.CLAMP)
+        // 1. Deep matte obsidian outer canvas so neon rim glow blooms cleanly without edge clipping.
+        val obsidianPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0E1015")
         }
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
+        canvas.drawRect(0f, 0f, w, h, obsidianPaint)
 
-        // 2. Subtil fargeglød øverst til venstre (Squeezebox Touch frostet glass)
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 2. Rounded frosted-glass inner card with dark vertical glass gradient and ambient glow.
+        val inset = 22f
+        val corner = 52f
+        val cardRect = RectF(inset, inset, w - inset, h - inset)
+        val cardPath = Path().apply {
+            addRoundRect(cardRect, corner, corner, Path.Direction.CW)
+        }
+
+        canvas.save()
+        canvas.clipPath(cardPath)
+
+        val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, inset, 0f, h - inset, spec.bgTopHex, spec.bgBottomHex, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(cardRect, cardBgPaint)
+
+        val ambientGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                w * 0.28f,
-                h * 0.24f,
-                w * 0.72f,
+                w * 0.36f,
+                h * 0.20f,
+                w * 0.70f,
                 intArrayOf(spec.accentSoftHex, Color.TRANSPARENT),
                 floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 0f, w, h, glowPaint)
+        canvas.drawRect(cardRect, ambientGlowPaint)
 
-        // 3. Indre glassflate med fin hvit glansramme
-        val inset = 28f
-        val cardRect = RectF(inset, inset, w - inset, h - inset)
-        val corner = 48f
-        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val iconHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.50f,
+                h * 0.40f,
+                w * 0.40f,
+                intArrayOf(withAlpha(spec.accentHex, 34), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(cardRect, iconHaloPaint)
+
+        val frostedSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f,
                 inset,
                 0f,
-                h - inset,
-                Color.argb(38, 255, 255, 255),
-                Color.argb(12, 255, 255, 255),
+                h * 0.56f,
+                Color.argb(22, 255, 255, 255),
+                Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRoundRect(cardRect, corner, corner, glassFill)
+        canvas.drawRect(cardRect, frostedSheenPaint)
 
-        val glassBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.restore()
+
+        // 3. Crisp glowing colored neon rim border (outer soft bloom + sharp 4.5f rim + top specular highlight).
+        val wideHaloRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.2f
-            color = Color.argb(56, 255, 255, 255)
+            strokeWidth = 18f
+            color = withAlpha(spec.accentHex, 40)
         }
-        canvas.drawRoundRect(cardRect, corner, corner, glassBorder)
+        canvas.drawRoundRect(cardRect, corner, corner, wideHaloRim)
+
+        val outerGlowRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10.5f
+            color = withAlpha(spec.accentHex, 115)
+        }
+        canvas.drawRoundRect(cardRect, corner, corner, outerGlowRim)
+
+        val sharpInnerRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.5f
+            color = withAlpha(spec.accentHex, 230)
+        }
+        canvas.drawRoundRect(cardRect, corner, corner, sharpInnerRim)
+
+        val topSpecularRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            shader = LinearGradient(
+                0f,
+                inset,
+                0f,
+                h * 0.50f,
+                Color.argb(128, 255, 255, 255),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(cardRect, corner, corner, topSpecularRim)
 
         // 4. Sentralt tjenestesymbol
         val cx = w * 0.5f
@@ -323,6 +393,7 @@ object AutoTileArtworkGenerator {
         when (spec.iconKind) {
             IconKind.SOUND_BARS -> drawSoundBarsIcon(canvas, cx, cy, spec.accentHex)
             IconKind.NOTES -> drawNotesIcon(canvas, cx, cy, spec.accentHex)
+            IconKind.YOUTUBE_MUSIC -> drawYouTubeMusicIcon(canvas, cx, cy, spec.accentHex)
             IconKind.HEADPHONES -> drawHeadphonesIcon(canvas, cx, cy, spec.accentHex)
             IconKind.MICROPHONE -> drawMicrophoneIcon(canvas, cx, cy, spec.accentHex)
             IconKind.BOOK -> drawBookIcon(canvas, cx, cy, spec.accentHex)
@@ -333,19 +404,20 @@ object AutoTileArtworkGenerator {
             IconKind.NRK_CHANNEL -> drawNrkChannelBadge(canvas, cx, cy, spec.accentHex, spec.channelCode)
         }
 
-        // 5. Rent, kontrastrikt navn nederst på glasskortet
+        // 5. Clean bold white label at h * 0.80f.
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             textSize = when {
-                spec.label.length > 12 -> 30f
-                spec.label.length > 9 -> 33f
-                else -> 36f
+                spec.label.length > 13 -> 28f
+                spec.label.length > 9 -> 31f
+                else -> 34f
             }
+            letterSpacing = 0.01f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+            setShadowLayer(8f, 0f, 3f, Color.argb(175, 0, 0, 0))
         }
-        canvas.drawText(spec.label, cx, h * 0.81f, labelPaint)
+        canvas.drawText(spec.label, cx, h * 0.80f, labelPaint)
     }
 
     // Symbolene er nøytrale og tegnet her. De skal ikke ligne logoene til tjenestene.
@@ -377,6 +449,27 @@ object AutoTileArtworkGenerator {
         canvas.drawLine(cx - 24f, cy - 38f, cx + 40f, cy - 50f, strokePaint(Color.WHITE, 16f))
         canvas.drawOval(RectF(cx - 56f, cy + 20f, cx - 20f, cy + 50f), fillPaint(accent))
         canvas.drawOval(RectF(cx + 8f, cy + 8f, cx + 44f, cy + 38f), fillPaint(accent))
+    }
+
+    /** Play disc icon for YouTube Music tile. */
+    private fun drawYouTubeMusicIcon(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
+        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        canvas.drawCircle(cx, cy, 50f, discPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.8f
+            color = Color.WHITE
+        }
+        canvas.drawCircle(cx, cy, 29f, ringPaint)
+
+        val playPath = Path().apply {
+            moveTo(cx - 8.5f, cy - 13f)
+            lineTo(cx + 14.5f, cy)
+            lineTo(cx - 8.5f, cy + 13f)
+            close()
+        }
+        canvas.drawPath(playPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
     }
 
     /** Hodetelefoner. */
@@ -463,12 +556,12 @@ object AutoTileArtworkGenerator {
 
     private fun drawNrkChannelBadge(canvas: Canvas, cx: Float, cy: Float, accent: Int, code: String) {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
-        val r = RectF(cx - 76f, cy - 48f, cx + 76f, cy + 48f)
-        canvas.drawRoundRect(r, 24f, 24f, fill)
+        val r = RectF(cx - 68f, cy - 40f, cx + 68f, cy + 40f)
+        canvas.drawRoundRect(r, 20f, 20f, fill)
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
-            textSize = if (code.length >= 4) 38f else 48f
+            textSize = if (code.length >= 4) 36f else 44f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         canvas.drawText(code, cx, cy + (tp.textSize * 0.35f), tp)

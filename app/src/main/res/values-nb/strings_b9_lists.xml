@@ -7,13 +7,18 @@
     <string name="b9_lists_cd_close_search">Lukk søk</string>
     <string name="b9_lists_action_play_now">Spill nå</string>
     <string name="b9_lists_action_play_next">Spill neste</string>
-    <string name="b9_lists_action_add_to_queue">Legg i kø</string>
+    <string name="b9_lists_action_add_to_queue">Legg sist i køen</string>
     <string name="b9_lists_action_go_to_album">Gå til album</string>
     <string name="b9_lists_action_go_to_artist">Gå til artist</string>
     <string name="b9_lists_action_go_to_series">Gå til serie</string>
     <string name="b9_lists_action_go_to_channel">Kanal-EPG og podkaster</string>
     <string name="b9_lists_action_music_info">Musikkinformasjon</string>
     <string name="b9_lists_action_details">Detaljer</string>
+    <string name="b9_lists_action_add_to_favorites">Legg til i Favoritter</string>
+    <string name="b9_lists_action_remove_from_favorites">Fjern fra Favoritter</string>
+    <string name="b9_lists_action_play_short">Spill</string>
+    <string name="b9_lists_action_mix">Miks</string>
+    <string name="b9_lists_action_open_in_service">Åpne i %1$s</string>
 
     <!-- MusicTab -->
     <string name="b9_lists_music_pill_albums">Album</string>
@@ -30,12 +35,15 @@
     <string name="b9_lists_nrk_epg_hint">Trykk for EPG og podkaster</string>
     <string name="b9_lists_nrk_playing_now">Spiller nå</string>
     <string name="b9_lists_nrk_select_series_hint">Velg en podkast eller et program for å se episoder.</string>
+    <string name="b9_lists_nrk_live_card_title">NRK Radio Direkte</string>
+    <string name="b9_lists_nrk_on_air_now">På lufta nå: %1$s</string>
 
     <!-- StorytelTab -->
     <string name="b9_lists_storytel_book_details">Lydbokdetaljer</string>
     <string name="b9_lists_storytel_open_chapters">Åpne kapitler</string>
     <string name="b9_lists_storytel_select_book_hint">Velg en lydbok fra bokhyllen for å se detaljer.</string>
     <string name="b9_lists_storytel_progress_pct">%1$d %% lyttet</string>
+    <string name="b9_lists_storytel_more_by_author">Mer av %1$s</string>
 
     <!-- PocketTab -->
     <string name="b9_lists_pocket_more_library">Mer</string>

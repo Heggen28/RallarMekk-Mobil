@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -73,6 +75,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,9 +94,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
+import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.NowPlayingState
+import no.trm.mobil.lyrion.PreferredStreamingService
+import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.player.PhonePlayerPhase
 import no.trm.mobil.player.PhonePlayerStatus
 
@@ -171,6 +178,16 @@ fun RoonRootScreen(
         RoonTab.PODKASTER -> controller.hasPocketBack()
         RoonTab.OVERSIKT -> false
     }
+    val navigateActiveSubBack: () -> Unit = {
+        when (ui.activeTab) {
+            RoonTab.MUSIKK_TIDAL -> controller.navigateMusicBack()
+            RoonTab.NRK -> controller.navigateNrkBack()
+            RoonTab.STORYTEL -> controller.navigateStorytelBack()
+            RoonTab.PODKASTER -> controller.navigatePocketBack()
+            RoonTab.OVERSIKT -> false
+        }
+    }
+
     val hasModalOpen = ui.showNowPlaying ||
         ui.showZoneSheet ||
         ui.sleepTimerSheetOpen ||
@@ -206,6 +223,8 @@ fun RoonRootScreen(
             ResponsiveLayout.resolveDeviceLayout(maxWidth.value.toInt(), maxHeight.value.toInt())
         }
         val activeNavTab = tabs.getOrNull(pagerState.targetPage) ?: ui.activeTab
+        val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
+            ui.selectedMac.equals(phonePlayerStatus.virtualMac, ignoreCase = true)
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -219,24 +238,30 @@ fun RoonRootScreen(
                         .statusBarsPadding()
                 ) {
                     RoonHeaderBar(
+                        ui = ui,
+                        activeTab = activeNavTab,
+                        hasSubBack = hasTabSubBack,
+                        isPhoneZone = isPhoneZone,
                         tunnelState = tunnelState,
                         phonePlayerStatus = phonePlayerStatus,
+                        onSubBack = navigateActiveSubBack,
                         onBrandClick = onRetryConnection,
+                        onZoneClick = { controller.setZoneSheetOpen(true) },
                         onPlayerClick = onOpenPlayerDialog,
                         onSetupClick = onOpenSetupDialog
                     )
                     TunnelAlertBanner(tunnelState = tunnelState, onRetry = onRetryConnection)
-                    HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+                    HorizontalDivider(color = RoonColors.Hairline.copy(alpha = 0.72f), thickness = 0.5.dp)
                 }
             },
             bottomBar = {
                 when {
                     !deviceLayout.useNavigationRail -> {
-                        // PHONE_PORTRAIT: Compact Mini-Player stacked directly above fixed bottom NavigationBar
+                        // PHONE_PORTRAIT: Floating rounded Mini-Player card above pill-free gold Bottom Navigation
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(RoonColors.FooterBg)
+                                .background(RoonColors.Background)
                         ) {
                             RoonMiniPlayerBar(
                                 ui = ui,
@@ -261,10 +286,9 @@ fun RoonRootScreen(
                                 onTogglePlayPause = { controller.togglePlayPause() },
                                 onNextTrack = { controller.skipTrack(1) },
                                 onSeekForward30 = { controller.seekRelativeSeconds(30) },
-                                onOpenSignalPath = { controller.setSignalPathOpen(true) },
-                                onOpenZoneSheet = { controller.setZoneSheetOpen(true) }
+                                onOpenSignalPath = { controller.setSignalPathOpen(true) }
                             )
-                            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+                            HorizontalDivider(color = RoonColors.Hairline.copy(alpha = 0.8f), thickness = 0.5.dp)
                             RoonBottomNavigationBar(
                                 tabs = tabs,
                                 activeTab = activeNavTab,
@@ -274,11 +298,12 @@ fun RoonRootScreen(
                     }
 
                     deviceLayout.useDockedTabletTransportBar -> {
-                        // TABLET_PORTRAIT / TABLET_LANDSCAPE: Full-width Docked Roon Bottom Transport Bar
+                        // TABLET_PORTRAIT / TABLET_LANDSCAPE: Full-width Docked Roon Remote Bottom Transport Bar
                         RoonDockedTabletTransportBar(
                             ui = ui,
                             tunnelState = tunnelState,
                             phonePlayerStatus = phonePlayerStatus,
+                            isLandscapeTablet = deviceLayout == TrmDeviceLayout.TABLET_LANDSCAPE,
                             onOpenNowPlaying = { controller.setNowPlayingOpen(true) },
                             onTitleClick = {
                                 if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
@@ -294,9 +319,11 @@ fun RoonRootScreen(
                                     controller.onNowPlayingArtistClick()
                                 }
                             },
+                            onToggleShuffle = { controller.toggleShuffle() },
                             onPrevTrack = { controller.skipTrack(-1) },
                             onTogglePlayPause = { controller.togglePlayPause() },
                             onNextTrack = { controller.skipTrack(1) },
+                            onToggleRepeat = { controller.toggleRepeat() },
                             onSeekRelative = { controller.seekRelativeSeconds(it) },
                             onSeekTo = { controller.seekTo(it) },
                             onSetVolume = { controller.setVolume(it) },
@@ -307,7 +334,7 @@ fun RoonRootScreen(
                     }
 
                     else -> {
-                        // PHONE_LANDSCAPE: Compact Mini-Player bar along the bottom
+                        // PHONE_LANDSCAPE: Floating Mini-Player card along the bottom
                         RoonMiniPlayerBar(
                             ui = ui,
                             tunnelState = tunnelState,
@@ -331,8 +358,7 @@ fun RoonRootScreen(
                             onTogglePlayPause = { controller.togglePlayPause() },
                             onNextTrack = { controller.skipTrack(1) },
                             onSeekForward30 = { controller.seekRelativeSeconds(30) },
-                            onOpenSignalPath = { controller.setSignalPathOpen(true) },
-                            onOpenZoneSheet = { controller.setZoneSheetOpen(true) }
+                            onOpenSignalPath = { controller.setSignalPathOpen(true) }
                         )
                     }
                 }
@@ -349,6 +375,7 @@ fun RoonRootScreen(
                         tabs = tabs,
                         activeTab = activeNavTab,
                         showLabels = deviceLayout.showWideRailLabels || deviceLayout.isTablet,
+                        showTopEmblem = deviceLayout == TrmDeviceLayout.TABLET_LANDSCAPE,
                         onSelectTab = onSelectTab
                     )
                     Box(
@@ -361,7 +388,7 @@ fun RoonRootScreen(
 
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (deviceLayout.usePermanentNowPlayingSidePanel) 0.58f else 1f)
                         .fillMaxHeight()
                         .background(RoonColors.Background)
                 ) {
@@ -397,6 +424,24 @@ fun RoonRootScreen(
                             )
                         }
                     }
+                }
+
+                if (deviceLayout.usePermanentNowPlayingSidePanel) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(RoonColors.Hairline)
+                    )
+                    RoonTabletEmbeddedNowPlayingPane(
+                        ui = ui,
+                        tunnelState = tunnelState,
+                        phonePlayerStatus = phonePlayerStatus,
+                        controller = controller,
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight()
+                    )
                 }
             }
         }
@@ -494,7 +539,8 @@ fun RoonRootScreen(
                     controller.closeNrkChannelDetail()
                     controller.openNrkPodcast(it)
                 },
-                onDismiss = { controller.closeNrkChannelDetail() }
+                onDismiss = { controller.closeNrkChannelDetail() },
+                controller = controller
             )
         }
 
@@ -505,7 +551,8 @@ fun RoonRootScreen(
                     controller.closeNowPlayingShowNotes()
                     controller.openCurrentPodcastOrChannelPage()
                 },
-                onDismiss = { controller.closeNowPlayingShowNotes() }
+                onDismiss = { controller.closeNowPlayingShowNotes() },
+                controller = controller
             )
         }
 
@@ -596,9 +643,9 @@ private fun RoonBottomNavigationBar(
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = RoonColors.RoonGold,
                     selectedTextColor = RoonColors.RoonGold,
-                    indicatorColor = RoonColors.RoonGold.copy(alpha = 0.14f),
-                    unselectedIconColor = RoonColors.TextSecondary,
-                    unselectedTextColor = RoonColors.TextSecondary
+                    indicatorColor = Color.Transparent,
+                    unselectedIconColor = RoonColors.TextMuted,
+                    unselectedTextColor = RoonColors.TextMuted
                 )
             )
         }
@@ -610,13 +657,34 @@ private fun RoonSideNavigationRail(
     tabs: List<RoonTab>,
     activeTab: RoonTab,
     showLabels: Boolean,
+    showTopEmblem: Boolean,
     onSelectTab: (RoonTab) -> Unit
 ) {
     NavigationRail(
         containerColor = RoonColors.FooterBg,
-        contentColor = RoonColors.TextPrimary
+        contentColor = RoonColors.TextPrimary,
+        header = if (showTopEmblem) {
+            {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp, bottom = 6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(RoonColors.SurfaceElevated)
+                        .border(1.dp, RoonColors.Hairline, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_stat_trm_r),
+                        contentDescription = null,
+                        tint = RoonColors.TextPrimary.copy(alpha = 0.9f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        } else null
     ) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         for (tab in tabs) {
             val selected = tab == activeTab
             NavigationRailItem(
@@ -624,11 +692,26 @@ private fun RoonSideNavigationRail(
                 onClick = { onSelectTab(tab) },
                 alwaysShowLabel = showLabels,
                 icon = {
-                    Icon(
-                        imageVector = navIcon(tab),
-                        contentDescription = stringResource(navLabelRes(tab)),
-                        modifier = Modifier.size(21.dp)
-                    )
+                    Box(
+                        modifier = Modifier.width(44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(2.5.dp)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(RoonColors.RoonGold)
+                            )
+                        }
+                        Icon(
+                            imageVector = navIcon(tab),
+                            contentDescription = stringResource(navLabelRes(tab)),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 },
                 label = if (showLabels) {
                     {
@@ -644,9 +727,9 @@ private fun RoonSideNavigationRail(
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = RoonColors.RoonGold,
                     selectedTextColor = RoonColors.RoonGold,
-                    indicatorColor = RoonColors.RoonGold.copy(alpha = 0.14f),
-                    unselectedIconColor = RoonColors.TextSecondary,
-                    unselectedTextColor = RoonColors.TextSecondary
+                    indicatorColor = Color.Transparent,
+                    unselectedIconColor = RoonColors.TextMuted,
+                    unselectedTextColor = RoonColors.TextMuted
                 )
             )
         }
@@ -669,7 +752,7 @@ private fun RoonVolumeHudOverlay(
             val safeMax = hud.maxVol.coerceIn(10, 100)
             val targetFrac = (hud.volume.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
             val animatedFrac by animateFloatAsState(targetValue = targetFrac, label = "roonVolumeHud")
-            val accentColor = if (hud.isAtCap) RoonColors.WarningAmber else RoonColors.Accent
+            val accentColor = if (hud.isAtCap) RoonColors.WarningAmber else RoonColors.RoonGold
 
             Surface(
                 color = RoonColors.SurfaceElevated.copy(alpha = 0.97f),
@@ -679,7 +762,7 @@ private fun RoonVolumeHudOverlay(
                     .fillMaxWidth()
                     .border(
                         width = 1.dp,
-                        color = if (hud.isAtCap) RoonColors.WarningAmber.copy(alpha = 0.7f) else RoonColors.Accent.copy(alpha = 0.55f),
+                        color = if (hud.isAtCap) RoonColors.WarningAmber.copy(alpha = 0.7f) else RoonColors.RoonGold.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(12.dp)
                     )
             ) {
@@ -692,7 +775,7 @@ private fun RoonVolumeHudOverlay(
                     Icon(
                         imageVector = if (hud.isLocalPhone) TrmIcons.Smartphone else TrmIcons.Speaker,
                         contentDescription = null,
-                        tint = if (hud.isAtCap) RoonColors.WarningAmber else RoonColors.TunnelCyan,
+                        tint = if (hud.isAtCap) RoonColors.WarningAmber else RoonColors.RoonGold,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(10.dp))
@@ -774,14 +857,15 @@ private fun RoonBrandMark(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(RoonColors.BrandMarkRed),
+            .background(RoonColors.SurfaceElevated)
+            .border(1.5.dp, RoonColors.RoonGold.copy(alpha = 0.65f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_stat_trm_r),
             contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.82f)
+            tint = RoonColors.RoonGold,
+            modifier = Modifier.size(size * 0.76f)
         )
     }
 }
@@ -823,9 +907,9 @@ private fun RoonWelcomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = RoonColors.Accent,
+                containerColor = RoonColors.RoonGold,
                 contentColor = Color(0xFF111215)
             )
         ) {
@@ -839,7 +923,7 @@ private fun RoonWelcomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, RoonColors.Hairline),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = RoonColors.TextSecondary)
         ) {
@@ -848,11 +932,21 @@ private fun RoonWelcomeScreen(
     }
 }
 
+/**
+ * Slim contextual top header: understated RallarMekk serif + subtle connection dot on Home,
+ * clean back arrow + contextual title on inner sub-views, and compact zone pill + phone status + gear on right.
+ */
 @Composable
 private fun RoonHeaderBar(
+    ui: RoonUiState,
+    activeTab: RoonTab,
+    hasSubBack: Boolean,
+    isPhoneZone: Boolean,
     tunnelState: TunnelState,
     phonePlayerStatus: PhonePlayerStatus,
+    onSubBack: () -> Unit,
     onBrandClick: () -> Unit,
+    onZoneClick: () -> Unit,
     onPlayerClick: () -> Unit,
     onSetupClick: () -> Unit
 ) {
@@ -861,7 +955,8 @@ private fun RoonHeaderBar(
         TunnelState.ProbingLan, is TunnelState.ConnectingSsh, is TunnelState.BackingOff -> RoonColors.WarningAmber
         else -> RoonColors.ErrorRed
     }
-    val brandText = when (tunnelState) {
+    val isConnected = tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh
+    val connectionText = when (tunnelState) {
         is TunnelState.ConnectedSsh -> if (tunnelState.slimPortBlocked) "RallarMekk (:9000)" else "RallarMekk"
         is TunnelState.ConnectedLan -> "RallarMekk"
         TunnelState.ProbingLan, is TunnelState.ConnectingSsh -> stringResource(R.string.main_status_connecting)
@@ -873,61 +968,121 @@ private fun RoonHeaderBar(
         is TunnelState.Error -> stringResource(R.string.main_status_error)
     }
 
+    val subTitle = when (activeTab) {
+        RoonTab.MUSIKK_TIDAL -> ui.selectedAlbum?.title
+            ?: ui.selectedArtist?.name
+            ?: ui.musicBreadcrumbs.lastOrNull()?.title
+        RoonTab.NRK -> ui.nrkSeriesDetail?.title
+            ?: ui.nrkOpenPageTitle.takeIf { ui.nrkOpenPageId != null && it.isNotBlank() }
+        RoonTab.STORYTEL -> ui.storytelBreadcrumbs.lastOrNull()?.title
+        RoonTab.PODKASTER -> ui.pocketPodcastDetail?.title
+            ?: ui.selectedPocketSub?.title
+            ?: ui.pocketActiveFolder?.folderName
+            ?: ui.pocketActivePlaylist?.title
+            ?: ui.pocketDiscoverListTitle.takeIf { ui.pocketDiscoverListSourceId != null && it.isNotBlank() }
+        RoonTab.OVERSIKT -> null
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onBrandClick)
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RoonBrandMark(size = 26.dp)
-            Spacer(Modifier.width(9.dp))
-            Text(
-                text = brandText,
-                fontFamily = FontFamily.Serif,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = RoonColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
+        if (hasSubBack) {
+            Row(
                 modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onSubBack)
+                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.b9_shell_cd_back),
+                    tint = RoonColors.TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = subTitle?.takeIf { it.isNotBlank() } ?: stringResource(navLabelRes(activeTab)),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            val headerTitle = when {
+                !isConnected -> connectionText
+                activeTab == RoonTab.OVERSIKT -> connectionText
+                else -> stringResource(navLabelRes(activeTab))
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBrandClick)
+                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerTitle,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoonColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
         }
 
+        Spacer(Modifier.width(6.dp))
+        ZoneSelectorPill(
+            isPhoneZone = isPhoneZone,
+            zoneName = ui.selectedPlayer?.name,
+            roundedPill = true,
+            onClick = onZoneClick
+        )
+
         val phoneTint = when (phonePlayerStatus.phase) {
-            PhonePlayerPhase.PLAYING -> RoonColors.SignalViolet
+            PhonePlayerPhase.PLAYING -> RoonColors.RoonGold
             PhonePlayerPhase.CONNECTED -> RoonColors.LosslessGreen
             PhonePlayerPhase.STARTING -> RoonColors.WarningAmber
             PhonePlayerPhase.BLOCKED_SLIM_PORT, PhonePlayerPhase.ERROR -> RoonColors.ErrorRed
-            PhonePlayerPhase.OFF -> RoonColors.TextSecondary
+            PhonePlayerPhase.OFF -> RoonColors.TextMuted
         }
-        IconButton(onClick = onPlayerClick) {
+        IconButton(
+            onClick = onPlayerClick,
+            modifier = Modifier.size(34.dp)
+        ) {
             Icon(
                 imageVector = TrmIcons.Smartphone,
                 contentDescription = stringResource(R.string.main_cd_phone_player),
                 tint = phoneTint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
-        IconButton(onClick = onSetupClick) {
+        IconButton(
+            onClick = onSetupClick,
+            modifier = Modifier.size(34.dp)
+        ) {
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = stringResource(R.string.main_cd_setup),
                 tint = RoonColors.TextSecondary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
@@ -967,15 +1122,25 @@ private fun TunnelAlertBanner(
     }
 }
 
-private data class ArcBrowseCardSpec(
+private data class FrostedSourceCardSpec(
+    val id: String,
     val title: String,
-    val subtitle: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val iconTint: Color,
+    val isPlaying: Boolean,
+    val onClick: () -> Unit
+)
+
+private data class QuickBrowseChipSpec(
+    val title: String,
     val icon: ImageVector,
     val accent: Color,
     val isActive: Boolean,
     val onClick: () -> Unit
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RoonOverviewTab(
     ui: RoonUiState,
@@ -984,11 +1149,227 @@ private fun RoonOverviewTab(
 ) {
     val np = ui.nowPlaying
     val isPlaying = np.mode == "play"
+    var contextAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
 
-    val browseCards = listOf(
-        ArcBrowseCardSpec(
+    contextAlbum?.let { album ->
+        RoonMediaContextSheet(
+            title = album.title,
+            subtitle = album.artist,
+            imagePath = album.imagePath,
+            accentColor = RoonColors.RoonGold,
+            onDismiss = { contextAlbum = null },
+            onPlayNow = { controller.playAlbum(album) },
+            onPlayNext = { controller.queueAlbum(album, QueueMode.NEXT) },
+            onAddToQueue = { controller.queueAlbum(album, QueueMode.END) },
+            onGoToArtist = if (album.artist.isNotBlank()) {
+                { controller.openArtistInPreferredStreamingService(album.artist) }
+            } else null,
+            onMusicInfo = {
+                controller.openMusicInformation(artist = album.artist, album = album.title)
+            }
+        )
+    }
+
+    // Build signature Hero Frosted-Glass Source Cards (always balanced as 4 or 6 cards)
+    val nrkRadioLabel = stringResource(R.string.b9_shell_source_nrk_radio)
+    val libraryLabel = stringResource(R.string.b9_shell_source_library)
+    val radioParadiseLabel = stringResource(R.string.b9_shell_source_radio_paradise)
+
+    val prefService = ui.preferredStreamingService
+    val tidalApp = ui.musicApps.firstOrNull { it.cmd.equals("tidal", ignoreCase = true) }
+    val spotifyApp = ui.musicApps.firstOrNull {
+        it.cmd.equals("spotty", ignoreCase = true) || it.cmd.contains("spotify", ignoreCase = true)
+    }
+    val ytMusicApp = ui.musicApps.firstOrNull {
+        it.cmd.contains("youtube", ignoreCase = true) || it.cmd.equals("ytmusic", ignoreCase = true)
+    }
+    val rpApp = ui.musicApps.firstOrNull {
+        it.cmd.contains("radioparadise", ignoreCase = true)
+    }
+
+    val isBadgeSpotify = np.badge.contains("spotify", ignoreCase = true) || np.badge.contains("spotty", ignoreCase = true)
+    val isBadgeYtMusic = np.badge.contains("youtube", ignoreCase = true)
+    val isBadgeRp = np.badge.contains("paradise", ignoreCase = true)
+
+    val primaryServiceCard = when (prefService) {
+        PreferredStreamingService.SPOTIFY -> FrostedSourceCardSpec(
+            id = "spotify",
+            title = "Spotify",
+            icon = TrmIcons.SpotifyMark,
+            accentColor = RoonColors.SpotifyGreen,
+            iconTint = RoonColors.SpotifyGreen,
+            isPlaying = isPlaying && np.source == "music" && isBadgeSpotify,
+            onClick = {
+                if (spotifyApp != null) {
+                    controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                    controller.selectMusicApp(spotifyApp.cmd)
+                } else {
+                    controller.openStreamingServicesRoot()
+                }
+            }
+        )
+        PreferredStreamingService.YOUTUBE_MUSIC -> FrostedSourceCardSpec(
+            id = "youtubemusic",
+            title = "YouTube Music",
+            icon = TrmIcons.YouTubeMusicMark,
+            accentColor = RoonColors.YouTubeRed,
+            iconTint = RoonColors.YouTubeRed,
+            isPlaying = isPlaying && np.source == "music" && isBadgeYtMusic,
+            onClick = {
+                if (ytMusicApp != null) {
+                    controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                    controller.selectMusicApp(ytMusicApp.cmd)
+                } else {
+                    controller.openStreamingServicesRoot()
+                }
+            }
+        )
+        PreferredStreamingService.TIDAL -> FrostedSourceCardSpec(
+            id = "tidal",
+            title = "TIDAL",
+            icon = TrmIcons.TidalMark,
+            accentColor = RoonColors.TidalCyan,
+            iconTint = Color.White,
+            isPlaying = isPlaying && np.source == "music" && !isBadgeSpotify && !isBadgeYtMusic && !isBadgeRp,
+            onClick = {
+                if (tidalApp != null) {
+                    controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                    controller.selectMusicApp(tidalApp.cmd)
+                } else {
+                    controller.openStreamingServicesRoot()
+                }
+            }
+        )
+    }
+
+    val sourceCards = buildList {
+        add(primaryServiceCard)
+        add(
+            FrostedSourceCardSpec(
+                id = "nrk",
+                title = nrkRadioLabel,
+                icon = TrmIcons.RadioWavesMark,
+                accentColor = RoonColors.NrkBlue,
+                iconTint = RoonColors.NrkBlue,
+                isPlaying = isPlaying && (np.source == "nrk_live" || np.source == "nrk_prog"),
+                onClick = { controller.openNrkRadioBrowse() }
+            )
+        )
+        if (ui.hasStorytel) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "storytel",
+                    title = "Storytel",
+                    icon = TrmIcons.StorytelMark,
+                    accentColor = RoonColors.StorytelOrange,
+                    iconTint = RoonColors.StorytelOrange,
+                    isPlaying = isPlaying && np.source == "storytel",
+                    onClick = { controller.selectTab(RoonTab.STORYTEL) }
+                )
+            )
+        }
+        add(
+            FrostedSourceCardSpec(
+                id = "pocket",
+                title = "Pocket Casts",
+                icon = TrmIcons.PocketCastsMark,
+                accentColor = RoonColors.PocketCoral,
+                iconTint = RoonColors.PocketCoral,
+                isPlaying = isPlaying && np.source == "pocket",
+                onClick = { controller.selectTab(RoonTab.PODKASTER) }
+            )
+        )
+
+        // Append installed secondary music sources (YouTube Music / Spotify / Radio Paradise)
+        if (ytMusicApp != null && primaryServiceCard.id != "youtubemusic" && size < 6) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "youtubemusic",
+                    title = "YouTube Music",
+                    icon = TrmIcons.YouTubeMusicMark,
+                    accentColor = RoonColors.YouTubeRed,
+                    iconTint = RoonColors.YouTubeRed,
+                    isPlaying = isPlaying && np.source == "music" && isBadgeYtMusic,
+                    onClick = {
+                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                        controller.selectMusicApp(ytMusicApp.cmd)
+                    }
+                )
+            )
+        }
+        if (spotifyApp != null && primaryServiceCard.id != "spotify" && size < 6) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "spotify",
+                    title = "Spotify",
+                    icon = TrmIcons.SpotifyMark,
+                    accentColor = RoonColors.SpotifyGreen,
+                    iconTint = RoonColors.SpotifyGreen,
+                    isPlaying = isPlaying && np.source == "music" && isBadgeSpotify,
+                    onClick = {
+                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                        controller.selectMusicApp(spotifyApp.cmd)
+                    }
+                )
+            )
+        }
+        if (rpApp != null && size < 6) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "radioparadise",
+                    title = radioParadiseLabel,
+                    icon = TrmIcons.RadioWavesMark,
+                    accentColor = RoonColors.TunnelCyan,
+                    iconTint = RoonColors.TunnelCyan,
+                    isPlaying = isPlaying && np.source == "music" && isBadgeRp,
+                    onClick = {
+                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                        controller.selectMusicApp(rpApp.cmd)
+                    }
+                )
+            )
+        }
+        if (tidalApp != null && primaryServiceCard.id != "tidal" && size < 6) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "tidal",
+                    title = "TIDAL",
+                    icon = TrmIcons.TidalMark,
+                    accentColor = RoonColors.TidalCyan,
+                    iconTint = Color.White,
+                    isPlaying = isPlaying && np.source == "music" && !isBadgeSpotify && !isBadgeYtMusic && !isBadgeRp,
+                    onClick = {
+                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                        controller.selectMusicApp(tidalApp.cmd)
+                    }
+                )
+            )
+        }
+
+        // Keep the hero grid strictly even (2x2 or 3x2) by rounding odd counts with Library
+        if (size % 2 != 0 && size < 6) {
+            add(
+                FrostedSourceCardSpec(
+                    id = "library",
+                    title = libraryLabel,
+                    icon = TrmIcons.LibraryMusic,
+                    accentColor = RoonColors.SignalViolet,
+                    iconTint = RoonColors.SignalViolet,
+                    isPlaying = false,
+                    onClick = {
+                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
+                        controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
+                        controller.setLibraryViewMode(LibraryViewMode.ALBUMS)
+                    }
+                )
+            )
+        }
+    }
+
+    // Compact Roon ARC 4-chip quick-browse strip (keeping NRK Radio on the 4th slot)
+    val browseChips = listOf(
+        QuickBrowseChipSpec(
             title = stringResource(R.string.b9_shell_browse_albums),
-            subtitle = stringResource(R.string.b9_shell_browse_albums_sub),
             icon = TrmIcons.Album,
             accent = RoonColors.RoonGold,
             isActive = isPlaying && np.source == "music",
@@ -998,9 +1379,8 @@ private fun RoonOverviewTab(
                 controller.setLibraryViewMode(LibraryViewMode.ALBUMS)
             }
         ),
-        ArcBrowseCardSpec(
+        QuickBrowseChipSpec(
             title = stringResource(R.string.b9_shell_browse_artists),
-            subtitle = stringResource(R.string.b9_shell_browse_artists_sub),
             icon = TrmIcons.Person,
             accent = RoonColors.SignalViolet,
             isActive = false,
@@ -1010,17 +1390,15 @@ private fun RoonOverviewTab(
                 controller.setLibraryViewMode(LibraryViewMode.ARTISTS)
             }
         ),
-        ArcBrowseCardSpec(
+        QuickBrowseChipSpec(
             title = stringResource(R.string.b9_shell_browse_streaming),
-            subtitle = stringResource(R.string.b9_shell_browse_streaming_sub),
             icon = TrmIcons.Public,
             accent = RoonColors.TidalCyan,
             isActive = false,
             onClick = { controller.openStreamingServicesRoot() }
         ),
-        ArcBrowseCardSpec(
+        QuickBrowseChipSpec(
             title = stringResource(R.string.b9_shell_browse_nrk_radio),
-            subtitle = stringResource(R.string.b9_shell_browse_nrk_radio_sub),
             icon = TrmIcons.Radio,
             accent = RoonColors.NrkBlue,
             isActive = isPlaying && (np.source == "nrk_live" || np.source == "nrk_prog"),
@@ -1028,33 +1406,34 @@ private fun RoonOverviewTab(
         )
     )
 
+    val overviewAlbums = ui.recentAlbums.ifEmpty { ui.libraryAlbums }
+    val sourceCols = if (deviceLayout.isLandscape && sourceCards.size > 4) 3 else 2
+    val cardHeight = if (deviceLayout.isTablet) 124.dp else 108.dp
+    val albumCols = if (deviceLayout.isTablet || deviceLayout.isLandscape) 3 else 2
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Roon ARC 4-card Browse Grid
+        // 1. Signature Frosted-Glass Source Cards (2x2 or 3x2)
         item {
-            SectionHeading(
-                title = stringResource(R.string.b9_shell_browse_heading),
-                subtitle = ui.selectedPlayer?.name ?: stringResource(R.string.main_select_zone_below)
-            )
-            Spacer(Modifier.height(10.dp))
-            val browseCols = if (deviceLayout.isLandscape) 4 else 2
-            val browseRows = browseCards.chunked(browseCols)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (rowCards in browseRows) {
+            val sourceRows = sourceCards.chunked(sourceCols)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (rowSpecs in sourceRows) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        for (card in rowCards) {
-                            RoonArcBrowseCard(
-                                spec = card,
+                        for (spec in rowSpecs) {
+                            FrostedSourceCard(
+                                spec = spec,
+                                cardHeight = cardHeight,
+                                isTablet = deviceLayout.isTablet,
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        repeat(browseCols - rowCards.size) {
+                        repeat(sourceCols - rowSpecs.size) {
                             Spacer(Modifier.weight(1f))
                         }
                     }
@@ -1062,100 +1441,22 @@ private fun RoonOverviewTab(
             }
         }
 
-        // Frosted-glass TRM Overview cards (Quick Picks)
+        // 2. Compact Roon ARC 4-chip quick-browse strip
         item {
-            val hasArchived = ui.archivedTiles.isNotEmpty()
-            SectionHeading(
-                title = stringResource(R.string.main_section_quick_picks),
-                subtitle = if (hasArchived) "" else "",
-                actionLabel = if (hasArchived) stringResource(R.string.main_archived_count, ui.archivedTiles.size) else null,
-                onAction = if (hasArchived) { { controller.setArchivedTilesSheetOpen(true) } } else null
-            )
-            Spacer(Modifier.height(10.dp))
-            if (ui.tiles.isEmpty()) {
-                Text(
-                    text = if (hasArchived) {
-                        stringResource(R.string.main_all_tiles_archived)
-                    } else {
-                        stringResource(R.string.main_loading_tile_board)
-                    },
-                    color = RoonColors.TextMuted,
-                    fontSize = 13.sp
-                )
-            } else {
-                val cols = deviceLayout.overviewColumns
-                val rows = ui.tiles.chunked(cols)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (rowTiles in rows) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            for (tile in rowTiles) {
-                                RoonBoardTileCard(
-                                    tile = tile,
-                                    isCurrentlyPlaying = isTileCurrentlyPlaying(tile, np),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { controller.playTile(tile) },
-                                    onLongClick = { controller.openTileManager(tile) }
-                                )
-                            }
-                            repeat(cols - rowTiles.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(browseChips) { chip ->
+                    RoonQuickBrowseChip(spec = chip)
                 }
             }
         }
 
-        if (ui.musicApps.isNotEmpty()) {
+        // 3. Recent / Library Album Cover Grid (3 columns on tablet/landscape, 2 on phone portrait)
+        if (overviewAlbums.isNotEmpty()) {
             item {
-                SectionHeading(title = stringResource(R.string.main_section_streaming_services))
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(ui.musicApps) { appEntry ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            RoonColors.SurfaceElevated.copy(alpha = 0.8f),
-                                            RoonColors.Surface.copy(alpha = 0.92f)
-                                        )
-                                    )
-                                )
-                                .border(1.dp, RoonColors.Hairline, RoundedCornerShape(10.dp))
-                                .clickable {
-                                    controller.selectTab(RoonTab.MUSIKK_TIDAL)
-                                    controller.selectMusicApp(appEntry.cmd)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LyrionArtwork(
-                                imagePath = appEntry.iconPath,
-                                fallbackText = appEntry.name.take(3),
-                                modifier = Modifier.size(28.dp),
-                                cornerRadiusDp = 5
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = appEntry.name,
-                                color = RoonColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (ui.recentAlbums.isNotEmpty()) {
-            item {
-                val recentIsTidal = ui.recentAlbums.any { LyrionFormatters.isTidalExtId(it.extId) }
+                val recentIsTidal = overviewAlbums.any { LyrionFormatters.isTidalExtId(it.extId) }
                 SectionHeading(
                     title = if (recentIsTidal) {
                         stringResource(R.string.main_section_recent_tidal)
@@ -1165,37 +1466,108 @@ private fun RoonOverviewTab(
                     actionLabel = stringResource(R.string.main_action_show_all),
                     onAction = { controller.openTidalLibraryRecent() }
                 )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(ui.recentAlbums) { album ->
-                        Column(
-                            modifier = Modifier
-                                .width(136.dp)
-                                .clickable { controller.openOverviewRecentAlbum(album) }
+                Spacer(Modifier.height(12.dp))
+                val previewLimit = if (albumCols == 3) 9 else 6
+                val albumRows = overviewAlbums.take(previewLimit).chunked(albumCols)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    for (rowAlbums in albumRows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            LyrionArtwork(
-                                imagePath = album.imagePath,
-                                fallbackText = album.title,
-                                modifier = Modifier.size(136.dp),
-                                cornerRadiusDp = 8
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = album.title,
-                                color = RoonColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (album.artist.isNotBlank()) {
-                                Text(
-                                    text = album.artist,
-                                    color = RoonColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            for (album in rowAlbums) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .combinedClickable(
+                                            onClick = { controller.openOverviewRecentAlbum(album) },
+                                            onLongClick = { contextAlbum = album }
+                                        )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(
+                                                width = 1.dp,
+                                                color = RoonColors.Hairline.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                    ) {
+                                        LyrionArtwork(
+                                            imagePath = album.imagePath,
+                                            fallbackText = album.title,
+                                            modifier = Modifier.fillMaxSize(),
+                                            cornerRadiusDp = 10
+                                        )
+                                    }
+                                    Spacer(Modifier.height(7.dp))
+                                    Text(
+                                        text = album.title,
+                                        color = RoonColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (album.artist.isNotBlank()) {
+                                        Text(
+                                            text = album.artist,
+                                            color = RoonColors.TextSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(albumCols - rowAlbums.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Frosted-glass Quick Picks (ui.tiles) with long-press tile management & archive restore
+        if (ui.tiles.isNotEmpty() || ui.archivedTiles.isNotEmpty()) {
+            item {
+                val hasArchived = ui.archivedTiles.isNotEmpty()
+                SectionHeading(
+                    title = stringResource(R.string.main_section_quick_picks),
+                    actionLabel = if (hasArchived) stringResource(R.string.main_archived_count, ui.archivedTiles.size) else null,
+                    onAction = if (hasArchived) { { controller.setArchivedTilesSheetOpen(true) } } else null
+                )
+                Spacer(Modifier.height(10.dp))
+                if (ui.tiles.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.main_all_tiles_archived),
+                        color = RoonColors.TextMuted,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    val cols = if (deviceLayout == TrmDeviceLayout.TABLET_LANDSCAPE) 2 else deviceLayout.overviewColumns
+                    val rows = ui.tiles.chunked(cols)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (rowTiles in rows) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (tile in rowTiles) {
+                                    RoonBoardTileCard(
+                                        tile = tile,
+                                        isCurrentlyPlaying = isTileCurrentlyPlaying(tile, np),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { controller.playTile(tile) },
+                                        onLongClick = { controller.openTileManager(tile) }
+                                    )
+                                }
+                                repeat(cols - rowTiles.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -1205,107 +1577,143 @@ private fun RoonOverviewTab(
     }
 }
 
+/**
+ * Signature Nano Banana frosted-glass source card with dark charcoal glass gradient,
+ * soft colored radial inner glow, 1.5dp neon/gold rim border, centered vector brand mark,
+ * and warm gold "Playing now" pill badge.
+ */
 @Composable
-private fun RoonArcBrowseCard(
-    spec: ArcBrowseCardSpec,
+private fun FrostedSourceCard(
+    spec: FrostedSourceCardSpec,
+    cardHeight: Dp,
+    isTablet: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (spec.isActive) RoonColors.RoonGold else RoonColors.Hairline
-    val bgBrush = if (spec.isActive) {
-        Brush.linearGradient(
-            listOf(
-                RoonColors.RoonGold.copy(alpha = 0.16f),
-                RoonColors.Surface.copy(alpha = 0.92f)
-            )
+    val activeAccent = if (spec.isPlaying) RoonColors.RoonGold else spec.accentColor
+    val cardShape = RoundedCornerShape(16.dp)
+    val rimBrush = Brush.verticalGradient(
+        colors = listOf(
+            activeAccent.copy(alpha = if (spec.isPlaying) 0.96f else 0.82f),
+            activeAccent.copy(alpha = if (spec.isPlaying) 0.62f else 0.40f)
         )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                spec.accent.copy(alpha = 0.12f),
-                RoonColors.Surface.copy(alpha = 0.92f)
-            )
-        )
-    }
+    )
 
-    Column(
+    Box(
         modifier = modifier
-            .height(82.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bgBrush)
-            .border(
-                width = if (spec.isActive) 1.5.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(12.dp)
+            .height(cardHeight)
+            .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF181B22),
+                        Color(0xFF111318)
+                    )
+                )
             )
-            .clickable(onClick = spec.onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(spec.accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = spec.icon,
-                    contentDescription = null,
-                    tint = if (spec.isActive) RoonColors.RoonGold else spec.accent,
-                    modifier = Modifier.size(17.dp)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            activeAccent.copy(alpha = if (spec.isPlaying) 0.25f else 0.19f),
+                            activeAccent.copy(alpha = 0.05f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.42f),
+                        radius = size.maxDimension * 0.68f
+                    ),
+                    radius = size.maxDimension * 0.68f,
+                    center = Offset(size.width * 0.5f, size.height * 0.42f)
                 )
             }
-            if (spec.isActive) {
-                PlayingNowGoldBadge()
-            }
+            .border(
+                width = 1.5.dp,
+                brush = rimBrush,
+                shape = cardShape
+            )
+            .clickable(onClick = spec.onClick)
+            .padding(10.dp)
+    ) {
+        if (spec.isPlaying) {
+            PlayingNowGoldBadge(
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
         }
-        Column {
+
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = null,
+                tint = if (spec.isPlaying && spec.id == "tidal") RoonColors.RoonGold else spec.iconTint,
+                modifier = Modifier.size(if (isTablet) 36.dp else 32.dp)
+            )
+            Spacer(Modifier.height(if (isTablet) 10.dp else 8.dp))
             Text(
                 text = spec.title,
-                color = RoonColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = if (spec.isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
+                fontSize = if (isTablet) 15.sp else 14.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = spec.subtitle,
-                color = RoonColors.TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
         }
     }
 }
 
 @Composable
-private fun PlayingNowGoldBadge() {
+private fun RoonQuickBrowseChip(
+    spec: QuickBrowseChipSpec
+) {
+    val shape = RoundedCornerShape(999.dp)
+    val borderColor = if (spec.isActive) RoonColors.RoonGold.copy(alpha = 0.75f) else RoonColors.Hairline
+    val bgColor = if (spec.isActive) RoonColors.RoonGold.copy(alpha = 0.14f) else RoonColors.Surface
+
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(RoonColors.RoonGold.copy(alpha = 0.2f))
-            .border(1.dp, RoonColors.RoonGold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = spec.onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = TrmIcons.GraphicEq,
+            imageVector = spec.icon,
             contentDescription = null,
-            tint = RoonColors.RoonGold,
-            modifier = Modifier.size(11.dp)
+            tint = if (spec.isActive) RoonColors.RoonGold else spec.accent,
+            modifier = Modifier.size(15.dp)
         )
-        Spacer(Modifier.width(3.dp))
+        Text(
+            text = spec.title,
+            color = if (spec.isActive) RoonColors.RoonGold else RoonColors.TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PlayingNowGoldBadge(
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(RoonColors.RoonGold)
+            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
             text = stringResource(R.string.b9_shell_playing_now),
-            color = RoonColors.RoonGold,
+            color = Color(0xFF111318),
             fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1
         )
     }
@@ -1340,31 +1748,40 @@ private fun RoonBoardTileCard(
     onLongClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val bgBrush = if (isCurrentlyPlaying) {
-        Brush.verticalGradient(
-            listOf(
-                RoonColors.RoonGold.copy(alpha = 0.16f),
-                RoonColors.Surface.copy(alpha = 0.90f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                RoonColors.SurfaceElevated.copy(alpha = 0.72f),
-                RoonColors.Surface.copy(alpha = 0.88f)
-            )
-        )
-    }
+    val tileAccent = parseTileColorOrDefault(tile.colorHex)
+    val rimColor = if (isCurrentlyPlaying) RoonColors.RoonGold else RoonColors.Hairline
 
     Row(
         modifier = modifier
-            .height(68.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bgBrush)
+            .height(66.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF181B22),
+                        Color(0xFF12141A)
+                    )
+                )
+            )
+            .drawBehind {
+                val glow = if (isCurrentlyPlaying) RoonColors.RoonGold else tileAccent
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glow.copy(alpha = if (isCurrentlyPlaying) 0.20f else 0.12f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.18f, size.height * 0.5f),
+                        radius = size.width * 0.7f
+                    ),
+                    radius = size.width * 0.7f,
+                    center = Offset(size.width * 0.18f, size.height * 0.5f)
+                )
+            }
             .border(
                 width = if (isCurrentlyPlaying) 1.5.dp else 1.dp,
-                color = if (isCurrentlyPlaying) RoonColors.RoonGold else RoonColors.Hairline,
-                shape = RoundedCornerShape(10.dp)
+                color = rimColor,
+                shape = RoundedCornerShape(12.dp)
             )
             .combinedClickable(
                 onClick = onClick,
@@ -1373,15 +1790,15 @@ private fun RoonBoardTileCard(
                     onLongClick()
                 }
             )
-            .padding(8.dp),
+            .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         LyrionArtwork(
             imagePath = tile.imagePath,
             fallbackText = tile.name.take(4),
-            modifier = Modifier.size(48.dp),
-            cornerRadiusDp = 6,
-            accentTint = parseTileColorOrDefault(tile.colorHex)
+            modifier = Modifier.size(46.dp),
+            cornerRadiusDp = 8,
+            accentTint = tileAccent
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1499,6 +1916,11 @@ private fun resolveTransportBarMetadata(
     )
 }
 
+/**
+ * Floating rounded Mini-Player card (#191C23) with 1dp hairline border,
+ * 42dp cover art, clickable title/artist, Play/Pause + Skip/+30, and a thin 2dp
+ * warm gold (or NrkBlue when live) progress line clipped at the bottom edge of the card.
+ */
 @Composable
 private fun RoonMiniPlayerBar(
     ui: RoonUiState,
@@ -1511,8 +1933,7 @@ private fun RoonMiniPlayerBar(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onSeekForward30: () -> Unit,
-    onOpenSignalPath: () -> Unit,
-    onOpenZoneSheet: () -> Unit
+    onOpenSignalPath: () -> Unit
 ) {
     val np = ui.nowPlaying
     val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
@@ -1537,142 +1958,167 @@ private fun RoonMiniPlayerBar(
         zoneFallbackLabel = ui.selectedPlayer?.name ?: stringResource(R.string.main_choose_zone)
     )
 
-    Surface(
-        color = RoonColors.FooterBg,
-        modifier = Modifier.fillMaxWidth()
+    val cardShape = RoundedCornerShape(14.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (applyNavBarPadding) Modifier.navigationBarsPadding() else Modifier)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Column(
-            modifier = if (applyNavBarPadding) Modifier.navigationBarsPadding() else Modifier
+        Surface(
+            color = Color(0xFF191C23),
+            shape = cardShape,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .border(1.dp, RoonColors.Hairline, cardShape)
         ) {
-            LinearProgressIndicator(
-                progress = { frac },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = if (np.isLive) RoonColors.TunnelCyan else RoonColors.RoonGold,
-                trackColor = RoonColors.Hairline
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenNowPlaying)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LyrionArtwork(
-                    imagePath = np.artworkPath,
-                    fallbackImagePath = np.fallbackArtworkPath,
-                    fallbackText = np.badge,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clickable(onClick = onOpenNowPlaying),
-                    cornerRadiusDp = 6
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = meta.primaryLine,
-                        color = RoonColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(onClick = onTitleClick)
-                    )
-                    Text(
-                        text = meta.secondaryLine,
-                        color = if (meta.highlightSecondaryAsLiveArtist) RoonColors.RoonGold else RoonColors.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(onClick = onArtistClick)
-                    )
-                }
-
-                // Roon Signal Path indicator dot
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenSignalPath),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNowPlaying)
+                        .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    LyrionArtwork(
+                        imagePath = np.artworkPath,
+                        fallbackImagePath = np.fallbackArtworkPath,
+                        fallbackText = np.badge,
                         modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(signalDotColor)
-                            .border(1.5.dp, RoonColors.Hairline, CircleShape)
+                            .size(42.dp)
+                            .clickable(onClick = onOpenNowPlaying),
+                        cornerRadiusDp = 8
                     )
-                }
-
-                // Roon Zone selector pill
-                ZoneSelectorPill(
-                    isPhoneZone = isPhoneZone,
-                    zoneName = ui.selectedPlayer?.name,
-                    onClick = onOpenZoneSheet
-                )
-
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlayingNow) {
-                            stringResource(R.string.main_cd_pause)
-                        } else {
-                            stringResource(R.string.main_cd_play)
-                        },
-                        tint = RoonColors.TextPrimary,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-
-                if (isMusic) {
-                    IconButton(
-                        onClick = onNextTrack,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = TrmIcons.SkipNext,
-                            contentDescription = stringResource(R.string.main_cd_next_track),
-                            tint = RoonColors.TextSecondary,
-                            modifier = Modifier.size(21.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = meta.primaryLine,
+                            color = RoonColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(onClick = onTitleClick)
+                        )
+                        Text(
+                            text = meta.secondaryLine,
+                            color = if (meta.highlightSecondaryAsLiveArtist) RoonColors.RoonGold else RoonColors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(onClick = onArtistClick)
                         )
                     }
-                } else if (isSpoken) {
-                    Text(
-                        text = "+30",
-                        color = RoonColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+
+                    // Discrete Roon Signal Path indicator dot
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onSeekForward30)
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                    )
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                onClickLabel = stringResource(R.string.b9_shell_cd_signal_path),
+                                onClick = onOpenSignalPath
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(signalDotColor)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingNow) TrmIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlayingNow) {
+                                stringResource(R.string.main_cd_pause)
+                            } else {
+                                stringResource(R.string.main_cd_play)
+                            },
+                            tint = RoonColors.TextPrimary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+
+                    if (isMusic) {
+                        IconButton(
+                            onClick = onNextTrack,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = TrmIcons.SkipNext,
+                                contentDescription = stringResource(R.string.main_cd_next_track),
+                                tint = RoonColors.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else if (isSpoken) {
+                        Text(
+                            text = "+30",
+                            color = RoonColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onSeekForward30)
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // Thin 2dp progress line clipped cleanly along the bottom edge of the rounded card
+                val progressColor = if (np.isLive) RoonColors.NrkBlue else RoonColors.RoonGold
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(RoonColors.Hairline.copy(alpha = 0.5f))
+                ) {
+                    if (frac > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(frac)
+                                .height(2.dp)
+                                .background(progressColor)
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/**
+ * Full-width Docked Tablet Bottom Transport Bar with 48dp cover + clickable title/artist on left,
+ * centered 5-icon transport row featuring a 42dp warm gold circle Play/Pause + gold seek slider,
+ * and inline gold Volume slider + Zone pill + Queue trigger on right.
+ */
 @Composable
 private fun RoonDockedTabletTransportBar(
     ui: RoonUiState,
     tunnelState: TunnelState,
     phonePlayerStatus: PhonePlayerStatus,
+    isLandscapeTablet: Boolean,
     onOpenNowPlaying: () -> Unit,
     onTitleClick: () -> Unit,
     onArtistClick: () -> Unit,
+    onToggleShuffle: () -> Unit,
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
+    onToggleRepeat: () -> Unit,
     onSeekRelative: (Int) -> Unit,
     onSeekTo: (Int) -> Unit,
     onSetVolume: (Int) -> Unit,
@@ -1712,14 +2158,14 @@ private fun RoonDockedTabletTransportBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Left: Cover art + clickable title & artist
+                // Left: 48dp Cover art + clickable title & artist
                 Row(
                     modifier = Modifier
-                        .weight(1.1f)
+                        .weight(1.05f)
                         .clickable(onClick = onOpenNowPlaying),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1727,8 +2173,8 @@ private fun RoonDockedTabletTransportBar(
                         imagePath = np.artworkPath,
                         fallbackImagePath = np.fallbackArtworkPath,
                         fallbackText = np.badge,
-                        modifier = Modifier.size(52.dp),
-                        cornerRadiusDp = 6
+                        modifier = Modifier.size(48.dp),
+                        cornerRadiusDp = 8
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1757,15 +2203,29 @@ private fun RoonDockedTabletTransportBar(
                     }
                 }
 
-                // Center: Transport buttons + seek bar
+                // Center: 5-icon transport row + warm gold seek slider with timestamps
                 Column(
-                    modifier = Modifier.weight(1.5f),
+                    modifier = Modifier.weight(1.65f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isLandscapeTablet) 10.dp else 6.dp)
                     ) {
+                        if (!isSpoken && !np.isLive) {
+                            IconButton(
+                                onClick = onToggleShuffle,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.Shuffle,
+                                    contentDescription = stringResource(R.string.b9_shell_cd_shuffle),
+                                    tint = if (np.shuffleMode != 0) RoonColors.RoonGold else RoonColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
                         if (isSpoken) {
                             Text(
                                 text = "-15",
@@ -1777,6 +2237,17 @@ private fun RoonDockedTabletTransportBar(
                                     .clickable { onSeekRelative(-15) }
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
+                        } else if (np.isLive) {
+                            Text(
+                                text = "-30",
+                                color = RoonColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onSeekRelative(-30) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
                         } else {
                             IconButton(
                                 onClick = onPrevTrack,
@@ -1785,17 +2256,18 @@ private fun RoonDockedTabletTransportBar(
                                 Icon(
                                     imageVector = TrmIcons.SkipPrevious,
                                     contentDescription = stringResource(R.string.b9_shell_cd_previous_track),
-                                    tint = RoonColors.TextSecondary,
+                                    tint = RoonColors.TextPrimary,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
 
+                        // 42dp Warm Gold Circle Play/Pause with dark #111215 icon
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
-                                .background(RoonColors.Accent)
+                                .background(RoonColors.RoonGold)
                                 .clickable(onClick = onTogglePlayPause),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1811,7 +2283,7 @@ private fun RoonDockedTabletTransportBar(
                             )
                         }
 
-                        if (isSpoken) {
+                        if (isSpoken || np.isLive) {
                             Text(
                                 text = "+30",
                                 color = RoonColors.TextSecondary,
@@ -1830,8 +2302,22 @@ private fun RoonDockedTabletTransportBar(
                                 Icon(
                                     imageVector = TrmIcons.SkipNext,
                                     contentDescription = stringResource(R.string.main_cd_next_track),
-                                    tint = RoonColors.TextSecondary,
+                                    tint = RoonColors.TextPrimary,
                                     modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+
+                        if (!isSpoken && !np.isLive) {
+                            IconButton(
+                                onClick = onToggleRepeat,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (np.repeatMode == 1) TrmIcons.RepeatOne else TrmIcons.Repeat,
+                                    contentDescription = stringResource(R.string.b9_shell_cd_repeat),
+                                    tint = if (np.repeatMode != 0) RoonColors.RoonGold else RoonColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1845,7 +2331,7 @@ private fun RoonDockedTabletTransportBar(
                         if (np.isLive) {
                             Text(
                                 text = stringResource(R.string.b9_shell_live_badge),
-                                color = RoonColors.TunnelCyan,
+                                color = RoonColors.NrkBlue,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1855,7 +2341,7 @@ private fun RoonDockedTabletTransportBar(
                                     .weight(1f)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(999.dp)),
-                                color = RoonColors.TunnelCyan,
+                                color = RoonColors.NrkBlue,
                                 trackColor = RoonColors.Hairline
                             )
                         } else {
@@ -1864,7 +2350,7 @@ private fun RoonDockedTabletTransportBar(
                             Text(
                                 text = formatCompactTime(shownSec),
                                 color = RoonColors.TextMuted,
-                                fontSize = 10.sp
+                                fontSize = 11.sp
                             )
                             Slider(
                                 value = shownSec.toFloat(),
@@ -1889,31 +2375,33 @@ private fun RoonDockedTabletTransportBar(
                             Text(
                                 text = formatCompactTime(np.durationSec),
                                 color = RoonColors.TextMuted,
-                                fontSize = 10.sp
+                                fontSize = 11.sp
                             )
                         }
                     }
                 }
 
-                // Right: Signal Path, Inline Volume Slider, Queue, Zone pill
+                // Right: Signal Path, Inline Gold Volume Slider, Zone pill, and Queue button
                 Row(
-                    modifier = Modifier.weight(1.1f),
+                    modifier = Modifier.weight(1.15f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.End
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onOpenSignalPath),
+                            .clickable(
+                                onClickLabel = stringResource(R.string.b9_shell_cd_signal_path),
+                                onClick = onOpenSignalPath
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(signalDotColor)
-                                .border(1.5.dp, RoonColors.Hairline, CircleShape)
                         )
                     }
 
@@ -1936,33 +2424,35 @@ private fun RoonDockedTabletTransportBar(
                         },
                         valueRange = 0f..safeMaxVol.toFloat(),
                         modifier = Modifier
-                            .width(96.dp)
+                            .width(if (isLandscapeTablet) 104.dp else 82.dp)
                             .height(24.dp),
                         colors = SliderDefaults.colors(
-                            thumbColor = RoonColors.Accent,
-                            activeTrackColor = RoonColors.Accent,
+                            thumbColor = RoonColors.RoonGold,
+                            activeTrackColor = RoonColors.RoonGold,
                             inactiveTrackColor = RoonColors.Hairline
                         )
                     )
 
+                    Spacer(Modifier.width(6.dp))
+                    ZoneSelectorPill(
+                        isPhoneZone = isPhoneZone,
+                        zoneName = ui.selectedPlayer?.name,
+                        roundedPill = false,
+                        onClick = onOpenZoneSheet
+                    )
+
+                    Spacer(Modifier.width(if (isLandscapeTablet) 4.dp else 2.dp))
                     IconButton(
                         onClick = onOpenQueue,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = TrmIcons.QueueMusic,
                             contentDescription = stringResource(R.string.b9_shell_cd_queue),
                             tint = RoonColors.TextSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-
-                    Spacer(Modifier.width(4.dp))
-                    ZoneSelectorPill(
-                        isPhoneZone = isPhoneZone,
-                        zoneName = ui.selectedPlayer?.name,
-                        onClick = onOpenZoneSheet
-                    )
                 }
             }
         }
@@ -1973,19 +2463,21 @@ private fun RoonDockedTabletTransportBar(
 private fun ZoneSelectorPill(
     isPhoneZone: Boolean,
     zoneName: String?,
+    roundedPill: Boolean = false,
     onClick: () -> Unit
 ) {
+    val shape = if (roundedPill) RoundedCornerShape(999.dp) else RoundedCornerShape(8.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(shape)
             .background(RoonColors.Surface)
             .border(
                 width = 1.dp,
                 color = if (isPhoneZone) RoonColors.TunnelCyan.copy(alpha = 0.65f) else RoonColors.Hairline,
-                shape = RoundedCornerShape(6.dp)
+                shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 6.dp),
+            .padding(horizontal = if (roundedPill) 10.dp else 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -1995,20 +2487,21 @@ private fun ZoneSelectorPill(
             } else {
                 stringResource(R.string.main_choose_zone)
             },
-            tint = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.TextSecondary,
-            modifier = Modifier.size(14.dp)
+            tint = if (isPhoneZone) RoonColors.TunnelCyan else RoonColors.RoonGold,
+            modifier = Modifier.size(13.dp)
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             text = if (isPhoneZone) {
                 stringResource(R.string.main_zone_this_phone)
             } else {
-                zoneName?.take(11) ?: stringResource(R.string.main_zone_fallback)
+                zoneName?.take(14) ?: stringResource(R.string.main_zone_fallback)
             },
             color = RoonColors.TextPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -2028,7 +2521,7 @@ private fun SectionHeading(
         Text(
             text = title,
             fontFamily = FontFamily.Serif,
-            fontSize = 19.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             color = RoonColors.TextPrimary
         )
@@ -2036,7 +2529,7 @@ private fun SectionHeading(
             Text(
                 text = actionLabel,
                 fontSize = 12.sp,
-                color = RoonColors.TunnelCyan,
+                color = RoonColors.RoonGold,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
@@ -2061,7 +2554,7 @@ private fun formatCompactTime(totalSec: Int): String {
     return if (h > 0) {
         "%d:%02d:%02d".format(h, m, s)
     } else {
-        "%d:%02d".format(m, s)
+        "%02d:%02d".format(m, s)
     }
 }
 

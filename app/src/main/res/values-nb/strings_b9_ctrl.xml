@@ -11,4 +11,7 @@
     <string name="ctrl_b9_toast_searching_artist_in">Søker etter %1$s i %2$s…</string>
     <string name="ctrl_b9_toast_jumping_live">Hopper til direktesending</string>
     <string name="ctrl_b9_toast_no_info_available">Ingen ekstra informasjon tilgjengelig</string>
+    <string name="ctrl_b9_toast_fav_update_failed">Kunne ikke oppdatere favoritt</string>
+    <string name="ctrl_b9_toast_pocket_star_failed">Kunne ikke oppdatere stjerne</string>
+    <string name="ctrl_b9_toast_pocket_queue_failed">Kunne ikke oppdatere Up Next-køen</string>
 </resources>

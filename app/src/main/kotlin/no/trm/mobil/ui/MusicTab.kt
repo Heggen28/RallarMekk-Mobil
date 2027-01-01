@@ -33,9 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 import no.trm.mobil.R
 import no.trm.mobil.lyrion.AlbumSummary
@@ -69,6 +70,7 @@ import no.trm.mobil.lyrion.ArtistDetail
 import no.trm.mobil.lyrion.BrowserItem
 import no.trm.mobil.lyrion.LibrarySourceScope
 import no.trm.mobil.lyrion.LyrionFormatters
+import no.trm.mobil.lyrion.PreferredStreamingService
 import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.lyrion.RoonListenLaterItem
 
@@ -80,7 +82,13 @@ private fun musicAppAccentColor(cmd: String): Color = when {
     cmd.contains("tidal", ignoreCase = true) -> RoonColors.TidalCyan
     cmd.contains("spotty", ignoreCase = true) || cmd.contains("spotify", ignoreCase = true) -> RoonColors.SpotifyGreen
     isYouTubeMusicCmd(cmd) -> RoonColors.YouTubeRed
-    else -> RoonColors.Accent
+    else -> RoonColors.RoonGold
+}
+
+private fun preferredServiceAccentColor(service: PreferredStreamingService): Color = when (service) {
+    PreferredStreamingService.TIDAL -> RoonColors.TidalCyan
+    PreferredStreamingService.SPOTIFY -> RoonColors.SpotifyGreen
+    PreferredStreamingService.YOUTUBE_MUSIC -> RoonColors.YouTubeRed
 }
 
 private fun sourceBadgeColors(badge: String, isOnlineStream: Boolean): Pair<Color, Color> {
@@ -109,7 +117,7 @@ fun RoonMusicTab(
     val isYouTubeMusic = isYouTubeMusicCmd(activeCmd)
     val isLibrary = activeCmd == RoonController.LIBRARY_APP_CMD
     val isListenLater = activeCmd == RoonController.LISTEN_LATER_APP_CMD
-    val accent = musicAppAccentColor(activeCmd)
+    val accent = if (isLibrary) RoonColors.RoonGold else musicAppAccentColor(activeCmd)
     var searchDraft by remember(activeCmd, ui.musicSearchQuery) { mutableStateOf(ui.musicSearchQuery) }
 
     val albumsLabel = stringResource(R.string.b9_lists_music_pill_albums)
@@ -121,7 +129,8 @@ fun RoonMusicTab(
                     id = "library_albums",
                     label = albumsLabel,
                     selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ALBUMS,
-                    accentColor = RoonColors.Accent,
+                    accentColor = RoonColors.RoonGold,
+                    showDot = false,
                     onClick = {
                         if (!isLibrary) controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
                         controller.setLibraryViewMode(LibraryViewMode.ALBUMS)
@@ -133,7 +142,8 @@ fun RoonMusicTab(
                     id = "library_artists",
                     label = artistsLabel,
                     selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ARTISTS,
-                    accentColor = RoonColors.Accent,
+                    accentColor = RoonColors.RoonGold,
+                    showDot = false,
                     onClick = {
                         if (!isLibrary) controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
                         controller.setLibraryViewMode(LibraryViewMode.ARTISTS)
@@ -148,6 +158,7 @@ fun RoonMusicTab(
                         label = appEntry.name,
                         selected = appEntry.cmd == activeCmd,
                         accentColor = musicAppAccentColor(appEntry.cmd),
+                        showDot = true,
                         onClick = { controller.selectMusicApp(appEntry.cmd) }
                     )
                 )
@@ -210,7 +221,7 @@ fun RoonMusicTab(
                             columns = 2
                         )
                     }
-                    VerticalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+                    VerticalDivider(color = RoonColors.Hairline, thickness = 0.5.dp)
                     Box(
                         modifier = Modifier
                             .weight(0.56f)
@@ -283,12 +294,12 @@ fun RoonMusicTab(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.tabs_cd_back),
                     tint = accent,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = (listOf(activeAppName) + ui.musicBreadcrumbs.map { it.title }).joinToString(" / "),
-                    color = accent,
+                    color = RoonColors.TextSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -299,19 +310,20 @@ fun RoonMusicTab(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(accent)
+                            .background(RoonColors.RoonGold)
                             .clickable { controller.playCurrentMusicFolder() }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = if (isSpotify) stringResource(R.string.tabs_play_list) else stringResource(R.string.tabs_play_all),
-                            color = if (isYouTubeMusic) Color.White else Color(0xFF0E1014),
+                            color = Color(0xFF111215),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
+            HorizontalDivider(color = RoonColors.Hairline.copy(alpha = 0.5f), thickness = 0.5.dp)
         }
 
         if (ui.isMusicLoading) {
@@ -406,13 +418,13 @@ private fun MusicRootShortcutGrid(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(62.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(if (isSpotify) RoonColors.SurfaceElevated else RoonColors.Surface)
                             .border(
-                                1.dp,
+                                0.5.dp,
                                 if (isYouTubeMusic) RoonColors.YouTubeRed.copy(alpha = 0.35f) else RoonColors.Hairline,
-                                RoundedCornerShape(8.dp)
+                                RoundedCornerShape(10.dp)
                             )
                             .clickable {
                                 if (item.hasItems) controller.openMusicFolder(item)
@@ -425,21 +437,21 @@ private fun MusicRootShortcutGrid(
                             LyrionArtwork(
                                 imagePath = item.imagePath,
                                 fallbackText = item.name.take(3),
-                                modifier = Modifier.size(62.dp),
-                                cornerRadiusDp = 6
+                                modifier = Modifier.size(60.dp),
+                                cornerRadiusDp = 8
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(62.dp)
-                                    .background(RoonColors.Background),
+                                    .size(60.dp)
+                                    .background(RoonColors.SurfaceElevated),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (item.hasItems) TrmIcons.Folder else TrmIcons.GraphicEq,
                                     contentDescription = null,
                                     tint = accent,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -448,7 +460,7 @@ private fun MusicRootShortcutGrid(
                             text = item.name,
                             color = RoonColors.TextPrimary,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -484,6 +496,9 @@ private fun MusicArtworkGrid(
             onAddToQueue = if (item.isAudio && item.id.isNotBlank()) {
                 { controller.queueMusicItem(item, QueueMode.END) }
             } else null,
+            onGoToArtist = if (item.subtitle.isNotBlank()) {
+                { controller.openArtistInPreferredStreamingService(item.subtitle) }
+            } else null,
             onMusicInfo = {
                 controller.openMusicInformation(
                     artist = item.subtitle,
@@ -497,12 +512,12 @@ private fun MusicArtworkGrid(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         items(items.chunked(columns)) { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 for (item in rowItems) {
                     Column(
@@ -525,24 +540,25 @@ private fun MusicArtworkGrid(
                                 imagePath = item.imagePath,
                                 fallbackText = item.name,
                                 modifier = Modifier.fillMaxSize(),
-                                cornerRadiusDp = 8
+                                cornerRadiusDp = 10
                             )
                             if (item.isAudio || !item.hasItems) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(8.dp)
-                                        .size(34.dp)
+                                        .size(32.dp)
                                         .clip(CircleShape)
-                                        .background(accent)
+                                        .background(Color(0xD815171C))
+                                        .border(0.5.dp, RoonColors.Hairline, CircleShape)
                                         .clickable { controller.playMusicItem(item) },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,
                                         contentDescription = stringResource(R.string.tabs_cd_play),
-                                        tint = Color(0xFF0E1014),
-                                        modifier = Modifier.size(20.dp)
+                                        tint = RoonColors.RoonGold,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -560,7 +576,7 @@ private fun MusicArtworkGrid(
                             Text(
                                 text = item.subtitle,
                                 color = RoonColors.TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -584,6 +600,9 @@ private fun MusicTrackAndFolderList(
 
     contextItem?.let { item ->
         val queueable = item.isAudio && item.id.isNotBlank()
+        val isActiveNowPlaying = !item.hasItems &&
+            ui.nowPlaying.trackUrl.isNotBlank() &&
+            item.name.equals(ui.nowPlaying.title, ignoreCase = true)
         RoonMediaContextSheet(
             title = item.name,
             subtitle = item.subtitle,
@@ -601,7 +620,11 @@ private fun MusicTrackAndFolderList(
                     artist = item.subtitle,
                     track = item.name
                 )
-            }
+            },
+            isFavorite = isActiveNowPlaying && ui.nowPlaying.isFavorite,
+            onToggleFavorite = if (isActiveNowPlaying) {
+                { controller.toggleFavorite() }
+            } else null
         )
     }
 
@@ -614,10 +637,12 @@ private fun MusicTrackAndFolderList(
             if (!item.hasItems) {
                 val isPlaying = ui.nowPlaying.mode == "play" &&
                     item.name.equals(ui.nowPlaying.title, ignoreCase = true)
+                val activeFormat = if (isPlaying) ui.nowPlaying.audioFormatLabel else ""
                 RoonTrackRow(
                     title = item.name,
                     trackNumber = if (item.imagePath == null) idx + 1 else null,
                     subtitle = item.subtitle,
+                    formatBadge = activeFormat,
                     imagePath = item.imagePath,
                     isPlaying = isPlaying,
                     accentColor = RoonColors.RoonGold,
@@ -641,15 +666,14 @@ private fun MusicTrackAndFolderList(
                                 imagePath = item.imagePath,
                                 fallbackText = item.name.take(3),
                                 modifier = Modifier.size(46.dp),
-                                cornerRadiusDp = 5
+                                cornerRadiusDp = 6
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(RoonColors.SurfaceElevated)
-                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(5.dp)),
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(RoonColors.SurfaceElevated),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -665,7 +689,7 @@ private fun MusicTrackAndFolderList(
                             Text(
                                 text = item.name,
                                 color = RoonColors.TextPrimary,
-                                fontSize = 14.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -681,21 +705,42 @@ private fun MusicTrackAndFolderList(
                             }
                         }
                         if (item.isAudio) {
-                            IconButton(onClick = { controller.playMusicItem(item) }) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.tabs_cd_play), tint = accent)
+                            IconButton(
+                                onClick = { controller.playMusicItem(item) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = stringResource(R.string.tabs_cd_play),
+                                    tint = RoonColors.RoonGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                        Icon(TrmIcons.ChevronRight, contentDescription = null, tint = RoonColors.TextMuted)
+                        Icon(
+                            TrmIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = RoonColors.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
                         if (queueable) {
-                            IconButton(onClick = { contextItem = item }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.tabs_cd_options), tint = RoonColors.TextMuted)
+                            IconButton(
+                                onClick = { contextItem = item },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.tabs_cd_options),
+                                    tint = RoonColors.TextMuted.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
                     HorizontalDivider(
                         color = RoonColors.Hairline.copy(alpha = 0.5f),
                         thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 74.dp, end = 16.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }
@@ -709,47 +754,127 @@ private fun LibraryMainView(
     controller: RoonController,
     columns: Int = 2
 ) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val sortOptions = remember {
+        listOf(
+            "new" to R.string.tabs_sort_recent,
+            "artflow" to R.string.tabs_sort_artist,
+            "album" to R.string.tabs_sort_alpha,
+            "yearalbum" to R.string.tabs_sort_year
+        )
+    }
+    val activeSortLabelRes = sortOptions.firstOrNull { it.first == ui.librarySort }?.second
+        ?: R.string.tabs_sort_recent
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Source scope strip (TIDAL only / Local only / All)
+        // Minimal editorial source-scope & sort strip ("• Kun TIDAL   Lokalt   Alle      Nylig ▾")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 16.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val visibleScopes = if (ui.hasTidal) {
-                LibrarySourceScope.entries
-            } else {
-                LibrarySourceScope.entries.filter { it != LibrarySourceScope.TIDAL_ONLY }
-            }
-            for (scopeOpt in visibleScopes) {
-                val active = ui.libraryScope == scopeOpt
-                val activeColor = when (scopeOpt) {
-                    LibrarySourceScope.TIDAL_ONLY -> RoonColors.TidalCyan
-                    LibrarySourceScope.LOCAL_ONLY -> RoonColors.LosslessGreen
-                    LibrarySourceScope.ALL -> RoonColors.Accent
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val visibleScopes = if (ui.hasTidal) {
+                    LibrarySourceScope.entries
+                } else {
+                    LibrarySourceScope.entries.filter { it != LibrarySourceScope.TIDAL_ONLY }
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (active) activeColor else RoonColors.Surface)
-                        .border(
-                            1.dp,
-                            if (active) activeColor else RoonColors.Hairline,
-                            RoundedCornerShape(999.dp)
+                for (scopeOpt in visibleScopes) {
+                    val active = ui.libraryScope == scopeOpt
+                    val dotColor = when (scopeOpt) {
+                        LibrarySourceScope.TIDAL_ONLY -> RoonColors.TidalCyan
+                        LibrarySourceScope.LOCAL_ONLY -> RoonColors.LosslessGreen
+                        LibrarySourceScope.ALL -> null
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { controller.setLibraryScope(scopeOpt) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (dotColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) dotColor else dotColor.copy(alpha = 0.65f))
+                            )
+                        }
+                        Text(
+                            text = stringResource(scopeOpt.labelRes),
+                            color = if (active) RoonColors.TextPrimary else RoonColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        .clickable { controller.setLibraryScope(scopeOpt) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = stringResource(scopeOpt.labelRes),
-                        color = if (active) Color(0xFF0E1014) else RoonColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    }
+                }
+            }
+
+            if (ui.libraryViewMode == LibraryViewMode.ALBUMS) {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { sortMenuExpanded = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(activeSortLabelRes),
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = TrmIcons.ExpandMore,
+                            contentDescription = null,
+                            tint = RoonColors.TextMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        containerColor = RoonContextSheetBg
+                    ) {
+                        for ((key, labelRes) in sortOptions) {
+                            val selected = ui.librarySort == key
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        color = if (selected) RoonColors.RoonGold else RoonColors.TextPrimary,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = TrmIcons.Check,
+                                            contentDescription = null,
+                                            tint = RoonColors.RoonGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    controller.setLibrarySort(key)
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -775,7 +900,7 @@ private fun LibraryAlbumGridView(
             title = album.title,
             subtitle = album.artist,
             imagePath = album.imagePath,
-            accentColor = RoonColors.Accent,
+            accentColor = RoonColors.RoonGold,
             onDismiss = { contextAlbum = null },
             onPlayNow = { controller.playAlbum(album) },
             onPlayNext = { controller.queueAlbum(album, QueueMode.NEXT) },
@@ -791,30 +916,18 @@ private fun LibraryAlbumGridView(
 
     if (ui.isMusicLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(28.dp))
+            CircularProgressIndicator(color = RoonColors.RoonGold, modifier = Modifier.size(28.dp))
         }
         return
     }
     val rows = remember(ui.libraryAlbums, columns) { ui.libraryAlbums.chunked(columns) }
-    val sortOptions = remember {
-        listOf(
-            "new" to R.string.tabs_sort_recent,
-            "artflow" to R.string.tabs_sort_artist,
-            "album" to R.string.tabs_sort_alpha,
-            "yearalbum" to R.string.tabs_sort_year
-        )
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        if (ui.libraryAlbums.isNotEmpty()) {
+            item(key = "albums_count_line") {
                 val shownCount = ui.libraryAlbums.size
                 val totalCount = ui.libraryTotalCount.coerceAtLeast(shownCount)
                 val countText = when {
@@ -827,33 +940,9 @@ private fun LibraryAlbumGridView(
                 }
                 Text(
                     text = countText,
-                    color = RoonColors.TextSecondary,
-                    fontSize = 12.sp
+                    color = RoonColors.TextMuted,
+                    fontSize = 11.5.sp
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for ((key, labelRes) in sortOptions) {
-                        val selected = ui.librarySort == key
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) RoonColors.Accent else RoonColors.Surface)
-                                .border(
-                                    1.dp,
-                                    if (selected) RoonColors.Accent else RoonColors.Hairline,
-                                    RoundedCornerShape(999.dp)
-                                )
-                                .clickable { controller.setLibrarySort(key) }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                color = if (selected) Color(0xFF0E1014) else RoonColors.TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
             }
         }
         if (rows.isEmpty()) {
@@ -890,7 +979,7 @@ private fun LibraryAlbumGridView(
                         val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
                             RoonColors.TidalCyan
                         } else {
-                            RoonColors.Accent
+                            RoonColors.RoonGold
                         }
                         OutlinedButton(
                             onClick = { controller.setLibraryScope(nextScope) },
@@ -914,7 +1003,7 @@ private fun LibraryAlbumGridView(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 for (album in rowAlbums) {
                     val showBadge = ui.libraryScope == LibrarySourceScope.ALL
@@ -935,7 +1024,7 @@ private fun LibraryAlbumGridView(
                                 .aspectRatio(1f)
                                 .then(
                                     if (isSelected) {
-                                        Modifier.border(2.dp, RoonColors.RoonGold, RoundedCornerShape(8.dp))
+                                        Modifier.border(1.5.dp, RoonColors.RoonGold, RoundedCornerShape(10.dp))
                                     } else {
                                         Modifier
                                     }
@@ -945,7 +1034,7 @@ private fun LibraryAlbumGridView(
                                 imagePath = album.imagePath,
                                 fallbackText = album.title,
                                 modifier = Modifier.fillMaxSize(),
-                                cornerRadiusDp = 8
+                                cornerRadiusDp = 10
                             )
                             if (showBadge) {
                                 Box(
@@ -969,7 +1058,7 @@ private fun LibraryAlbumGridView(
                         Text(
                             text = album.title,
                             color = if (isSelected) RoonColors.RoonGold else RoonColors.TextPrimary,
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -982,7 +1071,7 @@ private fun LibraryAlbumGridView(
                             Text(
                                 text = artistSub,
                                 color = RoonColors.TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1000,7 +1089,7 @@ private fun LibraryAlbumGridView(
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(22.dp))
+                    CircularProgressIndicator(color = RoonColors.RoonGold, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -1014,7 +1103,7 @@ private fun LibraryArtistListView(
 ) {
     if (ui.isLibraryArtistsLoading || ui.isMusicLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(28.dp))
+            CircularProgressIndicator(color = RoonColors.RoonGold, modifier = Modifier.size(28.dp))
         }
         return
     }
@@ -1051,7 +1140,7 @@ private fun LibraryArtistListView(
                 val nextColor = if (nextScope == LibrarySourceScope.TIDAL_ONLY) {
                     RoonColors.TidalCyan
                 } else {
-                    RoonColors.Accent
+                    RoonColors.RoonGold
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
@@ -1083,13 +1172,13 @@ private fun LibraryArtistListView(
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 16.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 16.dp)
         ) {
             item {
                 Text(
                     text = pluralStringResource(R.plurals.tabs_album_artists_count, ui.libraryArtists.size, ui.libraryArtists.size),
-                    color = RoonColors.TextSecondary,
-                    fontSize = 12.sp,
+                    color = RoonColors.TextMuted,
+                    fontSize = 11.5.sp,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
@@ -1103,18 +1192,18 @@ private fun LibraryArtistListView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isSelected) RoonColors.RoonGold.copy(alpha = 0.1f) else Color.Transparent)
+                            .background(if (isSelected) RoonColors.RoonGold.copy(alpha = 0.06f) else Color.Transparent)
                             .clickable { controller.openLibraryArtist(artist) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                            .padding(vertical = 10.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(RoonColors.SurfaceElevated)
                                 .border(
-                                    1.dp,
+                                    0.5.dp,
                                     if (isSelected) RoonColors.RoonGold else RoonColors.Hairline,
                                     CircleShape
                                 ),
@@ -1122,17 +1211,17 @@ private fun LibraryArtistListView(
                         ) {
                             Text(
                                 text = artist.bucketLetter,
-                                color = if (isSelected) RoonColors.RoonGold else RoonColors.Accent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                color = if (isSelected) RoonColors.RoonGold else RoonColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
                             text = artist.name,
                             color = if (isSelected) RoonColors.RoonGold else RoonColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -1142,19 +1231,24 @@ private fun LibraryArtistListView(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(bBg.copy(alpha = 0.2f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .background(bBg.copy(alpha = 0.18f))
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
                             ) {
-                                Text(badge, color = bFg, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                Text(badge, color = bFg, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Spacer(Modifier.width(6.dp))
                         }
-                        Icon(TrmIcons.ChevronRight, contentDescription = null, tint = RoonColors.TextMuted, modifier = Modifier.size(18.dp))
+                        Icon(
+                            TrmIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = RoonColors.TextMuted.copy(alpha = 0.75f),
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                     HorizontalDivider(
                         color = RoonColors.Hairline.copy(alpha = 0.5f),
                         thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 50.dp)
+                        modifier = Modifier.padding(start = 46.dp)
                     )
                 }
             }
@@ -1163,7 +1257,7 @@ private fun LibraryArtistListView(
         // Fast A–Å index rail along right edge
         LazyColumn(
             modifier = Modifier
-                .width(26.dp)
+                .width(24.dp)
                 .padding(vertical = 6.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(1.dp)
@@ -1172,9 +1266,9 @@ private fun LibraryArtistListView(
                 val targetIndex = letterFirstItemIndex[letter]
                 Text(
                     text = letter,
-                    color = if (targetIndex != null) RoonColors.Accent else RoonColors.TextMuted.copy(alpha = 0.35f),
+                    color = if (targetIndex != null) RoonColors.TextSecondary else RoonColors.TextMuted.copy(alpha = 0.3f),
                     fontSize = 10.sp,
-                    fontWeight = if (targetIndex != null) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (targetIndex != null) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1191,6 +1285,11 @@ private fun LibraryArtistListView(
     }
 }
 
+/**
+ * Editorial Album Detail View matching Nano Banana Image 1 Left:
+ * 104.dp rounded cover on left, Serif 20.sp album title, clickable warm gold artist name,
+ * warm gold filled [▶ Spill] pill + dark matte [🔀 Miks] pill + subtle ⋮ menu.
+ */
 @Composable
 private fun LibraryAlbumDetailView(
     album: AlbumSummary,
@@ -1206,13 +1305,38 @@ private fun LibraryAlbumDetailView(
         ui.selectedAlbumTracks.firstOrNull { it.formatBadge.isNotBlank() }?.formatBadge
             ?: album.sourceBadge.ifBlank { if (!album.isOnlineStream) localBadge else "" }
     }
+    var showAlbumContext by remember { mutableStateOf(false) }
     var contextTrack by remember { mutableStateOf<Pair<Int, AlbumTrack>?>(null) }
+
+    if (showAlbumContext) {
+        RoonMediaContextSheet(
+            title = album.title,
+            subtitle = album.artist,
+            imagePath = album.imagePath,
+            accentColor = RoonColors.RoonGold,
+            onDismiss = { showAlbumContext = false },
+            onPlayNow = { controller.playAlbum(album) },
+            onPlayNext = { controller.queueAlbum(album, QueueMode.NEXT) },
+            onAddToQueue = { controller.queueAlbum(album, QueueMode.END) },
+            onGoToArtist = if (album.artist.isNotBlank()) {
+                { controller.openArtistInPreferredStreamingService(album.artist) }
+            } else null,
+            onMusicInfo = {
+                controller.openMusicInformation(artist = album.artist, album = album.title)
+            }
+        )
+    }
 
     contextTrack?.let { (idx, tr) ->
         val artistName = tr.artist.ifBlank { album.artist }
+        val isActiveNowPlaying = ui.nowPlaying.trackUrl.isNotBlank() && (
+            (tr.id.isNotBlank() && tr.id == ui.nowPlaying.trackId) ||
+                (tr.title.equals(ui.nowPlaying.title, ignoreCase = true) &&
+                    album.title.equals(ui.nowPlaying.album, ignoreCase = true))
+            )
         RoonMediaContextSheet(
             title = tr.title,
-            subtitle = listOf(artistName, album.title).filter { it.isNotBlank() }.joinToString(" · "),
+            subtitle = artistName.ifBlank { album.title },
             imagePath = tr.imagePath ?: album.imagePath,
             accentColor = RoonColors.RoonGold,
             onDismiss = { contextTrack = null },
@@ -1229,7 +1353,11 @@ private fun LibraryAlbumDetailView(
                     track = tr.title,
                     trackId = tr.id
                 )
-            }
+            },
+            isFavorite = isActiveNowPlaying && ui.nowPlaying.isFavorite,
+            onToggleFavorite = if (isActiveNowPlaying) {
+                { controller.toggleFavorite() }
+            } else null
         )
     }
 
@@ -1238,7 +1366,7 @@ private fun LibraryAlbumDetailView(
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 if (showBackRow) {
                     Row(
                         modifier = Modifier
@@ -1250,11 +1378,15 @@ private fun LibraryAlbumDetailView(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.tabs_cd_back),
-                            tint = RoonColors.Accent,
-                            modifier = Modifier.size(18.dp)
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.tabs_back_to_albums), color = RoonColors.Accent, fontSize = 13.sp)
+                        Text(
+                            text = stringResource(R.string.tabs_back_to_albums),
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.5.sp
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1262,106 +1394,139 @@ private fun LibraryAlbumDetailView(
                         imagePath = album.imagePath,
                         fallbackText = album.title,
                         modifier = Modifier.size(104.dp),
-                        cornerRadiusDp = 8
+                        cornerRadiusDp = 10
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = album.title,
                             fontFamily = FontFamily.Serif,
                             fontSize = 20.sp,
+                            lineHeight = 25.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = RoonColors.TextPrimary
+                            color = RoonColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (album.artist.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = album.artist,
                                 color = RoonColors.RoonGold,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.clickable {
                                     controller.openArtistInPreferredStreamingService(album.artist)
                                 }
                             )
                         }
-                        if (albumFormatLabel.isNotBlank() || album.year > 0) {
-                            Spacer(Modifier.height(5.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (albumFormatLabel.isNotBlank()) {
-                                    val fmtColor = if (album.isOnlineStream) RoonColors.TidalCyan else RoonColors.LosslessGreen
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(fmtColor.copy(alpha = 0.16f))
-                                            .border(1.dp, fmtColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = albumFormatLabel,
-                                            color = fmtColor,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                if (album.year > 0) {
-                                    Text(
-                                        text = album.year.toString(),
-                                        color = RoonColors.TextMuted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
+                        val metaSummary = listOfNotNull(
+                            albumFormatLabel.takeIf { it.isNotBlank() },
+                            album.year.takeIf { it > 0 }?.toString()
+                        ).joinToString(" · ")
+                        if (metaSummary.isNotBlank()) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = metaSummary,
+                                color = RoonColors.TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { controller.playAlbum(album) },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoonColors.Accent, contentColor = Color(0xFF111215)),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.tabs_play_album), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    controller.openMusicInformation(artist = album.artist, album = album.title)
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, RoonColors.RoonGold.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(TrmIcons.InfoOutline, contentDescription = null, tint = RoonColors.RoonGold, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(stringResource(R.string.b9_lists_music_info_button), color = RoonColors.RoonGold, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (mode in listOf(QueueMode.NEXT, QueueMode.END)) {
-                        OutlinedButton(
-                            onClick = { controller.queueAlbum(album, mode) },
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(stringResource(mode.labelRes), color = RoonColors.TextPrimary, fontSize = 12.sp)
+                            // Warm gold filled [▶ Spill] pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.RoonGold)
+                                    .clickable { controller.playAlbum(album) }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color(0xFF111215),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.b9_lists_action_play_short),
+                                    color = Color(0xFF111215),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            // Dark matte [🔀 Miks] pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.SurfaceElevated)
+                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        if (ui.nowPlaying.shuffleMode == 0) {
+                                            controller.toggleShuffle()
+                                        }
+                                        val startIdx = if (ui.selectedAlbumTracks.size > 1) {
+                                            Random.nextInt(ui.selectedAlbumTracks.size)
+                                        } else {
+                                            0
+                                        }
+                                        controller.playLibraryAlbumTrack(album, startIdx)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TrmIcons.Shuffle,
+                                    contentDescription = null,
+                                    tint = RoonColors.TextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.b9_lists_action_mix),
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showAlbumContext = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.b9_lists_cd_more_options),
+                                    tint = RoonColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
-            HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+            HorizontalDivider(
+                color = RoonColors.Hairline.copy(alpha = 0.6f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
         if (ui.isAlbumTracksLoading) {
             item {
                 Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(26.dp))
+                    CircularProgressIndicator(color = RoonColors.RoonGold, modifier = Modifier.size(26.dp))
                 }
             }
         } else {
@@ -1381,12 +1546,17 @@ private fun LibraryAlbumDetailView(
                         (tr.title.equals(ui.nowPlaying.title, ignoreCase = true) &&
                             album.title.equals(ui.nowPlaying.album, ignoreCase = true))
                     )
+                val badge = if (isPlaying) {
+                    ui.nowPlaying.audioFormatLabel.ifBlank { tr.formatBadge }
+                } else {
+                    tr.formatBadge
+                }
                 RoonTrackRow(
                     title = tr.title,
                     trackNumber = tr.trackNum.takeIf { it > 0 } ?: (idx + 1),
                     subtitle = if (tr.artist.isNotBlank() && tr.artist != album.artist) tr.artist else "",
                     durationSec = tr.durationSec,
-                    formatBadge = tr.formatBadge,
+                    formatBadge = badge,
                     isPlaying = isPlaying,
                     onClick = { controller.playLibraryAlbumTrack(album, idx) },
                     onMoreClick = { contextTrack = idx to tr }
@@ -1396,6 +1566,9 @@ private fun LibraryAlbumDetailView(
     }
 }
 
+/**
+ * Editorial Artist Detail View matching the same compact horizontal header grammar as Album Detail.
+ */
 @Composable
 private fun LibraryArtistDetailView(
     artist: ArtistDetail,
@@ -1403,13 +1576,38 @@ private fun LibraryArtistDetailView(
     controller: RoonController,
     showBackRow: Boolean = true
 ) {
+    var showArtistContext by remember { mutableStateOf(false) }
     var contextTrack by remember { mutableStateOf<AlbumTrack?>(null) }
+
+    if (showArtistContext) {
+        val prefSvc = ui.preferredStreamingService
+        RoonMediaContextSheet(
+            title = artist.name,
+            subtitle = prefSvc.displayName,
+            imagePath = artist.imagePath,
+            accentColor = RoonColors.RoonGold,
+            onDismiss = { showArtistContext = false },
+            onMusicInfo = { controller.openMusicInformation(artist = artist.name) },
+            extraActions = listOf(
+                RoonContextMenuAction(
+                    label = stringResource(R.string.b9_lists_action_open_in_service, prefSvc.displayName),
+                    icon = TrmIcons.Explore,
+                    tint = preferredServiceAccentColor(prefSvc),
+                    onClick = { controller.openArtistInPreferredStreamingService(artist.name) }
+                )
+            )
+        )
+    }
 
     contextTrack?.let { tr ->
         val matchingAlbum = artist.albums.firstOrNull {
             (tr.albumId.isNotBlank() && it.id == tr.albumId) ||
                 (tr.albumTitle.isNotBlank() && it.title.equals(tr.albumTitle, ignoreCase = true))
         }
+        val isActiveNowPlaying = ui.nowPlaying.trackUrl.isNotBlank() && (
+            (tr.id.isNotBlank() && tr.id == ui.nowPlaying.trackId) ||
+                tr.title.equals(ui.nowPlaying.title, ignoreCase = true)
+            )
         RoonMediaContextSheet(
             title = tr.title,
             subtitle = listOf(artist.name, tr.albumTitle).filter { it.isNotBlank() }.joinToString(" · "),
@@ -1425,7 +1623,11 @@ private fun LibraryArtistDetailView(
                     track = tr.title,
                     trackId = tr.id
                 )
-            }
+            },
+            isFavorite = isActiveNowPlaying && ui.nowPlaying.isFavorite,
+            onToggleFavorite = if (isActiveNowPlaying) {
+                { controller.toggleFavorite() }
+            } else null
         )
     }
 
@@ -1434,7 +1636,7 @@ private fun LibraryArtistDetailView(
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 if (showBackRow) {
                     Row(
                         modifier = Modifier
@@ -1446,74 +1648,161 @@ private fun LibraryArtistDetailView(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.tabs_cd_back),
-                            tint = RoonColors.Accent,
-                            modifier = Modifier.size(18.dp)
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.tabs_back_to_library), color = RoonColors.Accent, fontSize = 13.sp)
+                        Text(
+                            text = stringResource(R.string.tabs_back_to_library),
+                            color = RoonColors.TextSecondary,
+                            fontSize = 12.5.sp
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LyrionArtwork(
                         imagePath = artist.imagePath,
                         fallbackText = artist.name,
-                        modifier = Modifier.size(84.dp),
-                        cornerRadiusDp = 42
+                        modifier = Modifier.size(104.dp),
+                        cornerRadiusDp = 12
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = artist.name,
                             fontFamily = FontFamily.Serif,
-                            fontSize = 21.sp,
+                            fontSize = 20.sp,
+                            lineHeight = 25.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = RoonColors.TextPrimary
+                            color = RoonColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (!ui.isArtistLoading) {
                             val summary = listOfNotNull(
                                 artist.albums.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tabs_albums_count, it, it) },
                                 artist.tracks.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tabs_tracks_count, it, it) }
                             ).joinToString(" · ")
-                            if (summary.isNotBlank()) {
-                                Text(summary, color = RoonColors.TextSecondary, fontSize = 12.sp)
-                            }
+                            val subLabel = summary.ifBlank { ui.preferredStreamingService.displayName }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = subLabel,
+                                color = RoonColors.RoonGold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable {
+                                    controller.openArtistInPreferredStreamingService(artist.name)
+                                }
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { controller.openArtistInPreferredStreamingService(artist.name) },
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, RoonColors.TidalCyan),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Warm gold filled [▶ Spill] pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.RoonGold)
+                                    .clickable {
+                                        when {
+                                            artist.albums.isNotEmpty() -> controller.playAlbum(artist.albums.first())
+                                            artist.tracks.isNotEmpty() -> controller.playArtistTrack(artist.tracks.first())
+                                            else -> controller.openArtistInPreferredStreamingService(artist.name)
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(stringResource(R.string.tabs_open_in_tidal), color = RoonColors.TidalCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color(0xFF111215),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.b9_lists_action_play_short),
+                                    color = Color(0xFF111215),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
-                            OutlinedButton(
-                                onClick = { controller.openMusicInformation(artist = artist.name) },
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, RoonColors.RoonGold.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+
+                            // Dark matte [🔀 Miks] pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.SurfaceElevated)
+                                    .border(1.dp, RoonColors.Hairline, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        if (ui.nowPlaying.shuffleMode == 0) {
+                                            controller.toggleShuffle()
+                                        }
+                                        when {
+                                            artist.tracks.isNotEmpty() ->
+                                                controller.playArtistTrack(artist.tracks[Random.nextInt(artist.tracks.size)])
+                                            artist.albums.isNotEmpty() ->
+                                                controller.playAlbum(artist.albums[Random.nextInt(artist.albums.size)])
+                                            else ->
+                                                controller.openArtistInPreferredStreamingService(artist.name)
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(TrmIcons.InfoOutline, contentDescription = null, tint = RoonColors.RoonGold, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(stringResource(R.string.b9_lists_music_info_button), color = RoonColors.RoonGold, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Icon(
+                                    imageVector = TrmIcons.Shuffle,
+                                    contentDescription = null,
+                                    tint = RoonColors.TextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.b9_lists_action_mix),
+                                    color = RoonColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showArtistContext = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.b9_lists_cd_more_options),
+                                    tint = RoonColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
             }
+            HorizontalDivider(
+                color = RoonColors.Hairline.copy(alpha = 0.6f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         if (ui.isArtistLoading) {
             item {
                 Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = RoonColors.Accent, modifier = Modifier.size(26.dp))
+                    CircularProgressIndicator(color = RoonColors.RoonGold, modifier = Modifier.size(26.dp))
                 }
             }
         } else {
             if (artist.albums.isNotEmpty()) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(
                             text = stringResource(R.string.tabs_section_albums),
                             fontFamily = FontFamily.Serif,
@@ -1521,7 +1810,7 @@ private fun LibraryArtistDetailView(
                             fontWeight = FontWeight.SemiBold,
                             color = RoonColors.TextPrimary
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(artist.albums) { album ->
                                 Column(
@@ -1533,13 +1822,13 @@ private fun LibraryArtistDetailView(
                                         imagePath = album.imagePath,
                                         fallbackText = album.title,
                                         modifier = Modifier.size(128.dp),
-                                        cornerRadiusDp = 6
+                                        cornerRadiusDp = 8
                                     )
                                     Spacer(Modifier.height(5.dp))
                                     Text(
                                         text = album.title,
                                         color = RoonColors.TextPrimary,
-                                        fontSize = 12.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1566,9 +1855,13 @@ private fun LibraryArtistDetailView(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = RoonColors.TextPrimary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
                     )
-                    HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
+                    HorizontalDivider(
+                        color = RoonColors.Hairline.copy(alpha = 0.6f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
                 itemsIndexed(artist.tracks) { idx, tr ->
                     val isPlaying = ui.nowPlaying.mode == "play" && (
@@ -1580,7 +1873,7 @@ private fun LibraryArtistDetailView(
                         trackNumber = idx + 1,
                         subtitle = tr.albumTitle.ifBlank { tr.artist },
                         durationSec = tr.durationSec,
-                        formatBadge = tr.formatBadge,
+                        formatBadge = if (isPlaying) ui.nowPlaying.audioFormatLabel.ifBlank { tr.formatBadge } else tr.formatBadge,
                         isPlaying = isPlaying,
                         onClick = { controller.playArtistTrack(tr) },
                         onMoreClick = { contextTrack = tr }
@@ -1615,7 +1908,7 @@ private fun ListenLaterView(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
@@ -1642,7 +1935,7 @@ private fun ListenLaterView(
                     onClick = { controller.refreshListenLaterFromRoon() },
                     enabled = !ui.isListenLaterLoading,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, RoonColors.SignalViolet),
+                    border = BorderStroke(1.dp, RoonColors.SignalViolet.copy(alpha = 0.7f)),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     if (ui.isListenLaterLoading) {
@@ -1668,9 +1961,9 @@ private fun ListenLaterView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(RoonColors.Surface)
-                        .border(1.dp, RoonColors.SignalViolet.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .border(0.5.dp, RoonColors.SignalViolet.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1706,7 +1999,7 @@ private fun ListenLaterView(
             items(rows) { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     for (item in rowItems) {
                         ListenLaterAlbumCard(
@@ -1749,7 +2042,7 @@ private fun ListenLaterAlbumCard(
                 imagePath = item.imagePath,
                 fallbackText = item.title,
                 modifier = Modifier.fillMaxSize(),
-                cornerRadiusDp = 8
+                cornerRadiusDp = 10
             )
             Box(
                 modifier = Modifier
@@ -1770,17 +2063,18 @@ private fun ListenLaterAlbumCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(RoonColors.SignalViolet)
+                    .background(Color(0xD815171C))
+                    .border(0.5.dp, RoonColors.Hairline, CircleShape)
                     .clickable(onClick = onPlay),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = stringResource(R.string.tabs_cd_play_in_tidal),
-                    tint = Color(0xFF0E1014),
-                    modifier = Modifier.size(20.dp)
+                    tint = RoonColors.SignalViolet,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1788,7 +2082,7 @@ private fun ListenLaterAlbumCard(
         Text(
             text = item.title,
             color = RoonColors.TextPrimary,
-            fontSize = 13.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1801,7 +2095,7 @@ private fun ListenLaterAlbumCard(
             Text(
                 text = sub,
                 color = RoonColors.TextSecondary,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

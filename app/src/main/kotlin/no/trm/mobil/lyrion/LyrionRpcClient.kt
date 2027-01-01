@@ -3057,22 +3057,38 @@ class LyrionRpcClient(
         return cleaned.ifEmpty { null }
     }
 
-    /** Enriches a list of NRK channels with live EPG metadata from NRK's public PSAPI. */
+    /**
+     * Enriches a list of NRK channels with live EPG metadata from NRK's public PSAPI (`/epg/{ids}?date=yyyy-MM-dd`).
+     * Fetches up to 15 unique canonical channel IDs per HTTP call.
+     */
     fun fetchNrkChannelsWithEpg(baseChannels: List<NrkChannel>): List<NrkChannel> {
         if (baseChannels.isEmpty()) return baseChannels
-        val body = runCatching { fetchPublicJsonGet("https://psapi.nrk.no/radio/channels/live") }.getOrNull()
-            ?: return baseChannels
-        val epgById = parseNrkEpgJson(body)
+        val canonicalIds = baseChannels
+            .map { canonicalNrkEpgChannelId(it.id) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (canonicalIds.isEmpty()) return baseChannels
+        val nowMs = System.currentTimeMillis()
+        val today = formatNrkEpgDate(nowMs)
+        val epgById = LinkedHashMap<String, NrkChannelLiveEpg>()
+        for (chunk in canonicalIds.chunked(15)) {
+            val pathIds = chunk.joinToString(",") { id ->
+                URLEncoder.encode(id, StandardCharsets.UTF_8.name())
+            }
+            val body = runCatching {
+                fetchPublicJsonGet("https://psapi.nrk.no/epg/$pathIds?date=$today")
+            }.getOrNull() ?: continue
+            epgById.putAll(parseNrkEpgJson(body, nowMs))
+        }
         if (epgById.isEmpty()) return baseChannels
         return baseChannels.map { ch ->
-            val key = ch.id.trim().lowercase()
-            val match = epgById[key]
-                ?: if (key.startsWith("p1_")) epgById["p1"] else null
+            val match = lookupNrkChannelLiveEpg(epgById, ch.id)
             if (match != null) {
                 ch.copy(
                     currentProgram = match.currentProgram.ifBlank { ch.currentProgram },
                     nextProgram = match.nextProgram.ifBlank { ch.nextProgram },
-                    currentTimeRange = match.currentTimeRange.ifBlank { ch.currentTimeRange }
+                    currentTimeRange = match.currentTimeRange.ifBlank { ch.currentTimeRange },
+                    programProgress = if (match.currentProgram.isNotBlank()) match.programProgress else ch.programProgress
                 )
             } else {
                 ch
@@ -3080,24 +3096,18 @@ class LyrionRpcClient(
         }
     }
 
-    /** Fetches today's EPG schedule for a single NRK radio channel from NRK's public PSAPI. */
+    /** Fetches today's EPG schedule for a single NRK radio channel from NRK's public PSAPI (`/epg/{canonicalId}?date=yyyy-MM-dd`). */
     fun fetchNrkChannelSchedule(channelId: String): List<NrkEpgEntry> {
-        val cleanId = channelId.trim().lowercase()
-        if (cleanId.isEmpty()) return emptyList()
-        val encoded = URLEncoder.encode(cleanId, StandardCharsets.UTF_8.name())
-        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+        val canonicalId = canonicalNrkEpgChannelId(channelId)
+        if (canonicalId.isEmpty()) return emptyList()
+        val encoded = URLEncoder.encode(canonicalId, StandardCharsets.UTF_8.name())
+        val nowMs = System.currentTimeMillis()
+        val today = formatNrkEpgDate(nowMs)
         val epgBody = runCatching {
             fetchPublicJsonGet("https://psapi.nrk.no/epg/$encoded?date=$today")
         }.getOrNull()
         if (!epgBody.isNullOrBlank()) {
-            val parsed = parseNrkEpgScheduleJson(epgBody)
-            if (parsed.isNotEmpty()) return parsed
-        }
-        val liveBody = runCatching {
-            fetchPublicJsonGet("https://psapi.nrk.no/radio/channels/$encoded/live")
-        }.getOrNull()
-        if (!liveBody.isNullOrBlank()) {
-            return parseNrkEpgScheduleJson(liveBody)
+            return parseNrkEpgScheduleJson(epgBody, nowMs)
         }
         return emptyList()
     }
@@ -3149,19 +3159,92 @@ class LyrionRpcClient(
         if (cleanUrl.isEmpty()) return currentlyFavorite
         val existsRes = runCatching { call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000) }.getOrNull()
         val exists = existsRes?.optInt("exists", 0) == 1
-        val existingId = existsRes?.optString("id", "")?.trim().orEmpty()
-        return if (currentlyFavorite || exists) {
-            if (existingId.isNotEmpty()) {
-                call(playerId, listOf("favorites", "delete", "item_id:$existingId"))
-            } else {
-                call(playerId, listOf("favorites", "delete", "url:$cleanUrl"))
+        val existingId = existsRes?.optString("index", "")?.trim().orEmpty()
+            .ifBlank { existsRes?.optString("id", "")?.trim().orEmpty() }
+        return if (currentlyFavorite) {
+            if (exists) {
+                if (existingId.isNotEmpty()) {
+                    call(playerId, listOf("favorites", "delete", "item_id:$existingId"))
+                } else {
+                    call(playerId, listOf("favorites", "delete", "url:$cleanUrl"))
+                }
             }
             false
         } else {
-            val cleanTitle = title.trim().ifBlank { cleanUrl }
-            call(playerId, listOf("favorites", "add", "url:$cleanUrl", "title:$cleanTitle"))
-            true
+            if (exists) {
+                true
+            } else {
+                val cleanTitle = title.trim().ifBlank { cleanUrl }
+                call(playerId, listOf("favorites", "add", "url:$cleanUrl", "title:$cleanTitle"))
+                true
+            }
         }
+    }
+
+    /**
+     * Toggles the favourite/starred state of [snap] from a MediaSession action (Android Auto / lockscreen):
+     * - Pocket Casts episodes use `trm pc_ep_state` ([setPocketEpisodeState]) with resolved `podcastUuid`
+     *   and authoritative current `starred` state from `trm pc_episode_info` (never Lyrion `favorites`).
+     * - All other sources query Lyrion `favorites exists` and delegate to [toggleFavorite] (reading `"index"`, fallback `"id"`).
+     */
+    fun toggleSnapshotFavoriteOnServer(playerId: String, snap: NowPlayingState): Boolean {
+        if (snap.source == "pocket") {
+            val epUuid = snap.pocketEpisodeUuid.trim()
+            if (epUuid.isEmpty()) return snap.isFavorite
+            var podUuid = snap.podcastUuid.trim()
+            if (podUuid.isEmpty()) {
+                val podTitle = snap.podcastTitle.ifBlank { snap.subtitle }.trim()
+                if (podTitle.isNotEmpty()) {
+                    val subs = runCatching { fetchPocketSubscriptions(playerId) }.getOrNull().orEmpty()
+                    val matched = subs.firstOrNull { it.title.trim().equals(podTitle, ignoreCase = true) }
+                        ?: subs.firstOrNull { it.title.contains(podTitle, ignoreCase = true) }
+                    podUuid = matched?.uuid?.trim().orEmpty()
+                }
+            }
+            val details = runCatching {
+                fetchPocketEpisodeDetails(mac = playerId, podcastUuid = podUuid, episodeUuid = epUuid)
+            }.getOrNull()
+            val effectivePodUuid = podUuid.ifBlank { details?.podcastUuid?.trim().orEmpty() }
+            val currentStarred = details?.starred ?: snap.isFavorite
+            val res = setPocketEpisodeState(
+                mac = playerId,
+                podcastUuid = effectivePodUuid,
+                episodeUuid = epUuid,
+                starred = !currentStarred,
+                durationSec = snap.durationSec
+            )
+            val newStarred = if (res.ok) res.starred else currentStarred
+            latestMediaSessionFavoriteStamp = MediaSessionFavoriteStamp(
+                seq = mediaSessionFavoriteSeq.incrementAndGet(),
+                isPocket = true,
+                key = epUuid,
+                isFavorite = newStarred,
+                podcastUuid = res.podcastUuid.ifBlank { effectivePodUuid }
+            )
+            return newStarred
+        }
+
+        val cleanUrl = snap.trackUrl.trim()
+        if (cleanUrl.isEmpty()) return snap.isFavorite
+        val existsNow = isFavorite(playerId, cleanUrl)
+        val cleanTitle = snap.title
+            .takeUnless { NowPlayingState.isIdleTitle(it) }
+            ?.trim()
+            .orEmpty()
+            .ifBlank { snap.artist.trim() }
+        val newFav = toggleFavorite(
+            playerId = playerId,
+            url = cleanUrl,
+            title = cleanTitle,
+            currentlyFavorite = existsNow
+        )
+        latestMediaSessionFavoriteStamp = MediaSessionFavoriteStamp(
+            seq = mediaSessionFavoriteSeq.incrementAndGet(),
+            isPocket = false,
+            key = cleanUrl,
+            isFavorite = newFav
+        )
+        return newFav
     }
 
     /** Moves a queue item from [from] to [to] (0-based indices). */
@@ -3787,6 +3870,19 @@ class LyrionRpcClient(
     }
 
     companion object {
+        internal data class MediaSessionFavoriteStamp(
+            val seq: Long,
+            val isPocket: Boolean,
+            val key: String,
+            val isFavorite: Boolean,
+            val podcastUuid: String = ""
+        )
+
+        private val mediaSessionFavoriteSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+        @Volatile
+        internal var latestMediaSessionFavoriteStamp: MediaSessionFavoriteStamp? = null
+
         private val sharedChosenPocketAccByMac = ConcurrentHashMap<String, String>()
 
         @Volatile
@@ -3806,6 +3902,7 @@ class LyrionRpcClient(
 
         fun clearSharedPocketAccountState() {
             sharedChosenPocketAccByMac.clear()
+            latestMediaSessionFavoriteStamp = null
         }
 
         /**
@@ -3833,41 +3930,358 @@ class LyrionRpcClient(
         private val EXCLUDED_TRM_APP_CMDS = setOf("trmnrkradio", "trmstorytel", "trmpocketcasts")
         private val NRK_POD_URL_RE = Regex("""https?://[^/]*nrk\.no/.*/fil/([^/]+)/""", RegexOption.IGNORE_CASE)
         private val ISO_HHMM_RE = Regex("""T(\d{2}:\d{2})""")
+        private val MS_JSON_DATE_RE = Regex("""/Date\((-?\d+)([+-]\d{4})?\)/""")
+        private val ISO_DURATION_RE = Regex(
+            """^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:[.,]\d+)?)S)?$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val NRK_ZONE_ID: java.time.ZoneId = java.time.ZoneId.of("Europe/Oslo")
+        private val HH_MM_FMT: java.time.format.DateTimeFormatter =
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT)
+
+        /** Maps Lyrion NRK channel slugs to NRK PSAPI `/epg/{id}` canonical channel IDs. */
+        fun canonicalNrkEpgChannelId(channelId: String): String {
+            val clean = channelId.trim().lowercase(java.util.Locale.ROOT)
+            if (clean.isEmpty()) return ""
+            return when {
+                clean.startsWith("p1_") -> "p1"
+                clean == "radio_super" -> "super"
+                clean == "folk" -> "folkemusikk"
+                else -> clean
+            }
+        }
+
+        internal fun lookupNrkChannelLiveEpg(
+            epgById: Map<String, NrkChannelLiveEpg>,
+            rawChannelId: String
+        ): NrkChannelLiveEpg? {
+            val key = rawChannelId.trim().lowercase(java.util.Locale.ROOT)
+            if (key.isEmpty()) return null
+            epgById[key]?.let { return it }
+            val canonical = canonicalNrkEpgChannelId(key)
+            epgById[canonical]?.let { return it }
+            return when (key) {
+                "folkemusikk" -> epgById["folk"]
+                "super" -> epgById["radio_super"]
+                else -> null
+            }
+        }
+
+        internal fun formatNrkEpgDate(epochMs: Long): String =
+            java.time.Instant.ofEpochMilli(epochMs).atZone(NRK_ZONE_ID).toLocalDate().toString()
+
+        private data class ParsedTimestamp(
+            val epochMs: Long,
+            val zone: java.time.ZoneId,
+            val label: String,
+            val isoString: String
+        )
+
+        private data class RawParsedNrkEntry(
+            val title: String,
+            val description: String,
+            val rawStart: String,
+            val rawEnd: String,
+            val startTs: ParsedTimestamp?,
+            val endTs: ParsedTimestamp?,
+            val durationMs: Long?,
+            val explicitIsCurrent: Boolean?,
+            val fallbackStartSec: Long,
+            val fallbackEndSec: Long?
+        )
+
+        private fun parseNrkTimestamp(raw: String): ParsedTimestamp? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val msMatch = MS_JSON_DATE_RE.find(trimmed)
+            if (msMatch != null) {
+                val epochMs = msMatch.groupValues[1].toLongOrNull() ?: return null
+                val rawOffset = msMatch.groupValues.getOrNull(2).orEmpty()
+                val zone: java.time.ZoneId = if (rawOffset.isNotEmpty()) {
+                    runCatching { java.time.ZoneOffset.of(rawOffset) }.getOrDefault(NRK_ZONE_ID)
+                } else {
+                    NRK_ZONE_ID
+                }
+                val zdt = java.time.Instant.ofEpochMilli(epochMs).atZone(zone)
+                return ParsedTimestamp(
+                    epochMs = epochMs,
+                    zone = zone,
+                    label = zdt.format(HH_MM_FMT),
+                    isoString = zdt.toOffsetDateTime().format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                )
+            }
+            val odt = runCatching { java.time.OffsetDateTime.parse(trimmed) }.getOrNull()
+            if (odt != null) {
+                val epochMs = odt.toInstant().toEpochMilli()
+                val zone: java.time.ZoneId = if (trimmed.endsWith("Z", ignoreCase = true)) {
+                    NRK_ZONE_ID
+                } else {
+                    odt.offset
+                }
+                val label = ISO_HHMM_RE.find(trimmed)?.groupValues?.getOrNull(1)?.takeIf {
+                    !trimmed.endsWith("Z", ignoreCase = true)
+                } ?: odt.atZoneSameInstant(zone).format(HH_MM_FMT)
+                return ParsedTimestamp(
+                    epochMs = epochMs,
+                    zone = zone,
+                    label = label,
+                    isoString = trimmed
+                )
+            }
+            val inst = runCatching { java.time.Instant.parse(trimmed) }.getOrNull()
+            if (inst != null) {
+                val zdt = inst.atZone(NRK_ZONE_ID)
+                return ParsedTimestamp(
+                    epochMs = inst.toEpochMilli(),
+                    zone = NRK_ZONE_ID,
+                    label = zdt.format(HH_MM_FMT),
+                    isoString = trimmed
+                )
+            }
+            return null
+        }
+
+        internal fun parseIsoDurationMs(raw: String): Long? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            runCatching { java.time.Duration.parse(trimmed).toMillis() }.getOrNull()?.let { ms ->
+                if (ms > 0L) return ms
+            }
+            val m = ISO_DURATION_RE.matchEntire(trimmed) ?: return null
+            val days = m.groupValues[1].toLongOrNull() ?: 0L
+            val hours = m.groupValues[2].toLongOrNull() ?: 0L
+            val minutes = m.groupValues[3].toLongOrNull() ?: 0L
+            val seconds = m.groupValues[4].replace(',', '.').toDoubleOrNull() ?: 0.0
+            val totalMs = ((days * 86_400L + hours * 3_600L + minutes * 60L) * 1_000L) + (seconds * 1_000.0).toLong()
+            return totalMs.takeIf { it > 0L }
+        }
+
+        private fun parseRawEntryObject(o: JSONObject, forcedCurrent: Boolean? = null): RawParsedNrkEntry? {
+            val title = firstNonBlankStatic(o.optString("title"), o.optString("seriesTitle")).trim()
+            if (title.isEmpty()) return null
+            val desc = o.optString("description", "").trim()
+            val rawStart = firstNonBlankStatic(
+                o.optString("actualStart"),
+                o.optString("plannedStart"),
+                o.optString("startTime"),
+                o.optString("start")
+            )
+            val rawEnd = firstNonBlankStatic(
+                o.optString("actualEnd"),
+                o.optString("plannedEnd"),
+                o.optString("endTime"),
+                o.optString("end")
+            )
+            val rawDuration = firstNonBlankStatic(o.optString("duration"), o.optString("plannedDuration"))
+            val explicitCur = forcedCurrent ?: if (o.has("isCurrent") && !o.isNull("isCurrent")) {
+                o.optBoolean("isCurrent", false)
+            } else {
+                null
+            }
+            val fallbackStartSec = o.optLong("startEpochMs", 0L).takeIf { it > 0L }?.div(1000L)
+                ?: o.optLong("startEpochSec", 0L)
+            val fallbackEndSec = o.optLong("endEpochMs", 0L).takeIf { it > 0L }?.div(1000L)
+                ?: o.optLong("endEpochSec", 0L).takeIf { it > 0L }
+            return RawParsedNrkEntry(
+                title = title,
+                description = desc,
+                rawStart = rawStart,
+                rawEnd = rawEnd,
+                startTs = parseNrkTimestamp(rawStart),
+                endTs = parseNrkTimestamp(rawEnd),
+                durationMs = parseIsoDurationMs(rawDuration),
+                explicitIsCurrent = explicitCur,
+                fallbackStartSec = fallbackStartSec,
+                fallbackEndSec = fallbackEndSec
+            )
+        }
+
+        private fun materializeNrkEntries(rawList: List<RawParsedNrkEntry>, nowEpochMs: Long): List<NrkEpgEntry> {
+            if (rawList.isEmpty()) return emptyList()
+            val ordered = if (rawList.all { (it.startTs?.epochMs ?: 0L) > 0L }) {
+                rawList.sortedBy { it.startTs?.epochMs ?: 0L }
+            } else {
+                rawList
+            }
+            val out = ArrayList<NrkEpgEntry>(ordered.size)
+            for (i in ordered.indices) {
+                val r = ordered[i]
+                val startMs = r.startTs?.epochMs ?: (r.fallbackStartSec * 1000L)
+                val zone = r.startTs?.zone ?: r.endTs?.zone ?: NRK_ZONE_ID
+                val nextStartMs = ordered.getOrNull(i + 1)?.let { nxt ->
+                    nxt.startTs?.epochMs ?: (nxt.fallbackStartSec * 1000L)
+                }?.takeIf { startMs > 0L && it > startMs }
+                val endMs = when {
+                    r.endTs != null -> r.endTs.epochMs
+                    r.durationMs != null && r.durationMs > 0L && startMs > 0L -> startMs + r.durationMs
+                    r.fallbackEndSec != null && r.fallbackEndSec * 1000L > startMs -> r.fallbackEndSec * 1000L
+                    nextStartMs != null -> nextStartMs
+                    else -> 0L
+                }
+                val startLabel = r.startTs?.label
+                    ?: formatIsoToHourMinute(r.rawStart).ifBlank {
+                        if (startMs > 0L) java.time.Instant.ofEpochMilli(startMs).atZone(zone).format(HH_MM_FMT) else ""
+                    }
+                val endLabel = r.endTs?.label
+                    ?: formatIsoToHourMinute(r.rawEnd).ifBlank {
+                        if (endMs > 0L) java.time.Instant.ofEpochMilli(endMs).atZone(zone).format(HH_MM_FMT) else ""
+                    }
+                val startIso = r.startTs?.isoString ?: r.rawStart
+                val endIso = when {
+                    r.endTs != null -> r.endTs.isoString
+                    r.rawEnd.isNotBlank() -> r.rawEnd
+                    endMs > 0L -> java.time.Instant.ofEpochMilli(endMs)
+                        .atZone(zone)
+                        .toOffsetDateTime()
+                        .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                    else -> ""
+                }
+                val isCurrent = r.explicitIsCurrent ?: (startMs > 0L && endMs > startMs && nowEpochMs in startMs until endMs)
+                out.add(
+                    NrkEpgEntry(
+                        title = r.title,
+                        description = r.description,
+                        startIso = startIso,
+                        endIso = endIso,
+                        startLabel = startLabel,
+                        endLabel = endLabel,
+                        isCurrent = isCurrent,
+                        startEpochSec = if (startMs > 0L) startMs / 1000L else 0L,
+                        endEpochSec = if (endMs > 0L) endMs / 1000L else null,
+                        startEpochMs = startMs.coerceAtLeast(0L),
+                        endEpochMs = endMs.coerceAtLeast(0L)
+                    )
+                )
+            }
+            return out
+        }
+
+        private fun parseNrkEntriesArray(arr: JSONArray, nowEpochMs: Long): List<NrkEpgEntry> {
+            val raw = ArrayList<RawParsedNrkEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                parseRawEntryObject(o)?.let(raw::add)
+            }
+            return materializeNrkEntries(raw, nowEpochMs)
+        }
 
         /**
-         * Pure JVM-testable parser for NRK PSAPI live EPG JSON (`/radio/channels/live` or single channel).
+         * Pure JVM-testable parser for NRK PSAPI `/epg/{ids}` JSON arrays (and legacy object formats).
          * Returns a map keyed by lowercase channel id -> [NrkChannelLiveEpg].
          */
-        fun parseNrkEpgJson(json: String): Map<String, NrkChannelLiveEpg> {
-            val trimmed = json.trim()
+        fun parseNrkEpgJson(
+            jsonBody: String,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): Map<String, NrkChannelLiveEpg> {
+            val trimmed = jsonBody.trim()
             if (trimmed.isEmpty()) return emptyMap()
             val out = LinkedHashMap<String, NrkChannelLiveEpg>()
 
             fun parseChannelObj(obj: JSONObject) {
-                val id = obj.optString("id", "").ifBlank { obj.optString("channelId", "") }.trim().lowercase()
+                val id = firstNonBlankStatic(
+                    obj.optJSONObject("channel")?.optString("id"),
+                    obj.optString("id"),
+                    obj.optString("channelId")
+                ).trim().lowercase(java.util.Locale.ROOT)
                 if (id.isEmpty()) return
-                val curObj = obj.optJSONObject("current")
-                    ?: obj.optJSONObject("currentProgram")
-                    ?: obj.optJSONArray("entries")?.optJSONObject(0)
-                val nextObj = obj.optJSONObject("next")
-                    ?: obj.optJSONObject("nextProgram")
-                    ?: obj.optJSONArray("entries")?.optJSONObject(1)
 
-                val curTitle = curObj?.optString("title", "")?.trim().orEmpty()
-                val curDesc = curObj?.optString("description", "")?.trim().orEmpty()
-                val nextTitle = nextObj?.optString("title", "")?.trim().orEmpty()
-                val startIso = curObj?.let { firstNonBlankStatic(it.optString("actualStart"), it.optString("plannedStart"), it.optString("startTime")) }.orEmpty()
-                val endIso = curObj?.let { firstNonBlankStatic(it.optString("actualEnd"), it.optString("plannedEnd"), it.optString("endTime")) }.orEmpty()
-                val startLabel = formatIsoToHourMinute(startIso)
-                val endLabel = formatIsoToHourMinute(endIso)
-                val timeRange = if (startLabel.isNotEmpty() && endLabel.isNotEmpty()) "$startLabel–$endLabel" else startLabel
+                val entriesArr = obj.optJSONArray("entries")
+                    ?: obj.optJSONArray("programs")
+                    ?: obj.optJSONArray("epgEntries")
+
+                if (entriesArr != null && entriesArr.length() > 0) {
+                    val entries = parseNrkEntriesArray(entriesArr, nowEpochMs)
+                    if (entries.isEmpty()) return
+                    val hasAnyTimestamps = entries.any { it.startEpochMs > 0L }
+                    val curIdx = if (hasAnyTimestamps) {
+                        val activeIdx = entries.indexOfLast {
+                            it.startEpochMs > 0L && it.endEpochMs > it.startEpochMs &&
+                                nowEpochMs in it.startEpochMs until it.endEpochMs
+                        }
+                        if (activeIdx >= 0) {
+                            activeIdx
+                        } else {
+                            entries.indexOfLast {
+                                it.startEpochMs in 1..nowEpochMs && it.endEpochMs <= 0L
+                            }
+                        }
+                    } else {
+                        0
+                    }
+
+                    val curEntry = entries.getOrNull(curIdx)
+                    val nextEntry = when {
+                        curEntry != null -> entries.subList(curIdx + 1, entries.size).firstOrNull {
+                            !hasAnyTimestamps || it.startEpochMs >= curEntry.endEpochMs || it.startEpochMs > curEntry.startEpochMs
+                        } ?: entries.getOrNull(curIdx + 1)
+                        hasAnyTimestamps -> entries.firstOrNull { it.startEpochMs > nowEpochMs }
+                        else -> entries.getOrNull(1)
+                    }
+
+                    val timeRange = if (curEntry != null) {
+                        if (curEntry.startLabel.isNotEmpty() && curEntry.endLabel.isNotEmpty()) {
+                            "${curEntry.startLabel}–${curEntry.endLabel}"
+                        } else {
+                            curEntry.startLabel
+                        }
+                    } else {
+                        ""
+                    }
+                    val progress = if (curEntry != null &&
+                        curEntry.startEpochMs > 0L &&
+                        curEntry.endEpochMs > curEntry.startEpochMs
+                    ) {
+                        ((nowEpochMs - curEntry.startEpochMs).toFloat() /
+                            (curEntry.endEpochMs - curEntry.startEpochMs).toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+
+                    out[id] = NrkChannelLiveEpg(
+                        channelId = id,
+                        currentProgram = curEntry?.title.orEmpty(),
+                        nextProgram = nextEntry?.title.orEmpty(),
+                        currentTimeRange = timeRange,
+                        currentDescription = curEntry?.description.orEmpty(),
+                        programProgress = progress
+                    )
+                    return
+                }
+
+                val curObj = obj.optJSONObject("current") ?: obj.optJSONObject("currentProgram")
+                val nextObj = obj.optJSONObject("next") ?: obj.optJSONObject("nextProgram")
+                val parsedCur = curObj?.let { parseRawEntryObject(it, forcedCurrent = true) }
+                    ?.let { materializeNrkEntries(listOf(it), nowEpochMs).firstOrNull() }
+                val curTitle = parsedCur?.title ?: curObj?.optString("title", "")?.trim().orEmpty()
+                val curDesc = parsedCur?.description ?: curObj?.optString("description", "")?.trim().orEmpty()
+                val nextTitle = nextObj?.let {
+                    firstNonBlankStatic(it.optString("title"), it.optString("seriesTitle")).trim()
+                }.orEmpty()
+                val startLabel = parsedCur?.startLabel.orEmpty()
+                val endLabel = parsedCur?.endLabel.orEmpty()
+                val timeRange = if (startLabel.isNotEmpty() && endLabel.isNotEmpty()) {
+                    "$startLabel–$endLabel"
+                } else {
+                    startLabel
+                }
+                val progress = if (parsedCur != null &&
+                    parsedCur.startEpochMs > 0L &&
+                    parsedCur.endEpochMs > parsedCur.startEpochMs &&
+                    nowEpochMs in parsedCur.startEpochMs..parsedCur.endEpochMs
+                ) {
+                    ((nowEpochMs - parsedCur.startEpochMs).toFloat() /
+                        (parsedCur.endEpochMs - parsedCur.startEpochMs).toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
                 out[id] = NrkChannelLiveEpg(
                     channelId = id,
                     currentProgram = curTitle,
                     nextProgram = nextTitle,
                     currentTimeRange = timeRange,
-                    currentDescription = curDesc
+                    currentDescription = curDesc,
+                    programProgress = progress
                 )
             }
 
@@ -3893,61 +4307,58 @@ class LyrionRpcClient(
         }
 
         /**
-         * Pure JVM-testable parser for NRK PSAPI EPG schedule JSON (`/epg/{channel}` or `/radio/channels/{channel}/live`).
+         * Pure JVM-testable parser for NRK PSAPI `/epg/{id}` schedule JSON arrays (and legacy object formats).
          */
-        fun parseNrkEpgScheduleJson(json: String, nowEpochMs: Long = System.currentTimeMillis()): List<NrkEpgEntry> {
-            val trimmed = json.trim()
+        fun parseNrkEpgScheduleJson(
+            jsonBody: String,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): List<NrkEpgEntry> {
+            val trimmed = jsonBody.trim()
             if (trimmed.isEmpty()) return emptyList()
             val out = mutableListOf<NrkEpgEntry>()
-            val nowSec = nowEpochMs / 1000L
 
-            fun parseEntryObj(o: JSONObject, forcedCurrent: Boolean? = null): NrkEpgEntry? {
-                val title = o.optString("title", "").trim()
-                if (title.isEmpty()) return null
-                val desc = o.optString("description", "").trim()
-                val startIso = firstNonBlankStatic(o.optString("actualStart"), o.optString("plannedStart"), o.optString("startTime"), o.optString("start"))
-                val endIso = firstNonBlankStatic(o.optString("actualEnd"), o.optString("plannedEnd"), o.optString("endTime"), o.optString("end"))
-                val startSec = parseIsoToEpochSec(startIso) ?: o.optLong("startEpochSec", 0L)
-                val endSec = parseIsoToEpochSec(endIso) ?: o.optLong("endEpochSec", 0L).takeIf { it > 0L }
-                val startLabel = formatIsoToHourMinute(startIso)
-                val endLabel = formatIsoToHourMinute(endIso)
-                val isCurrent = forcedCurrent ?: when {
-                    o.has("isCurrent") -> o.optBoolean("isCurrent", false)
-                    startSec > 0L && endSec != null && endSec > startSec -> nowSec in startSec until endSec
-                    else -> false
-                }
-                return NrkEpgEntry(
-                    title = title,
-                    description = desc,
-                    startIso = startIso,
-                    endIso = endIso,
-                    startLabel = startLabel,
-                    endLabel = endLabel,
-                    isCurrent = isCurrent,
-                    startEpochSec = startSec,
-                    endEpochSec = endSec
-                )
-            }
+            fun extractEntriesArray(obj: JSONObject): JSONArray? =
+                obj.optJSONArray("entries")
+                    ?: obj.optJSONArray("programs")
+                    ?: obj.optJSONArray("epgEntries")
 
             runCatching {
                 if (trimmed.startsWith("[")) {
                     val arr = JSONArray(trimmed)
-                    for (i in 0 until arr.length()) {
-                        arr.optJSONObject(i)?.let { parseEntryObj(it) }?.let(out::add)
+                    val hasChannelWrappers = (0 until arr.length()).any { idx ->
+                        val elem = arr.optJSONObject(idx)
+                        elem != null && (extractEntriesArray(elem) != null || elem.optJSONObject("channel") != null)
+                    }
+                    if (hasChannelWrappers) {
+                        for (i in 0 until arr.length()) {
+                            val chObj = arr.optJSONObject(i) ?: continue
+                            val entriesArr = extractEntriesArray(chObj) ?: continue
+                            out.addAll(parseNrkEntriesArray(entriesArr, nowEpochMs))
+                        }
+                    } else {
+                        out.addAll(parseNrkEntriesArray(arr, nowEpochMs))
                     }
                 } else {
                     val root = JSONObject(trimmed)
-                    val arr = root.optJSONArray("entries")
-                        ?: root.optJSONArray("programs")
-                        ?: root.optJSONArray("epgEntries")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.let { parseEntryObj(it) }?.let(out::add)
-                        }
+                    val directArr = extractEntriesArray(root)
+                    if (directArr != null) {
+                        out.addAll(parseNrkEntriesArray(directArr, nowEpochMs))
                     } else {
-                        root.optJSONObject("previous")?.let { parseEntryObj(it, forcedCurrent = false) }?.let(out::add)
-                        root.optJSONObject("current")?.let { parseEntryObj(it, forcedCurrent = true) }?.let(out::add)
-                        root.optJSONObject("next")?.let { parseEntryObj(it, forcedCurrent = false) }?.let(out::add)
+                        val channelsArr = root.optJSONArray("channels") ?: root.optJSONArray("items")
+                        if (channelsArr != null) {
+                            for (i in 0 until channelsArr.length()) {
+                                val chObj = channelsArr.optJSONObject(i) ?: continue
+                                val entriesArr = extractEntriesArray(chObj) ?: continue
+                                out.addAll(parseNrkEntriesArray(entriesArr, nowEpochMs))
+                            }
+                        } else {
+                            val rawSingle = listOfNotNull(
+                                root.optJSONObject("previous")?.let { parseRawEntryObject(it, forcedCurrent = false) },
+                                root.optJSONObject("current")?.let { parseRawEntryObject(it, forcedCurrent = true) },
+                                root.optJSONObject("next")?.let { parseRawEntryObject(it, forcedCurrent = false) }
+                            )
+                            out.addAll(materializeNrkEntries(rawSingle, nowEpochMs))
+                        }
                     }
                 }
             }
@@ -3965,12 +4376,6 @@ class LyrionRpcClient(
         private fun formatIsoToHourMinute(iso: String): String {
             if (iso.isBlank()) return ""
             return ISO_HHMM_RE.find(iso)?.groupValues?.getOrNull(1).orEmpty()
-        }
-
-        private fun parseIsoToEpochSec(iso: String): Long? {
-            if (iso.isBlank()) return null
-            return runCatching { java.time.OffsetDateTime.parse(iso).toEpochSecond() }.getOrNull()
-                ?: runCatching { java.time.Instant.parse(iso).epochSecond }.getOrNull()
         }
     }
 }
