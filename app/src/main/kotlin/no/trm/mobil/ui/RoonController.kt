@@ -14,6 +14,7 @@ import no.trm.mobil.lyrion.AlbumTrack
 import no.trm.mobil.lyrion.ArtistDetail
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.BrowserItem
+import no.trm.mobil.lyrion.DirectResumePreview
 import no.trm.mobil.lyrion.LibraryArtistItem
 import no.trm.mobil.lyrion.LibrarySourceScope
 import no.trm.mobil.lyrion.LyrionAppEntry
@@ -256,6 +257,8 @@ data class RoonUiState(
     val nowPlayingMoreSheetOpen: Boolean = false,
     val nowPlayingShowNotesOpen: Boolean = false,
     val nowPlayingShowNotesLoading: Boolean = false,
+    val storytelResumePreview: DirectResumePreview? = null,
+    val pocketResumePreview: DirectResumePreview? = null,
     val zoneSyncMap: Map<String, List<String>> = emptyMap()
 ) {
     val selectedPlayer: LyrionPlayer?
@@ -419,6 +422,15 @@ class RoonController(
     @Volatile
     private var lastAppliedMediaSessionFavSeq: Long = 0L
 
+    @Volatile
+    private var lastResumePreviewMac: String = ""
+
+    @Volatile
+    private var lastResumePreviewAtMs: Long = 0L
+
+    @Volatile
+    private var resumePreviewInFlight: Boolean = false
+
     private fun updateOnMain(transform: (RoonUiState) -> RoonUiState) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             uiState = transform(uiState)
@@ -494,6 +506,9 @@ class RoonController(
         pocketPodcastUuidByEpisodeUuid.clear()
         lastNrkEpgRefreshAtMs = 0L
         lastAppliedMediaSessionFavSeq = 0L
+        lastResumePreviewMac = ""
+        lastResumePreviewAtMs = 0L
+        resumePreviewInFlight = false
         updateOnMain {
             RoonUiState(
                 hasStorytel = false,
@@ -592,7 +607,10 @@ class RoonController(
         if (!lastTunnelConnected) return
         ioExecutor.execute {
             when (tab) {
-                RoonTab.OVERSIKT -> refreshOverviewLists()
+                RoonTab.OVERSIKT -> {
+                    refreshOverviewLists()
+                    refreshDirectResumePreviewsAsync(uiState.selectedMac, force = true)
+                }
                 RoonTab.MUSIKK_TIDAL -> ensureMusicLoaded()
                 RoonTab.NRK -> ensureNrkLoaded()
                 RoonTab.STORYTEL -> {
@@ -678,6 +696,15 @@ class RoonController(
         if (!newMac.equals(storytelLoadedForMac, ignoreCase = true)) {
             updateOnMain { it.copy(storytelBooks = emptyList()) }
         }
+        lastResumePreviewMac = ""
+        lastResumePreviewAtMs = 0L
+        updateOnMain {
+            it.copy(
+                storytelResumePreview = null,
+                pocketResumePreview = null
+            )
+        }
+        refreshDirectResumePreviewsAsync(newMac, force = true)
         when (uiState.activeTab) {
             RoonTab.PODKASTER -> ensurePocketLoaded(force = true, targetMac = newMac)
             RoonTab.STORYTEL -> {
@@ -2932,6 +2959,7 @@ class RoonController(
                 updateOnMain { it.copy(showNowPlaying = false) }
                 refreshStatusOnly(mac)
                 ensurePocketLoaded(force = true)
+                refreshDirectResumePreviewsAsync(mac, force = true)
             }
         }
     }
@@ -2948,6 +2976,13 @@ class RoonController(
 
     /** Resumes the last played Pocket Casts episode directly on the active zone. */
     fun resumePocketCastsDirect() {
+        if (uiState.needsPocketAccountSelection || uiState.pocketResumePreview?.needsAccountSelection == true) {
+            updateOnMain {
+                it.copy(toastMessage = appContext.getString(R.string.rpc_error_choose_pocket_account))
+            }
+            selectTab(RoonTab.PODKASTER)
+            return
+        }
         val tile = rawBoardTiles.firstOrNull { it.kind == "resume_pc" }
             ?: uiState.tiles.firstOrNull { it.kind == "resume_pc" }
             ?: BoardTile(name = "Pocket Casts", kind = "resume_pc", ref = "pocket")
@@ -3663,6 +3698,29 @@ class RoonController(
             } else {
                 cur.nowPlayingShowNotesLoading
             }
+            val seededSt = if (boardPair != null && cur.storytelResumePreview == null) {
+                rawBoardTiles.firstOrNull {
+                    it.kind == "resume_st" &&
+                        it.sub.equals("Storytel", ignoreCase = true) &&
+                        it.name.isNotBlank()
+                }?.let { tile ->
+                    DirectResumePreview(
+                        title = tile.name.trim(),
+                        imagePath = tile.imagePath
+                    )
+                }
+            } else null
+            val seededPc = if (boardPair != null && cur.pocketResumePreview == null) {
+                rawBoardTiles.firstOrNull {
+                    it.kind == "resume_pc" && it.sub.isNotBlank()
+                }?.let { tile ->
+                    DirectResumePreview(
+                        title = tile.sub.trim(),
+                        subtitle = tile.name.trim().takeUnless { it.equals(tile.sub.trim(), ignoreCase = true) }.orEmpty(),
+                        imagePath = tile.imagePath
+                    )
+                }
+            } else null
             cur.copy(
                 maxVol = maxVol,
                 tiles = if (boardPair != null) visibleTiles else cur.tiles,
@@ -3670,11 +3728,95 @@ class RoonController(
                 nowPlaying = effectiveSnap ?: cur.nowPlaying,
                 nowPlayingMac = if (effectiveSnap != null) mac else cur.nowPlayingMac,
                 nowPlayingShowNotesLoading = resetShowNotesLoading,
+                storytelResumePreview = cur.storytelResumePreview ?: seededSt,
+                pocketResumePreview = cur.pocketResumePreview ?: seededPc,
                 zoneSyncMap = updatedSyncMap
             )
         }
         if (boardPair != null) {
             enrichNrkPodBoardTileImagesAsync()
+        }
+        refreshDirectResumePreviewsAsync(mac, force = false)
+    }
+
+    private fun refreshDirectResumePreviewsAsync(mac: String, force: Boolean = false) {
+        val cleanMac = mac.trim()
+        if (!lastTunnelConnected || cleanMac.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && resumePreviewInFlight) return
+        if (!force && cleanMac.equals(lastResumePreviewMac, ignoreCase = true) && now - lastResumePreviewAtMs < 20_000L) {
+            return
+        }
+        resumePreviewInFlight = true
+        submitIo {
+            try {
+                var stPreview: DirectResumePreview? = null
+                if (storytelSupport.isAvailable) {
+                    val existingBooks = uiState.storytelBooks
+                    val booksForMac = if (!cleanMac.equals(storytelLoadedForMac, ignoreCase = true) || existingBooks.isEmpty()) {
+                        val fetchedBooks = runCatching { rpc.fetchStorytelBooks(cleanMac) }.getOrNull()
+                        if (fetchedBooks != null) {
+                            storytelLoadedForMac = cleanMac
+                            updateOnMain { cur ->
+                                if (cur.selectedMac.equals(cleanMac, ignoreCase = true)) {
+                                    cur.copy(storytelBooks = fetchedBooks)
+                                } else {
+                                    cur
+                                }
+                            }
+                            fetchedBooks
+                        } else {
+                            existingBooks
+                        }
+                    } else {
+                        existingBooks
+                    }
+                    stPreview = runCatching {
+                        rpc.fetchStorytelResumePreview(cleanMac, booksForMac)
+                    }.getOrNull()
+                }
+
+                var pcPreview = runCatching {
+                    rpc.fetchPocketResumePreview(cleanMac, uiState.pocketEpisodes)
+                }.getOrNull()
+                if (pcPreview != null && pcPreview.hasContent && pcPreview.durationSec <= 0 && !pcPreview.needsAccountSelection) {
+                    val inProgress = runCatching {
+                        rpc.fetchPocketListPage(cleanMac, "in_progress", offset = 0, limit = 12).items
+                    }.getOrNull().orEmpty()
+                    val matchedEp = inProgress.firstOrNull {
+                        it.title.equals(pcPreview.title, ignoreCase = true)
+                    }
+                    if (matchedEp != null) {
+                        pcPreview = pcPreview.copy(
+                            id = pcPreview.id.ifBlank { matchedEp.uuid },
+                            subtitle = pcPreview.subtitle.ifBlank { matchedEp.podcastTitle },
+                            imagePath = pcPreview.imagePath ?: matchedEp.imagePath,
+                            posSec = matchedEp.posSec,
+                            durationSec = matchedEp.durationSec
+                        )
+                    }
+                }
+
+                lastResumePreviewMac = cleanMac
+                lastResumePreviewAtMs = System.currentTimeMillis()
+                val resolvedSt = stPreview
+                val resolvedPc = pcPreview
+                updateOnMain { cur ->
+                    if (!cur.selectedMac.equals(cleanMac, ignoreCase = true)) {
+                        cur
+                    } else {
+                        cur.copy(
+                            storytelResumePreview = resolvedSt ?: cur.storytelResumePreview,
+                            pocketResumePreview = when {
+                                resolvedPc == null -> cur.pocketResumePreview
+                                else -> resolvedPc
+                            }
+                        )
+                    }
+                }
+            } finally {
+                resumePreviewInFlight = false
+            }
         }
     }
 
@@ -4283,11 +4425,16 @@ class RoonController(
                 pocketPlaylistLoading = false,
                 pocketPlaylistError = null,
                 pocketListHasMore = false,
-                pocketListLoadingMore = false
+                pocketListLoadingMore = false,
+                pocketResumePreview = null
             )
         }
+        lastResumePreviewAtMs = 0L
         if (!lastTunnelConnected) return
-        ioExecutor.execute { ensurePocketLoaded(force = true, targetMac = mac) }
+        ioExecutor.execute {
+            ensurePocketLoaded(force = true, targetMac = mac)
+            refreshDirectResumePreviewsAsync(mac, force = true)
+        }
     }
 
     fun requestPocketAccountPicker() {
@@ -5839,10 +5986,102 @@ class RoonController(
         }
 
         /**
-         * Returns true for Overview quick-pick tiles that duplicate top-level hero cards
-         * or the direct resume row (TIDAL, NRK main / NRK Podkaster main, Storytel / Fortsett,
-         * Pocket Casts / Fortsett, Spotify, YouTube Music), while keeping specific NRK live
-         * channels, specific NRK podcast series, audiobooks, and Radio Paradise.
+         * Resolves the effective Storytel preview shown on the Overview direct-resume card:
+         * prefers active Storytel playback/pause on the selected zone, otherwise enriches
+         * [preview] with author and progress from [books], falling back to the top shelf book.
+         */
+        internal fun resolveEffectiveStorytelPreview(
+            np: NowPlayingState,
+            isSameZone: Boolean,
+            preview: DirectResumePreview?,
+            books: List<StorytelBook>
+        ): DirectResumePreview? {
+            if (isSameZone && np.source == "storytel" && np.mode != "stop" && !NowPlayingState.isIdleTitle(np.title)) {
+                val matched = books.firstOrNull {
+                    (np.storytelBookId.isNotBlank() && it.id == np.storytelBookId) ||
+                        it.title.equals(np.title, ignoreCase = true)
+                }
+                val author = matched?.author?.trim().orEmpty()
+                    .ifBlank {
+                        np.artist.ifBlank { np.subtitle }
+                            .trim()
+                            .takeUnless { it.equals("Storytel", ignoreCase = true) || it.equals(np.title, ignoreCase = true) }
+                            .orEmpty()
+                    }
+                    .ifBlank { preview?.subtitle.orEmpty() }
+                return DirectResumePreview(
+                    id = np.storytelBookId.ifBlank { preview?.id ?: matched?.id.orEmpty() },
+                    title = np.title,
+                    subtitle = author,
+                    imagePath = np.artworkPath ?: preview?.imagePath ?: matched?.imagePath,
+                    posSec = np.posSec,
+                    durationSec = np.durationSec.takeIf { it > 0 } ?: (preview?.durationSec ?: matched?.durationSec ?: 0)
+                )
+            }
+            if (preview != null && preview.hasContent) {
+                val matched = if (preview.subtitle.isBlank() || preview.durationSec <= 0 || preview.imagePath.isNullOrBlank()) {
+                    books.firstOrNull {
+                        (preview.id.isNotBlank() && it.id == preview.id) ||
+                            it.title.equals(preview.title, ignoreCase = true)
+                    }
+                } else null
+                return if (matched != null) {
+                    preview.copy(
+                        id = preview.id.ifBlank { matched.id },
+                        subtitle = preview.subtitle.ifBlank { matched.author.trim() },
+                        imagePath = preview.imagePath ?: matched.imagePath,
+                        posSec = if (preview.posSec > 0) preview.posSec else matched.posSec,
+                        durationSec = if (preview.durationSec > 0) preview.durationSec else matched.durationSec
+                    )
+                } else {
+                    preview
+                }
+            }
+            return books.firstOrNull()?.let { book ->
+                DirectResumePreview(
+                    id = book.id,
+                    title = book.title,
+                    subtitle = book.author.trim(),
+                    imagePath = book.imagePath,
+                    posSec = book.posSec,
+                    durationSec = book.durationSec
+                )
+            }
+        }
+
+        /**
+         * Resolves the effective Pocket Casts preview shown on the Overview direct-resume card:
+         * prefers active Pocket Casts playback/pause on the selected zone, otherwise returns [preview].
+         */
+        internal fun resolveEffectivePocketPreview(
+            np: NowPlayingState,
+            isSameZone: Boolean,
+            preview: DirectResumePreview?
+        ): DirectResumePreview? {
+            if (isSameZone && np.source == "pocket" && np.mode != "stop" && !NowPlayingState.isIdleTitle(np.title)) {
+                val pod = np.podcastTitle.ifBlank { np.artist }.ifBlank { np.subtitle }
+                    .trim()
+                    .takeUnless { it.equals(np.title, ignoreCase = true) }
+                    .orEmpty()
+                    .ifBlank { preview?.subtitle.orEmpty() }
+                return DirectResumePreview(
+                    id = np.pocketEpisodeUuid.ifBlank { preview?.id.orEmpty() },
+                    title = np.title,
+                    subtitle = pod,
+                    imagePath = np.artworkPath ?: preview?.imagePath,
+                    posSec = np.posSec,
+                    durationSec = np.durationSec.takeIf { it > 0 } ?: (preview?.durationSec ?: 0)
+                )
+            }
+            return preview
+        }
+
+        /**
+         * Returns true for Overview quick-pick tiles that duplicate top-level hero cards,
+         * the direct resume row, or the collapsible Listen Later section (TIDAL, NRK main /
+         * NRK Podkaster main, Storytel / Fortsett, Pocket Casts / Fortsett, Spotify,
+         * YouTube Music, and Roon Listen Later), while keeping specific NRK live channels,
+         * specific NRK podcast series, audiobooks, and Radio Paradise.
          */
         internal fun isOverviewRedundantTile(tile: BoardTile): Boolean {
             val kind = tile.kind.trim().lowercase()
@@ -5872,6 +6111,17 @@ class RoonController(
                 ) {
                     return true
                 }
+            }
+
+            // Roon Listen Later (already has its own collapsible section on Overview)
+            if (kind == "roon_listen_later" ||
+                ref == "roon_listen_later" ||
+                ref == "listen_later" ||
+                name == "listen later" ||
+                name == "roon listen later" ||
+                ((kind == "app" || kind == "lms_app") && ref == "roon")
+            ) {
+                return true
             }
 
             // NRK main / NRK Podkaster main (preserving specific nrk_live channels and nrk_pod series)

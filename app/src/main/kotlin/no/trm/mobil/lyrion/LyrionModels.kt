@@ -183,6 +183,24 @@ data class BoardTile(
     }
 }
 
+data class DirectResumePreview(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val imagePath: String? = null,
+    val posSec: Int = 0,
+    val durationSec: Int = 0,
+    val needsAccountSelection: Boolean = false
+) {
+    val hasContent: Boolean get() = title.isNotBlank()
+    val progressFraction: Float
+        get() = if (durationSec > 0 && posSec > 0) {
+            (posSec.toFloat() / durationSec.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
 data class StorytelBook(
     val id: String,
     val title: String,

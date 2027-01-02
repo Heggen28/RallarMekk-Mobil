@@ -33,6 +33,9 @@
     <string name="b9_shell_source_radio_paradise">Radio Paradise</string>
     <string name="b9_shell_resume_storytel">Storytel · Resume</string>
     <string name="b9_shell_resume_pocket_casts">Pocket Casts · Resume</string>
+    <string name="b9_shell_resume_ready_storytel">Tap to resume audiobook</string>
+    <string name="b9_shell_resume_ready_pocket">Tap to resume podcast</string>
+    <string name="b9_shell_resume_choose_account">Choose Pocket Casts account</string>
     <string name="b9_shell_listen_later_title">Listen Later</string>
     <string name="b9_shell_listen_later_loading">Loading Listen Later…</string>
     <string name="b9_shell_listen_later_empty">No albums or tracks in Roon Listen Later.</string>

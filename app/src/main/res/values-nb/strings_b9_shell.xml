@@ -33,6 +33,9 @@
     <string name="b9_shell_source_radio_paradise">Radio Paradise</string>
     <string name="b9_shell_resume_storytel">Storytel · Fortsett</string>
     <string name="b9_shell_resume_pocket_casts">Pocket Casts · Fortsett</string>
+    <string name="b9_shell_resume_ready_storytel">Trykk for å fortsette lydbok</string>
+    <string name="b9_shell_resume_ready_pocket">Trykk for å fortsette podkast</string>
+    <string name="b9_shell_resume_choose_account">Velg Pocket Casts-konto</string>
     <string name="b9_shell_listen_later_title">Listen Later</string>
     <string name="b9_shell_listen_later_loading">Henter Listen Later…</string>
     <string name="b9_shell_listen_later_empty">Ingen album eller låter i Roon Listen Later.</string>

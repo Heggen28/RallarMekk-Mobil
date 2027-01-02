@@ -999,6 +999,37 @@ class LyrionRpcClient(
         return out
     }
 
+    /** Fetches the exact audiobook that `trm st_play resume:1` will start on [mac], enriched from [cachedBooks] when available. */
+    fun fetchStorytelResumePreview(
+        mac: String,
+        cachedBooks: List<StorytelBook> = emptyList()
+    ): DirectResumePreview? {
+        val cleanMac = mac.trim()
+        if (cleanMac.isEmpty()) return null
+        val res = runCatching {
+            call(cleanMac, listOf("trm", "st_resume_info", "mac:$cleanMac"), readTimeoutMs = 6_000)
+        }.getOrNull()
+        val id = res?.optString("id", "")?.trim().orEmpty()
+        val title = res?.optString("title", "")?.trim().orEmpty()
+        val img = LyrionFormatters.normalizeArtworkUrl(res?.optString("image", ""))
+        val matched = when {
+            id.isNotEmpty() -> cachedBooks.firstOrNull { it.id == id }
+                ?: cachedBooks.firstOrNull { title.isNotEmpty() && it.title.equals(title, ignoreCase = true) }
+            title.isNotEmpty() -> cachedBooks.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            else -> cachedBooks.firstOrNull()
+        }
+        val effectiveTitle = title.ifBlank { matched?.title.orEmpty() }
+        if (effectiveTitle.isEmpty()) return null
+        return DirectResumePreview(
+            id = id.ifBlank { matched?.id.orEmpty() },
+            title = effectiveTitle,
+            subtitle = matched?.author?.trim().orEmpty(),
+            imagePath = img ?: matched?.imagePath,
+            posSec = matched?.posSec ?: 0,
+            durationSec = matched?.durationSec ?: 0
+        )
+    }
+
     private fun fetchPocketAccountsOrNull(): List<PocketAccountInfo>? {
         val res = runCatching { call("", listOf("trm", "pc_accounts")) }.getOrNull() ?: return null
         val accsArr = res.optJSONArray("accounts_loop")
@@ -1094,6 +1125,45 @@ class LyrionRpcClient(
         limit: Int = 80
     ): PocketListPage<PocketEpisode> =
         fetchPocketEpisodesPage(mac = mac, tab = tab, offset = offset, limit = limit, query = "")
+
+    /**
+     * Fetches the exact Pocket Casts episode that `trm pc_play resume:1` will start on [mac].
+     * Never borrows another player's account when multiple accounts exist on the server.
+     */
+    fun fetchPocketResumePreview(
+        mac: String,
+        cachedEpisodes: List<PocketEpisode> = emptyList()
+    ): DirectResumePreview? {
+        val cleanMac = mac.trim()
+        if (cleanMac.isEmpty()) return null
+        if (!fetchPocketRightsAllowed(cleanMac)) return null
+        val acc = resolvePocketAccount(cleanMac)
+        if (acc.isEmpty() && lastKnownPocketAccountCount > 1) {
+            return DirectResumePreview(needsAccountSelection = true)
+        }
+        val cmd = mutableListOf<Any>("trm", "pc_resume_info")
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        val res = runCatching { call(cleanMac, cmd, readTimeoutMs = 6_000) }.getOrNull() ?: return null
+        val epTitle = res.optString("title", "").trim()
+        val podTitle = res.optString("podcast_title", "").trim()
+        val img = LyrionFormatters.normalizeArtworkUrl(res.optString("image", ""))
+        if (epTitle.isEmpty() && podTitle.isEmpty()) return null
+        val matched = if (epTitle.isNotEmpty()) {
+            cachedEpisodes.firstOrNull { it.title.equals(epTitle, ignoreCase = true) }
+        } else {
+            null
+        }
+        val primary = epTitle.ifBlank { podTitle }
+        val secondary = podTitle.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) }.orEmpty()
+        return DirectResumePreview(
+            id = matched?.uuid.orEmpty(),
+            title = primary,
+            subtitle = secondary,
+            imagePath = img ?: matched?.imagePath,
+            posSec = matched?.posSec ?: 0,
+            durationSec = matched?.durationSec ?: 0
+        )
+    }
 
     fun fetchPocketEpisodesPage(
         mac: String,

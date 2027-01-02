@@ -1,6 +1,7 @@
 package no.trm.mobil.ui
 
 import androidx.activity.compose.BackHandler
+import no.trm.mobil.lyrion.DirectResumePreview
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -269,24 +270,9 @@ fun RoonRootScreen(
                                 phonePlayerStatus = phonePlayerStatus,
                                 applyNavBarPadding = false,
                                 onOpenNowPlaying = { controller.setNowPlayingOpen(true) },
-                                onTitleClick = {
-                                    if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                        controller.setNowPlayingOpen(true)
-                                    } else {
-                                        controller.onNowPlayingTitleClick()
-                                    }
-                                },
-                                onArtistClick = {
-                                    if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                        controller.setNowPlayingOpen(true)
-                                    } else {
-                                        controller.onNowPlayingArtistClick()
-                                    }
-                                },
                                 onTogglePlayPause = { controller.togglePlayPause() },
                                 onNextTrack = { controller.skipTrack(1) },
-                                onSeekForward30 = { controller.seekRelativeSeconds(30) },
-                                onOpenSignalPath = { controller.setSignalPathOpen(true) }
+                                onSeekForward30 = { controller.seekRelativeSeconds(30) }
                             )
                             HorizontalDivider(color = RoonColors.Hairline.copy(alpha = 0.8f), thickness = 0.5.dp)
                             RoonBottomNavigationBar(
@@ -305,20 +291,6 @@ fun RoonRootScreen(
                             phonePlayerStatus = phonePlayerStatus,
                             isLandscapeTablet = deviceLayout == TrmDeviceLayout.TABLET_LANDSCAPE,
                             onOpenNowPlaying = { controller.setNowPlayingOpen(true) },
-                            onTitleClick = {
-                                if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                    controller.setNowPlayingOpen(true)
-                                } else {
-                                    controller.onNowPlayingTitleClick()
-                                }
-                            },
-                            onArtistClick = {
-                                if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                    controller.setNowPlayingOpen(true)
-                                } else {
-                                    controller.onNowPlayingArtistClick()
-                                }
-                            },
                             onToggleShuffle = { controller.toggleShuffle() },
                             onPrevTrack = { controller.skipTrack(-1) },
                             onTogglePlayPause = { controller.togglePlayPause() },
@@ -341,24 +313,9 @@ fun RoonRootScreen(
                             phonePlayerStatus = phonePlayerStatus,
                             applyNavBarPadding = true,
                             onOpenNowPlaying = { controller.setNowPlayingOpen(true) },
-                            onTitleClick = {
-                                if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                    controller.setNowPlayingOpen(true)
-                                } else {
-                                    controller.onNowPlayingTitleClick()
-                                }
-                            },
-                            onArtistClick = {
-                                if (NowPlayingState.isIdleTitle(ui.nowPlaying.title)) {
-                                    controller.setNowPlayingOpen(true)
-                                } else {
-                                    controller.onNowPlayingArtistClick()
-                                }
-                            },
                             onTogglePlayPause = { controller.togglePlayPause() },
                             onNextTrack = { controller.skipTrack(1) },
-                            onSeekForward30 = { controller.seekRelativeSeconds(30) },
-                            onOpenSignalPath = { controller.setSignalPathOpen(true) }
+                            onSeekForward30 = { controller.seekRelativeSeconds(30) }
                         )
                     }
                 }
@@ -1410,26 +1367,56 @@ private fun RoonOverviewTab(
             }
         }
 
-        // 2. 50/50 Direct Resume Row (Storytel · Resume | Pocket Casts · Resume)
+        // 2. 50/50 Direct Resume Row (double-height preview cards for Storytel & Pocket Casts)
         item {
+            val npMatchesZone = ui.nowPlayingMac.isNotBlank() &&
+                ui.nowPlayingMac.equals(ui.selectedMac, ignoreCase = true)
+            val storytelPreview = remember(np, npMatchesZone, ui.storytelResumePreview, ui.storytelBooks) {
+                RoonController.resolveEffectiveStorytelPreview(
+                    np = np,
+                    isSameZone = npMatchesZone,
+                    preview = ui.storytelResumePreview,
+                    books = ui.storytelBooks
+                )
+            }
+            val pocketPreview = remember(np, npMatchesZone, ui.pocketResumePreview, ui.needsPocketAccountSelection) {
+                val base = if (ui.needsPocketAccountSelection && ui.pocketResumePreview == null) {
+                    DirectResumePreview(needsAccountSelection = true)
+                } else {
+                    ui.pocketResumePreview
+                }
+                RoonController.resolveEffectivePocketPreview(
+                    np = np,
+                    isSameZone = npMatchesZone,
+                    preview = base
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (ui.hasStorytel) {
                     FrostedDirectResumeCard(
-                        label = stringResource(R.string.b9_shell_resume_storytel),
+                        serviceLabel = stringResource(R.string.b9_shell_resume_storytel),
+                        fallbackTitle = stringResource(R.string.b9_shell_resume_ready_storytel),
+                        chooseAccountLabel = stringResource(R.string.b9_shell_resume_choose_account),
+                        preview = storytelPreview,
+                        serviceIcon = TrmIcons.StorytelMark,
                         accentColor = RoonColors.StorytelOrange,
-                        isPlaying = isPlaying && np.source == "storytel",
+                        isPlaying = isPlaying && npMatchesZone && np.source == "storytel",
                         isTablet = deviceLayout.isTablet,
                         onClick = { controller.resumeStorytelDirect() },
                         modifier = Modifier.weight(1f)
                     )
                 }
                 FrostedDirectResumeCard(
-                    label = stringResource(R.string.b9_shell_resume_pocket_casts),
+                    serviceLabel = stringResource(R.string.b9_shell_resume_pocket_casts),
+                    fallbackTitle = stringResource(R.string.b9_shell_resume_ready_pocket),
+                    chooseAccountLabel = stringResource(R.string.b9_shell_resume_choose_account),
+                    preview = pocketPreview,
+                    serviceIcon = TrmIcons.PocketCastsMark,
                     accentColor = RoonColors.PocketCoral,
-                    isPlaying = isPlaying && np.source == "pocket",
+                    isPlaying = isPlaying && npMatchesZone && np.source == "pocket",
                     isTablet = deviceLayout.isTablet,
                     onClick = { controller.resumePocketCastsDirect() },
                     modifier = Modifier.weight(1f)
@@ -1833,12 +1820,17 @@ private fun FrostedSourceCard(
 }
 
 /**
- * Compact 50%-width frosted-glass direct resume pill/card for Storytel and Pocket Casts,
- * featuring a service-tinted play icon, subtle rim, and warm gold active glow when playing.
+ * Double-height 50%-width frosted-glass direct resume card for Storytel and Pocket Casts,
+ * displaying artwork, title, author/podcast subtitle, and progress of the exact book or episode
+ * that will play when tapped.
  */
 @Composable
 private fun FrostedDirectResumeCard(
-    label: String,
+    serviceLabel: String,
+    fallbackTitle: String,
+    chooseAccountLabel: String,
+    preview: DirectResumePreview?,
+    serviceIcon: ImageVector,
     accentColor: Color,
     isPlaying: Boolean,
     isTablet: Boolean,
@@ -1846,17 +1838,30 @@ private fun FrostedDirectResumeCard(
     modifier: Modifier = Modifier
 ) {
     val activeAccent = if (isPlaying) RoonColors.RoonGold else accentColor
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     val rimBrush = Brush.verticalGradient(
         colors = listOf(
-            activeAccent.copy(alpha = if (isPlaying) 0.92f else 0.52f),
-            activeAccent.copy(alpha = if (isPlaying) 0.58f else 0.24f)
+            activeAccent.copy(alpha = if (isPlaying) 0.94f else 0.56f),
+            activeAccent.copy(alpha = if (isPlaying) 0.58f else 0.26f)
         )
     )
+    val headerText = if (isPlaying) {
+        "$serviceLabel · ${stringResource(R.string.b9_shell_playing_now)}"
+    } else {
+        serviceLabel
+    }
+    val resolvedTitle = when {
+        preview?.needsAccountSelection == true -> chooseAccountLabel
+        preview?.hasContent == true -> preview.title
+        else -> fallbackTitle
+    }
+    val resolvedSub = preview?.subtitle?.takeIf { it.isNotBlank() }.orEmpty()
+    val progress = preview?.progressFraction ?: 0f
+    val artSize = if (isTablet) 52.dp else 46.dp
 
-    Row(
+    Box(
         modifier = modifier
-            .height(if (isTablet) 52.dp else 48.dp)
+            .height(if (isTablet) 112.dp else 100.dp)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -1870,14 +1875,14 @@ private fun FrostedDirectResumeCard(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            activeAccent.copy(alpha = if (isPlaying) 0.22f else 0.12f),
+                            activeAccent.copy(alpha = if (isPlaying) 0.24f else 0.14f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.22f, size.height * 0.5f),
-                        radius = size.width * 0.65f
+                        center = Offset(size.width * 0.22f, size.height * 0.45f),
+                        radius = size.maxDimension * 0.68f
                     ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.22f, size.height * 0.5f)
+                    radius = size.maxDimension * 0.68f,
+                    center = Offset(size.width * 0.22f, size.height * 0.45f)
                 )
             }
             .border(
@@ -1886,33 +1891,113 @@ private fun FrostedDirectResumeCard(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(if (isTablet) 26.dp else 24.dp)
-                .clip(CircleShape)
-                .background(activeAccent.copy(alpha = if (isPlaying) 0.22f else 0.16f)),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = if (progress > 0f) 10.dp else 9.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = if (isPlaying) TrmIcons.GraphicEq else Icons.Default.PlayArrow,
-                contentDescription = null,
-                tint = activeAccent,
-                modifier = Modifier.size(if (isTablet) 16.dp else 15.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (isTablet) 22.dp else 20.dp)
+                        .clip(CircleShape)
+                        .background(activeAccent.copy(alpha = if (isPlaying) 0.24f else 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) TrmIcons.GraphicEq else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = activeAccent,
+                        modifier = Modifier.size(if (isTablet) 14.dp else 13.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = headerText,
+                    color = activeAccent,
+                    fontSize = if (isTablet) 11.5.sp else 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.1).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!preview?.imagePath.isNullOrBlank()) {
+                    LyrionArtwork(
+                        imagePath = preview!!.imagePath,
+                        fallbackText = serviceLabel.take(2),
+                        modifier = Modifier.size(artSize),
+                        cornerRadiusDp = 9,
+                        accentTint = activeAccent
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(artSize)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(activeAccent.copy(alpha = 0.14f))
+                            .border(0.8.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = serviceIcon,
+                            contentDescription = null,
+                            tint = activeAccent,
+                            modifier = Modifier.size(if (isTablet) 26.dp else 22.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = resolvedTitle,
+                        color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
+                        fontSize = if (isTablet) 13.5.sp else 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = if (isTablet) 17.sp else 15.5.sp,
+                        maxLines = if (resolvedSub.isNotBlank()) 2 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (resolvedSub.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = resolvedSub,
+                            color = RoonColors.TextSecondary,
+                            fontSize = if (isTablet) 11.5.sp else 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
-            fontSize = if (isTablet) 13.5.sp else 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.1).sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+
+        if (progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(RoonColors.Hairline.copy(alpha = 0.45f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(2.5.dp)
+                        .background(activeAccent)
+                )
+            }
+        }
     }
 }
 
@@ -2136,8 +2221,8 @@ private fun resolveTransportBarMetadata(
 
 /**
  * Floating rounded Mini-Player card (#191C23) with 1dp hairline border,
- * 42dp cover art, clickable title/artist, Play/Pause + Skip/+30, and a thin 2dp
- * warm gold (or NrkBlue when live) progress line clipped at the bottom edge of the card.
+ * 42dp cover art, full-banner tap to Now Playing, Play/Pause + Skip/+30 on the right,
+ * and a thin 2dp warm gold (or NrkBlue when live) progress line clipped at the bottom edge.
  */
 @Composable
 private fun RoonMiniPlayerBar(
@@ -2146,12 +2231,9 @@ private fun RoonMiniPlayerBar(
     phonePlayerStatus: PhonePlayerStatus,
     applyNavBarPadding: Boolean,
     onOpenNowPlaying: () -> Unit,
-    onTitleClick: () -> Unit,
-    onArtistClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
-    onSeekForward30: () -> Unit,
-    onOpenSignalPath: () -> Unit
+    onSeekForward30: () -> Unit
 ) {
     val np = ui.nowPlaying
     val isPhoneZone = phonePlayerStatus.virtualMac.isNotBlank() &&
@@ -2205,9 +2287,7 @@ private fun RoonMiniPlayerBar(
                         imagePath = np.artworkPath,
                         fallbackImagePath = np.fallbackArtworkPath,
                         fallbackText = np.badge,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clickable(onClick = onOpenNowPlaying),
+                        modifier = Modifier.size(42.dp),
                         cornerRadiusDp = 8
                     )
                     Spacer(Modifier.width(10.dp))
@@ -2218,41 +2298,25 @@ private fun RoonMiniPlayerBar(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onTitleClick)
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = meta.secondaryLine,
                             color = if (meta.highlightSecondaryAsLiveArtist) RoonColors.RoonGold else RoonColors.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onArtistClick)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Discrete Roon Signal Path indicator dot
+                    // Discrete non-interactive Signal Path status dot (full banner opens Now Playing)
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .padding(horizontal = 6.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
-                            .clickable(
-                                onClickLabel = stringResource(R.string.b9_shell_cd_signal_path),
-                                onClick = onOpenSignalPath
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(signalDotColor)
-                        )
-                    }
+                            .background(signalDotColor)
+                    )
 
                     IconButton(
                         onClick = onTogglePlayPause,
@@ -2319,9 +2383,10 @@ private fun RoonMiniPlayerBar(
 }
 
 /**
- * Full-width Docked Tablet Bottom Transport Bar with 48dp cover + clickable title/artist on left,
- * centered 5-icon transport row featuring a 42dp warm gold circle Play/Pause + gold seek slider,
- * and inline gold Volume slider + Zone pill + Queue trigger on right.
+ * Full-width Docked Tablet Bottom Transport Bar with 48dp cover + title/artist on left
+ * (entire left block opens Now Playing), centered 5-icon transport row featuring a 42dp
+ * warm gold circle Play/Pause + gold seek slider, and inline gold Volume slider + Zone pill
+ * + Queue trigger on right.
  */
 @Composable
 private fun RoonDockedTabletTransportBar(
@@ -2330,8 +2395,6 @@ private fun RoonDockedTabletTransportBar(
     phonePlayerStatus: PhonePlayerStatus,
     isLandscapeTablet: Boolean,
     onOpenNowPlaying: () -> Unit,
-    onTitleClick: () -> Unit,
-    onArtistClick: () -> Unit,
     onToggleShuffle: () -> Unit,
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -2380,7 +2443,7 @@ private fun RoonDockedTabletTransportBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Left: 48dp Cover art + clickable title & artist
+                // Left: 48dp Cover art + title & artist (entire block opens Now Playing)
                 Row(
                     modifier = Modifier
                         .weight(1.05f)
@@ -2402,10 +2465,7 @@ private fun RoonDockedTabletTransportBar(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onTitleClick)
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -2413,10 +2473,7 @@ private fun RoonDockedTabletTransportBar(
                             color = if (meta.highlightSecondaryAsLiveArtist) RoonColors.RoonGold else RoonColors.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onArtistClick)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

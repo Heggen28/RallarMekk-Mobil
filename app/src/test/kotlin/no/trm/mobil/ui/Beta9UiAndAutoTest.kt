@@ -1,6 +1,8 @@
 package no.trm.mobil.ui
 
+import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.ChapterItem
+import no.trm.mobil.lyrion.DirectResumePreview
 import no.trm.mobil.lyrion.LyrionAppEntry
 import no.trm.mobil.lyrion.LyrionRpcClient
 import no.trm.mobil.lyrion.NowPlayingState
@@ -324,5 +326,120 @@ class Beta9UiAndAutoTest {
         assertEquals("nrk_alltid_nyheter", AutoTileArtworkGenerator.slugForNrkChannel("alltid_nyheter"))
         assertEquals("nrk_folk", AutoTileArtworkGenerator.slugForNrkChannel("folkemusikk"))
         assertEquals("nrk_super", AutoTileArtworkGenerator.slugForNrkChannel("radio_super"))
+    }
+
+    @Test
+    fun overviewRedundantTileFilterRemovesDuplicatesIncludingListenLaterAndKeepsUserTiles() {
+        assertTrue(
+            RoonController.isOverviewRedundantTile(
+                BoardTile(kind = "roon_listen_later", ref = "roon_listen_later", name = "Listen Later", sub = "Roon · TIDAL")
+            )
+        )
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "app", ref = "roon", name = "Roon")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "lms_app", ref = "tidal", name = "TIDAL")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "app", ref = "nrk", name = "NRK Radio")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "resume_st", name = "Fortsett lydbok")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "resume_pc", name = "Fortsett podkast")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "lms_app", ref = "spotty", name = "Spotify")))
+        assertTrue(RoonController.isOverviewRedundantTile(BoardTile(kind = "lms_app", ref = "youtubemusic", name = "YouTube Music")))
+
+        assertFalse(RoonController.isOverviewRedundantTile(BoardTile(kind = "lms_app", ref = "radioparadise", name = "Radio Paradise")))
+        assertFalse(RoonController.isOverviewRedundantTile(BoardTile(kind = "lms_fav", url = "radioparadise://4.flac", name = "Radio Paradise Main Mix")))
+        assertFalse(RoonController.isOverviewRedundantTile(BoardTile(kind = "nrk_live", ref = "p2", name = "NRK P2")))
+        assertFalse(RoonController.isOverviewRedundantTile(BoardTile(kind = "nrk_pod", ref = "dagsnytt_atten", name = "Dagsnytt 18")))
+        assertFalse(RoonController.isOverviewRedundantTile(BoardTile(kind = "st_book", ref = "12345", name = "Doppler")))
+    }
+
+    @Test
+    fun resolveEffectiveDirectResumePreviewsPrioritizeActiveZoneAndEnrichMetadata() {
+        val books = listOf(
+            StorytelBook(
+                id = "b42",
+                title = "Kniv",
+                author = "Jo Nesbø",
+                posSec = 1800,
+                durationSec = 3600,
+                imagePath = "/img/kniv.jpg"
+            )
+        )
+        val idleNp = NowPlayingState(mode = "stop")
+        val enrichedSt = RoonController.resolveEffectiveStorytelPreview(
+            np = idleNp,
+            isSameZone = true,
+            preview = DirectResumePreview(id = "b42", title = "Kniv"),
+            books = books
+        )
+        assertNotNull(enrichedSt)
+        assertEquals("Kniv", enrichedSt?.title)
+        assertEquals("Jo Nesbø", enrichedSt?.subtitle)
+        assertEquals("/img/kniv.jpg", enrichedSt?.imagePath)
+        assertEquals(0.5f, enrichedSt?.progressFraction ?: 0f, 0.01f)
+
+        val activeStNp = NowPlayingState(
+            mode = "play",
+            source = "storytel",
+            title = "Kongeriket",
+            artist = "Jo Nesbø",
+            posSec = 900,
+            durationSec = 3600,
+            artworkPath = "/img/kongeriket.jpg"
+        )
+        val activeStSameZone = RoonController.resolveEffectiveStorytelPreview(
+            np = activeStNp,
+            isSameZone = true,
+            preview = DirectResumePreview(id = "b42", title = "Kniv"),
+            books = books
+        )
+        assertEquals("Kongeriket", activeStSameZone?.title)
+        assertEquals("Jo Nesbø", activeStSameZone?.subtitle)
+        assertEquals(0.25f, activeStSameZone?.progressFraction ?: 0f, 0.01f)
+
+        val activeStOtherZone = RoonController.resolveEffectiveStorytelPreview(
+            np = activeStNp,
+            isSameZone = false,
+            preview = DirectResumePreview(id = "b42", title = "Kniv"),
+            books = books
+        )
+        assertEquals("Kniv", activeStOtherZone?.title)
+
+        val needsAccountPc = RoonController.resolveEffectivePocketPreview(
+            np = idleNp,
+            isSameZone = true,
+            preview = DirectResumePreview(needsAccountSelection = true)
+        )
+        assertTrue(needsAccountPc?.needsAccountSelection == true)
+
+        val idlePc = RoonController.resolveEffectivePocketPreview(
+            np = idleNp,
+            isSameZone = true,
+            preview = DirectResumePreview(
+                title = "Fredagspanelet",
+                subtitle = "Aftenpodden",
+                posSec = 600,
+                durationSec = 2400
+            )
+        )
+        assertEquals("Fredagspanelet", idlePc?.title)
+        assertEquals("Aftenpodden", idlePc?.subtitle)
+        assertEquals(0.25f, idlePc?.progressFraction ?: 0f, 0.01f)
+
+        val pausedPcNp = NowPlayingState(
+            mode = "pause",
+            source = "pocket",
+            title = "Ny episode",
+            podcastTitle = "Oppdatert",
+            posSec = 300,
+            durationSec = 1200,
+            artworkPath = "/img/oppdatert.jpg"
+        )
+        val activePc = RoonController.resolveEffectivePocketPreview(
+            np = pausedPcNp,
+            isSameZone = true,
+            preview = DirectResumePreview(title = "Fredagspanelet", subtitle = "Aftenpodden")
+        )
+        assertEquals("Ny episode", activePc?.title)
+        assertEquals("Oppdatert", activePc?.subtitle)
+        assertEquals("/img/oppdatert.jpg", activePc?.imagePath)
+        assertEquals(0.25f, activePc?.progressFraction ?: 0f, 0.01f)
     }
 }
