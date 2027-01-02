@@ -3,13 +3,9 @@ package no.trm.mobil.player
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -141,7 +137,6 @@ class TrmPlayerService : MediaLibraryService() {
     private lateinit var player: TrmMedia3Player
     private lateinit var autoLibraryTree: AutoLibraryTree
     private var mediaLibrarySession: MediaLibrarySession? = null
-    private var noisyReceiverRegistered = false
 
     private val seekBack15Command = SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY)
     private val seekFwd30Command = SessionCommand(ACTION_SEEK_FWD_30, Bundle.EMPTY)
@@ -236,14 +231,6 @@ class TrmPlayerService : MediaLibraryService() {
             foregroundHeld = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-        }
-    }
-
-    private val becomingNoisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                app.phonePlayerController.handleBecomingNoisy()
-            }
         }
     }
 
@@ -669,7 +656,6 @@ class TrmPlayerService : MediaLibraryService() {
         app.remoteZoneSessionController.attachMedia3Player(player)
         app.remoteZoneSessionController.setAutoCustomLayoutListener(updateCustomLayout)
         app.remoteZoneSessionController.addActiveListener(remoteSessionActiveListener)
-        registerBecomingNoisy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -777,7 +763,6 @@ class TrmPlayerService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        unregisterBecomingNoisy()
         connectedAutomotiveKeys.clear()
         app.tunnelManager.setKeepAliveForBoundBrowser(false)
         app.remoteZoneSessionController.onAutomotiveDisconnected()
@@ -795,23 +780,6 @@ class TrmPlayerService : MediaLibraryService() {
         mediaLibrarySession = null
         player.release()
         super.onDestroy()
-    }
-
-    private fun registerBecomingNoisy() {
-        if (noisyReceiverRegistered) return
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(becomingNoisyReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(becomingNoisyReceiver, filter)
-        }
-        noisyReceiverRegistered = true
-    }
-
-    private fun unregisterBecomingNoisy() {
-        if (!noisyReceiverRegistered) return
-        runCatching { unregisterReceiver(becomingNoisyReceiver) }
-        noisyReceiverRegistered = false
     }
 
     companion object {

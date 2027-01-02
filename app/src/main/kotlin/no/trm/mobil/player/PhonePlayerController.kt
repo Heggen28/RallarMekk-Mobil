@@ -275,7 +275,37 @@ class PhonePlayerController(
                 )
             }
         }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val removed = removedDevices?.filter { it.isSink }?.map { it.type }.orEmpty()
+            if (!desiredEnabled || removed.none(HeadphoneRemovalPolicy::isPersonalOutput)) return
+            // Normally Android has already sent «becoming noisy». The short wait also lets earbuds that only
+            // switch Bluetooth profile come back before we decide that the sound went to the loudspeaker.
+            mainHandler.postDelayed({
+                val sinceNoisy = SystemClock.elapsedRealtime() - lastNoisyElapsedMs
+                val remaining = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+                if (sinceNoisy > HEADPHONE_REMOVAL_CHECK_MS * 3 &&
+                    HeadphoneRemovalPolicy.shouldPause(removed, remaining)
+                ) {
+                    handleBecomingNoisy()
+                }
+            }, HEADPHONE_REMOVAL_CHECK_MS)
+        }
     }
+
+    /**
+     * Lives as long as the app process. It used to belong to TrmPlayerService, which Android could stop while the
+     * sound went on, and then nobody paused when the headphones were disconnected.
+     */
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                lastNoisyElapsedMs = SystemClock.elapsedRealtime()
+                handleBecomingNoisy()
+            }
+        }
+    }
+    private var lastNoisyElapsedMs = -HEADPHONE_REMOVAL_CHECK_MS * 4
 
     private val ipcClientHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -370,6 +400,14 @@ class PhonePlayerController(
         }
         runCatching {
             audioManager.registerAudioDeviceCallback(bluetoothSinkCallback, mainHandler)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         }
         tunnelManager.addStateListener(tunnelListener)
     }
@@ -1719,6 +1757,7 @@ class PhonePlayerController(
         private const val TAG_AUTO = "TrmAuto"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val HEADPHONE_REMOVAL_CHECK_MS = 700L
         private const val IDLE_HIBERNATE_DELAY_MS = 45_000L
         private const val TRANSIENT_FOCUS_KEEP_MS = 10 * 60 * 1000L
         private const val TRANSIENT_FOCUS_RESTART_MS = 30_000L
