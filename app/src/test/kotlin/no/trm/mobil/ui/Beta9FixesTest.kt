@@ -1,5 +1,6 @@
 package no.trm.mobil.ui
 
+import no.trm.mobil.core.TunnelState
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.ChapterItem
 import no.trm.mobil.lyrion.NowPlayingState
@@ -200,6 +201,36 @@ class Beta9FixesTest {
         }
         // Without a selected player nothing is asked, so nothing may hang in progress.
         assertFalse(RoonController.withPocketLoadingIfEmpty(empty.copy(selectedMac = "")).isPocketLoading)
+    }
+
+    @Test
+    fun podcastTabShowsProgressWhileTheConnectionComesUp() {
+        val open = RoonUiState(selectedMac = mac, activeTab = RoonTab.PODKASTER, pocketTab = "subs")
+        val underway = listOf(
+            TunnelState.ProbingLan,
+            TunnelState.ConnectingSsh("example.org:22", 1),
+            TunnelState.BackingOff(5, 2, "timeout"),
+            TunnelState.ConnectedLan(null),
+            TunnelState.ConnectedSsh("example.org:22")
+        )
+        for (tunnel in underway) {
+            assertTrue("$tunnel", RoonController.withPocketLoadingForTunnel(open, tunnel).isPocketLoading)
+            // The other tabs are left alone.
+            val home = open.copy(activeTab = RoonTab.OVERSIKT)
+            assertEquals(home, RoonController.withPocketLoadingForTunnel(home, tunnel))
+        }
+        // Nothing more will come, so the progress circle must not stay.
+        val stopped = listOf(
+            TunnelState.Disconnected,
+            TunnelState.AuthFailed("no"),
+            TunnelState.HostKeyMismatch("example.org:22", "no"),
+            TunnelState.PortConflict(9000, "no"),
+            TunnelState.Error("no")
+        )
+        for (tunnel in stopped) {
+            val waiting = open.copy(isPocketLoading = true)
+            assertFalse("$tunnel", RoonController.withPocketLoadingForTunnel(waiting, tunnel).isPocketLoading)
+        }
     }
 
     // Side menu and library buttons on tablets with large text

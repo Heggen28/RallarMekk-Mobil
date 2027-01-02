@@ -376,6 +376,8 @@ class RoonController(
 
     @Volatile
     private var lastTunnelConnected = false
+    @Volatile
+    private var isConnectionUnderway = false
 
     @Volatile
     private var hasCompletedInitialZoneResolve = false
@@ -564,6 +566,10 @@ class RoonController(
         }
         val justConnected = connected && !lastTunnelConnected
         lastTunnelConnected = connected
+        isConnectionUnderway = isTunnelUnderway(tunnelState)
+        if (!connected || justConnected || transitionedToSsh) {
+            updateOnMain { withPocketLoadingForTunnel(it, tunnelState) }
+        }
         if (transitionedToSsh) {
             onYieldRemoteSession()
         }
@@ -633,8 +639,9 @@ class RoonController(
     fun selectTab(tab: RoonTab) {
         if (tab == RoonTab.STORYTEL && !uiState.hasStorytel) return
         updateOnMain { it.copy(activeTab = tab) }
+        // Also while the connection is coming up: the list is asked for as soon as it is.
+        if (tab == RoonTab.PODKASTER && isConnectionUnderway) updateOnMain { withPocketLoadingIfEmpty(it) }
         if (!lastTunnelConnected) return
-        if (tab == RoonTab.PODKASTER) updateOnMain { withPocketLoadingIfEmpty(it) }
         ioExecutor.execute {
             when (tab) {
                 RoonTab.OVERSIKT -> {
@@ -6115,6 +6122,23 @@ class RoonController(
             } else {
                 state
             }
+        }
+
+        /** True when the connection is up, or on its way up without the user having to do anything. */
+        internal fun isTunnelUnderway(tunnelState: TunnelState): Boolean = when (tunnelState) {
+            TunnelState.ProbingLan,
+            is TunnelState.ConnectingSsh,
+            is TunnelState.BackingOff,
+            is TunnelState.ConnectedLan,
+            is TunnelState.ConnectedSsh -> true
+            else -> false
+        }
+
+        /** Shows progress in an open podcast tab while the connection comes up, and never leaves it hanging when it fails. */
+        internal fun withPocketLoadingForTunnel(state: RoonUiState, tunnelState: TunnelState): RoonUiState = when {
+            !isTunnelUnderway(tunnelState) -> if (state.isPocketLoading) state.copy(isPocketLoading = false) else state
+            state.activeTab == RoonTab.PODKASTER -> withPocketLoadingIfEmpty(state)
+            else -> state
         }
 
         /** Changes when an episode or audiobook starts, stops or is replaced in the zone. Other sources share one key. */
