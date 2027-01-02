@@ -419,6 +419,19 @@ class TrmMedia3Player(
         invalidateState()
     }
 
+    private var transientFocusPause = false
+
+    /**
+     * While another app borrows the sound, the session still wants to play but is held back. Media3
+     * then keeps the foreground service, so the sound can come back while the app is in the background.
+     */
+    fun setTransientFocusPause(held: Boolean) {
+        if (transientFocusPause == held) return
+        transientFocusPause = held
+        lastSignature = null
+        invalidateState()
+    }
+
     fun onLocaleChanged() {
         lastSignature = null
         invalidateState()
@@ -582,9 +595,17 @@ class TrmMedia3Player(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val heldBack = transientFocusPause && !isPlayingNow && hasTrack && !remoteMode
         return State.Builder()
             .setAvailableCommands(cmdsBuilder.build())
-            .setPlayWhenReady(isPlayingNow, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(isPlayingNow || heldBack, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackSuppressionReason(
+                if (heldBack) {
+                    Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                } else {
+                    Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                }
+            )
             .setPlaybackState(pbState)
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(currentIdx)

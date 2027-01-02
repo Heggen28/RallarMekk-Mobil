@@ -91,7 +91,9 @@ class PlayerAudioFocusHelper(
 
     @Synchronized
     fun requestFocus(): Boolean {
-        if (hasFocus) return true
+        // While another app borrows the sound we must ask again, otherwise both would play at once
+        if (hasFocus && !policy.pausedByTransientLoss) return true
+        policy.reset()
         val res = audioManager.requestAudioFocus(focusRequest)
         hasFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         return hasFocus

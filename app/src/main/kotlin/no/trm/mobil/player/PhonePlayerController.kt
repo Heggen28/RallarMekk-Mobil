@@ -199,6 +199,11 @@ class PhonePlayerController(
     private var lockReleaseRunnable: Runnable? = null
     private var idleHibernateRunnable: Runnable? = null
 
+    // Another app has the sound for a moment (dictation, a voice message). The player and its
+    // foreground service are kept, since Android does not let us start them again from the background.
+    @Volatile
+    private var transientFocusPauseTimeout: Runnable? = null
+
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastWakeLockAcquireElapsedMs: Long = 0L
@@ -655,6 +660,7 @@ class PhonePlayerController(
 
         stopSnapshotPolling()
         unregisterVolumeObserver()
+        endTransientFocusPause()
         audioFocusHelper.abandonFocus()
         releaseLocksNow()
         tunnelManager.setKeepAliveForPlayer(false)
@@ -670,6 +676,7 @@ class PhonePlayerController(
     fun handleBecomingNoisy() {
         if (!desiredEnabled) return
         if (!nativePlaying && latestSnapshot.mode != "play" && status.phase != PhonePlayerPhase.PLAYING) {
+            giveUpTransientFocusPause()
             audioFocusHelper.abandonFocus()
             return
         }
@@ -690,7 +697,10 @@ class PhonePlayerController(
         latestSnapshot = latestSnapshot.copy(mode = "pause")
         val pauseToken = unconfirmedPause.request()
         playbackPersistence.recordSnapshot(latestSnapshot, forceFlushToDisk = true)
-        if (!keepFocusForTransientResume) {
+        if (keepFocusForTransientResume) {
+            beginTransientFocusPause()
+        } else {
+            endTransientFocusPause()
             audioFocusHelper.abandonFocus()
             scheduleLockRelease()
             scheduleIdleHibernate()
@@ -719,6 +729,7 @@ class PhonePlayerController(
         latestSnapshot = latestSnapshot.copy(mode = "stop")
         val pauseToken = unconfirmedPause.request()
         playbackPersistence.recordSnapshot(latestSnapshot, forceFlushToDisk = true)
+        endTransientFocusPause()
         audioFocusHelper.abandonFocus()
         scheduleLockRelease()
         scheduleIdleHibernate()
@@ -744,6 +755,7 @@ class PhonePlayerController(
         val granted = audioFocusHelper.requestFocus()
         if (!granted) return
         unconfirmedPause.clear()
+        awaitSoundAfterTransientFocusPause()
         acquireLocksForPlayback()
         val snapBefore = latestSnapshot
         val persisted = playbackPersistence.getPersistedPlayback()
@@ -838,6 +850,7 @@ class PhonePlayerController(
             return
         }
         unconfirmedPause.clear()
+        awaitSoundAfterTransientFocusPause()
         acquireLocksForPlayback()
         val mySeq = playActionSeq.incrementAndGet()
         if (switchingSpecificItem && engineStartSent) {
@@ -1123,6 +1136,7 @@ class PhonePlayerController(
 
         stopSnapshotPolling()
         unregisterVolumeObserver()
+        endTransientFocusPause()
         audioFocusHelper.abandonFocus()
         releaseLocksNow()
         tunnelManager.setKeepAliveForPlayer(false)
@@ -1255,6 +1269,7 @@ class PhonePlayerController(
 
     private fun onSqueezelitePoweredOff() {
         nativePlaying = false
+        endTransientFocusPause()
         audioFocusHelper.abandonFocus()
         scheduleLockRelease()
         scheduleIdleHibernate()
@@ -1285,6 +1300,8 @@ class PhonePlayerController(
                 return
             }
             acquireLocksForPlayback()
+            media3Player?.updateEngineState(active = desiredEnabled, nativePlaying = true)
+            endTransientFocusPause()
             updateStatus(PhonePlayerPhase.PLAYING, message = null)
         } else {
             scheduleLockRelease()
@@ -1535,8 +1552,48 @@ class PhonePlayerController(
         return true
     }
 
+    private fun beginTransientFocusPause() = holdSession(TRANSIENT_FOCUS_KEEP_MS)
+
+    /** Playing again was asked for. Hold on until the sound is there, so the session never looks paused in between. */
+    private fun awaitSoundAfterTransientFocusPause() {
+        if (transientFocusPauseTimeout != null) holdSession(TRANSIENT_FOCUS_RESTART_MS)
+    }
+
+    private fun holdSession(timeoutMs: Long) {
+        transientFocusPauseTimeout?.let { mainHandler.removeCallbacks(it) }
+        cancelIdleHibernate()
+        val r = Runnable { giveUpTransientFocusPause() }
+        transientFocusPauseTimeout = r
+        setSessionHeldBack(true)
+        mainHandler.postDelayed(r, timeoutMs)
+    }
+
+    /** The other app kept the sound, or the headphones were unplugged: this is now an ordinary pause. */
+    private fun giveUpTransientFocusPause() {
+        if (transientFocusPauseTimeout == null) return
+        endTransientFocusPause()
+        audioFocusHelper.abandonFocus()
+        scheduleLockRelease()
+        scheduleIdleHibernate()
+    }
+
+    private fun endTransientFocusPause() {
+        transientFocusPauseTimeout?.let { mainHandler.removeCallbacks(it) }
+        transientFocusPauseTimeout = null
+        setSessionHeldBack(false)
+    }
+
+    private fun setSessionHeldBack(held: Boolean) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            media3Player?.setTransientFocusPause(held)
+        } else {
+            mainHandler.post { media3Player?.setTransientFocusPause(held) }
+        }
+    }
+
     private fun scheduleIdleHibernate() {
         if (automotiveConnected) return
+        if (transientFocusPauseTimeout != null) return
         idleHibernateRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             idleHibernateRunnable = null
@@ -1663,6 +1720,8 @@ class PhonePlayerController(
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val IDLE_HIBERNATE_DELAY_MS = 45_000L
+        private const val TRANSIENT_FOCUS_KEEP_MS = 10 * 60 * 1000L
+        private const val TRANSIENT_FOCUS_RESTART_MS = 30_000L
         private const val WAKELOCK_SAFETY_TIMEOUT_MS = 6 * 60 * 60 * 1000L
         private const val WAKELOCK_REFRESH_INTERVAL_MS = 30 * 60 * 1000L
     }
