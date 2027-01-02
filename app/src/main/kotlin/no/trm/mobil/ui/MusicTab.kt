@@ -155,8 +155,9 @@ private data class LibraryMiniTileSpec(
 private fun libraryMiniTileColumns(deviceLayout: TrmDeviceLayout): Int = when (deviceLayout) {
     TrmDeviceLayout.PHONE_PORTRAIT -> 3
     TrmDeviceLayout.PHONE_LANDSCAPE,
-    TrmDeviceLayout.TABLET_PORTRAIT -> 4
-    TrmDeviceLayout.TABLET_LANDSCAPE -> 5
+    TrmDeviceLayout.TABLET_PORTRAIT,
+    // The player panel takes part of the width here; with five, "YouTube Music" was cut.
+    TrmDeviceLayout.TABLET_LANDSCAPE -> 4
 }
 
 private fun preferredServiceAccentColor(service: PreferredStreamingService): Color = when (service) {
