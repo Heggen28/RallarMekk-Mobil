@@ -463,6 +463,39 @@ object TrmIcons {
         )
     }
 
+    val Bookmark: ImageVector by lazy {
+        vectorIcon(
+            name = "Bookmark",
+            pathData = "M17,3H7c-1.1,0 -1.99,0.9 -1.99,2L5,21l7,-3 7,3V5c0,-1.1 -0.9,-2 -2,-2z"
+        )
+    }
+
+    /**
+     * Authentic wide geometric NRK brand mark (42x16 viewport):
+     * left vertical stem + curved-shoulder diagonal bar of 'n',
+     * vertical stem + floating circular dot of 'r',
+     * and vertical stem + bold chevron of 'k'.
+     */
+    val NrkLogoMark: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "NrkLogoMark",
+            defaultWidth = 42.dp,
+            defaultHeight = 16.dp,
+            viewportWidth = 42f,
+            viewportHeight = 16f
+        ).addPath(
+            pathData = addPathNodes(
+                "M0,0.8H5.13V15.46H0Z" +
+                    "M5.58,0.8H8.85C10.35,0.8 11.35,1.65 11.7,3.3L14.44,15.46H8.88L5.58,0.8Z" +
+                    "M14.84,0.8H19.97V15.46H14.84Z" +
+                    "M23.3,0.54C24.885,0.54 26.17,1.825 26.17,3.41C26.17,4.995 24.885,6.28 23.3,6.28C21.715,6.28 20.43,4.995 20.43,3.41C20.43,1.825 21.715,0.54 23.3,0.54Z" +
+                    "M26.62,0.8H31.72V15.46H26.62Z" +
+                    "M36.45,0.8H42L37.72,8.13L42,15.46H36.45L32.65,9.15Q31.8,8.13 32.65,7.11L36.45,0.8Z"
+            ),
+            fill = SolidColor(Color.Black)
+        ).build()
+    }
+
     private fun vectorIcon(
         name: String,
         pathData: String,

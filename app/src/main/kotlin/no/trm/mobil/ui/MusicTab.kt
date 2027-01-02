@@ -27,12 +27,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,11 +58,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,15 +89,74 @@ import no.trm.mobil.lyrion.PreferredStreamingService
 import no.trm.mobil.lyrion.QueueMode
 import no.trm.mobil.lyrion.RoonListenLaterItem
 
+/**
+ * Crisp 24dp Material bookmark vector icon used for the Roon Listen Later mini-tile.
+ */
+private val ListenLaterBookmarkIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ListenLaterBookmark",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).addPath(
+        pathData = addPathNodes("M17,3H7c-1.1,0 -1.99,0.9 -1.99,2L5,21l7,-3 7,3V5c0,-1.1 -0.9,-2 -2,-2z"),
+        pathFillType = PathFillType.NonZero,
+        fill = SolidColor(Color.Black)
+    ).build()
+}
+
 private fun isYouTubeMusicCmd(cmd: String): Boolean =
     cmd.contains("youtube", ignoreCase = true) || cmd.contains("ytmusic", ignoreCase = true)
 
-private fun musicAppAccentColor(cmd: String): Color = when {
-    cmd == RoonController.LISTEN_LATER_APP_CMD -> RoonColors.SignalViolet
-    cmd.contains("tidal", ignoreCase = true) -> RoonColors.TidalCyan
-    cmd.contains("spotty", ignoreCase = true) || cmd.contains("spotify", ignoreCase = true) -> RoonColors.SpotifyGreen
-    isYouTubeMusicCmd(cmd) -> RoonColors.YouTubeRed
-    else -> RoonColors.RoonGold
+private fun isRadioParadiseApp(cmd: String, name: String = ""): Boolean {
+    val low = "$cmd $name".lowercase()
+    return low.contains("radioparadise") || low.contains("radio paradise") || low.contains("paradise")
+}
+
+private fun musicAppAccentColor(cmd: String, name: String = ""): Color {
+    val low = "$cmd $name".lowercase()
+    return when {
+        cmd == RoonController.LISTEN_LATER_APP_CMD || low.contains("listen_later") -> RoonColors.SignalViolet
+        low.contains("tidal") -> RoonColors.TidalCyan
+        low.contains("spotty") || low.contains("spotify") -> RoonColors.SpotifyGreen
+        isYouTubeMusicCmd(cmd) || low.contains("youtube") || low.contains("ytmusic") -> RoonColors.YouTubeRed
+        isRadioParadiseApp(cmd, name) || low.contains("radio") || low.contains("tunein") -> RoonColors.TunnelCyan
+        low.contains("podcast") -> RoonColors.PocketCoral
+        else -> RoonColors.RoonGold
+    }
+}
+
+private fun musicAppIcon(cmd: String, name: String = ""): ImageVector {
+    val low = "$cmd $name".lowercase()
+    return when {
+        cmd == RoonController.LISTEN_LATER_APP_CMD || low.contains("listen_later") -> ListenLaterBookmarkIcon
+        low.contains("tidal") -> TrmIcons.TidalMark
+        isYouTubeMusicCmd(cmd) || low.contains("youtube") || low.contains("ytmusic") -> TrmIcons.YouTubeMusicMark
+        low.contains("spotty") || low.contains("spotify") -> TrmIcons.SpotifyMark
+        isRadioParadiseApp(cmd, name) -> TrmIcons.RadioWavesMark
+        low.contains("radio") || low.contains("tunein") -> TrmIcons.Radio
+        low.contains("favorite") || low.contains("favoritt") -> TrmIcons.Favorite
+        low.contains("playlist") || low.contains("spillelist") -> TrmIcons.QueueMusic
+        low.contains("podcast") -> TrmIcons.Podcasts
+        else -> TrmIcons.Public
+    }
+}
+
+private data class LibraryMiniTileSpec(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val selected: Boolean,
+    val onClick: () -> Unit
+)
+
+private fun libraryMiniTileColumns(deviceLayout: TrmDeviceLayout): Int = when (deviceLayout) {
+    TrmDeviceLayout.PHONE_PORTRAIT -> 3
+    TrmDeviceLayout.PHONE_LANDSCAPE,
+    TrmDeviceLayout.TABLET_PORTRAIT -> 4
+    TrmDeviceLayout.TABLET_LANDSCAPE -> 5
 }
 
 private fun preferredServiceAccentColor(service: PreferredStreamingService): Color = when (service) {
@@ -104,6 +178,9 @@ private fun sourceBadgeColors(badge: String, isOnlineStream: Boolean): Pair<Colo
 /**
  * Music tab supporting Local Library (Albums & Artists), Streaming Services (TIDAL, Spotify,
  * YouTube Music), Playlists, Favorites, and Roon Listen Later.
+ *
+ * Uses a non-scrolling wrapped Mini-Tile Grid + inline Search header so zero horizontal
+ * scroll containers compete with root HorizontalPager tab swipes.
  */
 @Composable
 fun RoonMusicTab(
@@ -112,25 +189,30 @@ fun RoonMusicTab(
     deviceLayout: TrmDeviceLayout = TrmDeviceLayout.PHONE_PORTRAIT
 ) {
     val activeCmd = ui.activeMusicAppCmd
+    val activeAppEntry = ui.musicApps.firstOrNull { it.cmd == activeCmd }
     val isTidal = activeCmd.contains("tidal", ignoreCase = true)
     val isSpotify = activeCmd.contains("spotty", ignoreCase = true) || activeCmd.contains("spotify", ignoreCase = true)
     val isYouTubeMusic = isYouTubeMusicCmd(activeCmd)
     val isLibrary = activeCmd == RoonController.LIBRARY_APP_CMD
     val isListenLater = activeCmd == RoonController.LISTEN_LATER_APP_CMD
-    val accent = if (isLibrary) RoonColors.RoonGold else musicAppAccentColor(activeCmd)
+    val accent = if (isLibrary) {
+        RoonColors.RoonGold
+    } else {
+        musicAppAccentColor(activeCmd, activeAppEntry?.name.orEmpty())
+    }
     var searchDraft by remember(activeCmd, ui.musicSearchQuery) { mutableStateOf(ui.musicSearchQuery) }
 
     val albumsLabel = stringResource(R.string.b9_lists_music_pill_albums)
     val artistsLabel = stringResource(R.string.b9_lists_music_pill_artists)
-    val pills = remember(ui.musicApps, activeCmd, ui.libraryViewMode, albumsLabel, artistsLabel) {
+    val miniTiles = remember(ui.musicApps, activeCmd, ui.libraryViewMode, albumsLabel, artistsLabel) {
         buildList {
             add(
-                RoonFilterPill(
+                LibraryMiniTileSpec(
                     id = "library_albums",
                     label = albumsLabel,
-                    selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ALBUMS,
+                    icon = TrmIcons.Album,
                     accentColor = RoonColors.RoonGold,
-                    showDot = false,
+                    selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ALBUMS,
                     onClick = {
                         if (!isLibrary) controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
                         controller.setLibraryViewMode(LibraryViewMode.ALBUMS)
@@ -138,12 +220,12 @@ fun RoonMusicTab(
                 )
             )
             add(
-                RoonFilterPill(
+                LibraryMiniTileSpec(
                     id = "library_artists",
                     label = artistsLabel,
-                    selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ARTISTS,
+                    icon = TrmIcons.Person,
                     accentColor = RoonColors.RoonGold,
-                    showDot = false,
+                    selected = isLibrary && ui.libraryViewMode == LibraryViewMode.ARTISTS,
                     onClick = {
                         if (!isLibrary) controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
                         controller.setLibraryViewMode(LibraryViewMode.ARTISTS)
@@ -153,12 +235,12 @@ fun RoonMusicTab(
             for (appEntry in ui.musicApps) {
                 if (appEntry.cmd == RoonController.LIBRARY_APP_CMD) continue
                 add(
-                    RoonFilterPill(
+                    LibraryMiniTileSpec(
                         id = "app_${appEntry.cmd}",
                         label = appEntry.name,
+                        icon = musicAppIcon(appEntry.cmd, appEntry.name),
+                        accentColor = musicAppAccentColor(appEntry.cmd, appEntry.name),
                         selected = appEntry.cmd == activeCmd,
-                        accentColor = musicAppAccentColor(appEntry.cmd),
-                        showDot = true,
                         onClick = { controller.selectMusicApp(appEntry.cmd) }
                     )
                 )
@@ -166,7 +248,7 @@ fun RoonMusicTab(
         }
     }
 
-    val activeAppName = ui.musicApps.firstOrNull { it.cmd == activeCmd }?.name
+    val activeAppName = activeAppEntry?.name
         ?: stringResource(R.string.tabs_music_default_name)
     val libraryScopeHint = stringResource(ui.libraryScope.searchHintRes)
     val searchPlaceholder = when {
@@ -192,10 +274,19 @@ fun RoonMusicTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        RoonCompactFilterBar(
-            pills = pills,
+        LibraryMiniTileSearchHeader(
+            tiles = miniTiles,
+            columns = libraryMiniTileColumns(deviceLayout),
+            compactVerticalPadding = deviceLayout == TrmDeviceLayout.PHONE_LANDSCAPE,
             searchQuery = searchDraft,
-            onSearchQueryChange = { searchDraft = it },
+            committedSearchQuery = ui.musicSearchQuery,
+            isInstantFilter = isListenLater,
+            onSearchQueryChange = { next ->
+                searchDraft = next
+                if (isListenLater) {
+                    controller.searchMusic(next)
+                }
+            },
             searchPlaceholder = searchPlaceholder,
             onSearchSubmit = { controller.searchMusic(searchDraft) },
             onSearchClear = {
@@ -364,6 +455,213 @@ fun RoonMusicTab(
                 )
             }
         }
+    }
+}
+
+/**
+ * Non-scrolling wrapped Mini-Tile Grid + inline Search bar for the Library tab header.
+ * Eliminates horizontal scroll interception so HorizontalPager tab side-swipe works cleanly.
+ */
+@Composable
+private fun LibraryMiniTileSearchHeader(
+    tiles: List<LibraryMiniTileSpec>,
+    columns: Int,
+    compactVerticalPadding: Boolean,
+    searchQuery: String,
+    committedSearchQuery: String,
+    isInstantFilter: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    searchPlaceholder: String,
+    onSearchSubmit: () -> Unit,
+    onSearchClear: () -> Unit,
+    accentColor: Color
+) {
+    val focusManager = LocalFocusManager.current
+    var searchFocused by remember { mutableStateOf(false) }
+    val safeColumns = columns.coerceAtLeast(1)
+    val tileRows = remember(tiles, safeColumns) { tiles.chunked(safeColumns) }
+    val resolvedAccent = if (accentColor == RoonColors.Accent) RoonColors.RoonGold else accentColor
+    val verticalPad = if (compactVerticalPadding) 6.dp else 10.dp
+    val searchFieldHeight = if (compactVerticalPadding) 36.dp else 38.dp
+    val searchShape = RoundedCornerShape(10.dp)
+    val highlightSearchBorder = searchFocused || searchQuery.isNotEmpty()
+    val hasPendingSubmit = !isInstantFilter &&
+        searchQuery.isNotEmpty() &&
+        searchQuery.trim() != committedSearchQuery.trim()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = verticalPad),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (rowTiles in tileRows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (tile in rowTiles) {
+                        LibraryMiniTile(
+                            tile = tile,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(safeColumns - rowTiles.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(searchFieldHeight)
+                    .clip(searchShape)
+                    .background(RoonColors.Surface)
+                    .border(
+                        width = if (highlightSearchBorder) 1.dp else 0.8.dp,
+                        color = if (highlightSearchBorder) resolvedAccent.copy(alpha = 0.62f) else RoonColors.Hairline,
+                        shape = searchShape
+                    )
+                    .padding(start = 11.dp, end = if (searchQuery.isNotEmpty()) 4.dp else 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = stringResource(R.string.b9_lists_cd_search),
+                    tint = if (highlightSearchBorder) resolvedAccent else RoonColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = searchPlaceholder,
+                            color = RoonColors.TextMuted,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = RoonColors.TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        cursorBrush = SolidColor(resolvedAccent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                onSearchSubmit()
+                                focusManager.clearFocus()
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { searchFocused = it.isFocused }
+                    )
+                }
+                if (hasPendingSubmit) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(resolvedAccent.copy(alpha = 0.16f))
+                            .clickable {
+                                onSearchSubmit()
+                                focusManager.clearFocus()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.b9_lists_music_search_submit),
+                            color = resolvedAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            onSearchClear()
+                            focusManager.clearFocus()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.tabs_cd_clear),
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(
+            color = RoonColors.Hairline.copy(alpha = 0.6f),
+            thickness = 0.5.dp
+        )
+    }
+}
+
+/**
+ * Crisp 42dp dark frosted mini-tile for switching between Library views (Albums, Artists)
+ * and installed Lyrion streaming/radio sources without horizontal scrolling.
+ */
+@Composable
+private fun LibraryMiniTile(
+    tile: LibraryMiniTileSpec,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val bgColor = if (tile.selected) tile.accentColor.copy(alpha = 0.14f) else RoonColors.Surface
+    val borderWidth = if (tile.selected) 1.2.dp else 0.8.dp
+    val borderColor = if (tile.selected) tile.accentColor else RoonColors.Hairline
+    val iconTint = if (tile.selected) tile.accentColor else tile.accentColor.copy(alpha = 0.82f)
+    val textColor = if (tile.selected) RoonColors.TextPrimary else RoonColors.TextSecondary
+    val textWeight = if (tile.selected) FontWeight.Bold else FontWeight.Medium
+
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .clip(shape)
+            .background(bgColor)
+            .border(width = borderWidth, color = borderColor, shape = shape)
+            .selectable(
+                selected = tile.selected,
+                role = Role.Tab,
+                onClick = tile.onClick
+            )
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = tile.icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(15.5.dp)
+        )
+        Text(
+            text = tile.label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = textWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

@@ -3,6 +3,7 @@
     <!-- Beta 9 Now Playing & Sheets (English) -->
     <string name="b9_sheets_sleep_timer">Sleep timer</string>
     <string name="b9_sheets_more_options">More options</string>
+    <string name="b9_sheets_cover_options">Media options</string>
     <string name="b9_sheets_go_to_series">Go to series</string>
     <string name="b9_sheets_go_to_channel">Go to channel</string>
     <string name="b9_sheets_go_to_album">Go to album</string>

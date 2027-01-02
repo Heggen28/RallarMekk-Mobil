@@ -3,6 +3,7 @@
     <!-- Beta 9 Now Playing & Sheets (Norwegian Bokmål) -->
     <string name="b9_sheets_sleep_timer">Sovetimer</string>
     <string name="b9_sheets_more_options">Flere valg</string>
+    <string name="b9_sheets_cover_options">Medievalg</string>
     <string name="b9_sheets_go_to_series">Gå til serie</string>
     <string name="b9_sheets_go_to_channel">Gå til kanal</string>
     <string name="b9_sheets_go_to_album">Gå til album</string>

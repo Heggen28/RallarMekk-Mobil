@@ -814,14 +814,26 @@ class RoonController(
     }
 
     fun moveTile(tileKey: String, mode: TileMoveMode) {
-        val currentOrder = uiState.tiles.map { it.stableKey() }.toMutableList()
+        val currentTiles = uiState.tiles
+        val currentOrder = currentTiles.map { it.stableKey() }.toMutableList()
         val idx = currentOrder.indexOf(tileKey)
         if (idx < 0) return
-        val targetIdx = when (mode) {
-            TileMoveMode.FIRST -> 0
-            TileMoveMode.EARLIER -> (idx - 1).coerceAtLeast(0)
-            TileMoveMode.LATER -> (idx + 1).coerceAtMost(currentOrder.lastIndex)
-            TileMoveMode.LAST -> currentOrder.lastIndex
+        val visibleIndices = currentTiles.indices.filter { !isOverviewRedundantTile(currentTiles[it]) }
+        val posInVisible = visibleIndices.indexOf(idx)
+        val targetIdx = if (posInVisible >= 0 && visibleIndices.isNotEmpty()) {
+            when (mode) {
+                TileMoveMode.FIRST -> visibleIndices.first()
+                TileMoveMode.EARLIER -> visibleIndices[(posInVisible - 1).coerceAtLeast(0)]
+                TileMoveMode.LATER -> visibleIndices[(posInVisible + 1).coerceAtMost(visibleIndices.lastIndex)]
+                TileMoveMode.LAST -> visibleIndices.last()
+            }
+        } else {
+            when (mode) {
+                TileMoveMode.FIRST -> 0
+                TileMoveMode.EARLIER -> (idx - 1).coerceAtLeast(0)
+                TileMoveMode.LATER -> (idx + 1).coerceAtMost(currentOrder.lastIndex)
+                TileMoveMode.LAST -> currentOrder.lastIndex
+            }
         }
         if (targetIdx == idx) return
         val item = currentOrder.removeAt(idx)
@@ -2926,6 +2938,22 @@ class RoonController(
 
     // ---------- Avspilling & Transport ----------
 
+    /** Resumes the last played Storytel audiobook directly on the active zone. */
+    fun resumeStorytelDirect() {
+        val tile = rawBoardTiles.firstOrNull { it.kind == "resume_st" }
+            ?: uiState.tiles.firstOrNull { it.kind == "resume_st" }
+            ?: BoardTile(name = "Storytel", kind = "resume_st", ref = "storytel")
+        playTile(tile)
+    }
+
+    /** Resumes the last played Pocket Casts episode directly on the active zone. */
+    fun resumePocketCastsDirect() {
+        val tile = rawBoardTiles.firstOrNull { it.kind == "resume_pc" }
+            ?: uiState.tiles.firstOrNull { it.kind == "resume_pc" }
+            ?: BoardTile(name = "Pocket Casts", kind = "resume_pc", ref = "pocket")
+        playTile(tile)
+    }
+
     fun playTile(tile: BoardTile) {
         val mac = uiState.selectedMac.ifBlank { return }
         when (tile.kind) {
@@ -4052,6 +4080,13 @@ class RoonController(
                 isListenLaterLoading = false,
                 isMusicLoading = false
             )
+        }
+    }
+
+    /** Lazily loads Roon Listen Later items when expanding the Overview accordion if not yet loaded. */
+    fun ensureListenLaterLoaded() {
+        if (lastTunnelConnected && !uiState.isListenLaterLoading && uiState.listenLaterState.items.isEmpty()) {
+            ioExecutor.execute { loadListenLater(refresh = false) }
         }
     }
 
@@ -5405,6 +5440,25 @@ class RoonController(
         selectMusicApp(cmd)
     }
 
+    /** Opens the NRK tab on its primary "For deg" / "For You" view, clearing any sub-navigation. */
+    fun openNrkForYou() {
+        updateOnMain {
+            it.copy(
+                activeTab = RoonTab.NRK,
+                nrkSubTab = NrkSubTab.FOR_YOU,
+                nrkSeriesDetail = null,
+                nrkOpenPageId = null,
+                nrkOpenPageTitle = "",
+                nrkPageItems = emptyList(),
+                nrkSearchHits = null,
+                showNowPlaying = false,
+                showTrackInfoSheet = false
+            )
+        }
+        if (!lastTunnelConnected) return
+        ioExecutor.execute { ensureNrkLoaded() }
+    }
+
     fun openNrkRadioBrowse() {
         updateOnMain {
             it.copy(
@@ -5782,6 +5836,96 @@ class RoonController(
             } else {
                 details.copy(archived = false)
             }
+        }
+
+        /**
+         * Returns true for Overview quick-pick tiles that duplicate top-level hero cards
+         * or the direct resume row (TIDAL, NRK main / NRK Podkaster main, Storytel / Fortsett,
+         * Pocket Casts / Fortsett, Spotify, YouTube Music), while keeping specific NRK live
+         * channels, specific NRK podcast series, audiobooks, and Radio Paradise.
+         */
+        internal fun isOverviewRedundantTile(tile: BoardTile): Boolean {
+            val kind = tile.kind.trim().lowercase()
+            val ref = tile.ref.trim().lowercase()
+            val name = tile.name.trim().lowercase()
+
+            if (kind == "nrk_live") return false
+            if (ref.contains("radioparadise") ||
+                ref.contains("radio_paradise") ||
+                name.contains("radio paradise")
+            ) {
+                return false
+            }
+
+            // TIDAL
+            if (ref == "tidal" ||
+                name == "tidal" ||
+                (kind == "lms_app" && (ref.contains("tidal") || name.contains("tidal")))
+            ) {
+                return true
+            }
+
+            // Spotify & YouTube Music root app tiles
+            if (kind == "lms_app" || kind == "app") {
+                if (ref in setOf("spotty", "spotify", "youtubemusic", "ytmusic") ||
+                    name in setOf("spotify", "spotty", "youtube music", "ytmusic")
+                ) {
+                    return true
+                }
+            }
+
+            // NRK main / NRK Podkaster main (preserving specific nrk_live channels and nrk_pod series)
+            val isRootNrkName = name in setOf(
+                "nrk",
+                "nrk radio",
+                "nrk podkast",
+                "nrk podkaster",
+                "nrk podcast",
+                "nrk podcasts"
+            )
+            if (kind == "lms_app" && (ref == "trmnrkradio" || ref == "nrk" || isRootNrkName)) return true
+            if (kind == "app" && (ref == "nrk" || ref == "trmnrkradio" || isRootNrkName)) return true
+            if (kind == "nrk_pod" && (ref.isEmpty() || ref in setOf("nrk", "root", "podcasts", "podkaster", "for_you"))) {
+                return true
+            }
+            if (isRootNrkName && (ref.isEmpty() || ref in setOf("nrk", "trmnrkradio", "podcasts", "podkaster"))) {
+                return true
+            }
+
+            // Storytel & Storytel resume
+            if (kind == "resume_st") return true
+            if ((kind == "lms_app" || kind == "app") && (ref == "trmstorytel" || ref == "storytel")) return true
+            if (kind != "st_book" && name in setOf(
+                    "storytel",
+                    "fortsett storytel",
+                    "resume storytel",
+                    "fortsett lydbok",
+                    "resume audiobook"
+                )
+            ) {
+                return true
+            }
+
+            // Pocket Casts & Pocket Casts resume
+            if (kind == "resume_pc") return true
+            if ((kind == "lms_app" || kind == "app") &&
+                ref in setOf("trmpocketcasts", "pocket", "pocket_casts", "pocketcasts")
+            ) {
+                return true
+            }
+            if (name in setOf(
+                    "pocket casts",
+                    "pocketcasts",
+                    "fortsett pocket casts",
+                    "resume pocket casts",
+                    "fortsett podkast",
+                    "resume podcast"
+                )
+            ) {
+                return true
+            }
+
+            return false
         }
 
         fun sortPlayersByRecency(

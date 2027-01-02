@@ -29,6 +29,7 @@
     <string name="b9_lists_music_badge_ytmusic">YT Music</string>
     <string name="b9_lists_music_select_item_hint">Select an album or artist from the list to view tracks and details.</string>
     <string name="b9_lists_music_info_button">Music Info</string>
+    <string name="b9_lists_music_search_submit">Search</string>
 
     <!-- NrkTab -->
     <string name="b9_lists_nrk_next_program">Next: %1$s</string>

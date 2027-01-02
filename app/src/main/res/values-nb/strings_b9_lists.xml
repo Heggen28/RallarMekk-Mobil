@@ -29,6 +29,7 @@
     <string name="b9_lists_music_badge_ytmusic">YT Music</string>
     <string name="b9_lists_music_select_item_hint">Velg et album eller en artist fra listen for å se spor og detaljer.</string>
     <string name="b9_lists_music_info_button">Musikkinformasjon</string>
+    <string name="b9_lists_music_search_submit">Søk</string>
 
     <!-- NrkTab -->
     <string name="b9_lists_nrk_next_program">Neste: %1$s</string>

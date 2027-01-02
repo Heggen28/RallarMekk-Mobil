@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,9 +39,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,12 +95,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import no.trm.mobil.R
 import no.trm.mobil.core.TunnelState
-import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.PreferredStreamingService
-import no.trm.mobil.lyrion.QueueMode
+import no.trm.mobil.lyrion.RoonListenLaterItem
 import no.trm.mobil.player.PhonePlayerPhase
 import no.trm.mobil.player.PhonePlayerStatus
 
@@ -394,6 +394,7 @@ fun RoonRootScreen(
                 ) {
                     HorizontalPager(
                         state = pagerState,
+                        userScrollEnabled = true,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (tabs.getOrElse(page) { RoonTab.OVERSIKT }) {
@@ -556,16 +557,25 @@ fun RoonRootScreen(
             )
         }
 
+        val visibleOverviewTilesForManage = remember(ui.tiles) {
+            ui.tiles.filterNot(RoonController::isOverviewRedundantTile)
+        }
+        val visibleArchivedTiles = remember(ui.archivedTiles) {
+            ui.archivedTiles.filterNot(RoonController::isOverviewRedundantTile)
+        }
         val managingKey = ui.managingTileKey
         val managingTile = if (managingKey != null) {
-            ui.tiles.firstOrNull { it.stableKey() == managingKey }
+            visibleOverviewTilesForManage.firstOrNull { it.stableKey() == managingKey }
+                ?: ui.tiles.firstOrNull { it.stableKey() == managingKey }
         } else null
         if (managingTile != null) {
-            val idx = ui.tiles.indexOf(managingTile)
+            val visibleIdx = visibleOverviewTilesForManage.indexOf(managingTile)
+            val idx = if (visibleIdx >= 0) visibleIdx else ui.tiles.indexOf(managingTile)
+            val total = if (visibleIdx >= 0) visibleOverviewTilesForManage.size else ui.tiles.size
             RoonTileManageSheet(
                 tile = managingTile,
                 index = idx,
-                total = ui.tiles.size,
+                total = total,
                 onMove = { mode -> controller.moveTile(managingTile.stableKey(), mode) },
                 onArchive = { controller.archiveTile(managingTile.stableKey()) },
                 onDismiss = { controller.closeTileManager() }
@@ -574,7 +584,7 @@ fun RoonRootScreen(
 
         if (ui.showArchivedTilesSheet) {
             RoonArchivedTilesSheet(
-                archivedTiles = ui.archivedTiles,
+                archivedTiles = visibleArchivedTiles,
                 onRestore = { controller.restoreArchivedTile(it.stableKey()) },
                 onRestoreAll = { controller.restoreAllArchivedTiles() },
                 onDismiss = { controller.setArchivedTilesSheetOpen(false) }
@@ -1129,14 +1139,9 @@ private data class FrostedSourceCardSpec(
     val accentColor: Color,
     val iconTint: Color,
     val isPlaying: Boolean,
-    val onClick: () -> Unit
-)
-
-private data class QuickBrowseChipSpec(
-    val title: String,
-    val icon: ImageVector,
-    val accent: Color,
-    val isActive: Boolean,
+    val iconWidth: Dp? = null,
+    val iconHeight: Dp? = null,
+    val showTitle: Boolean = true,
     val onClick: () -> Unit
 )
 
@@ -1149,31 +1154,44 @@ private fun RoonOverviewTab(
 ) {
     val np = ui.nowPlaying
     val isPlaying = np.mode == "play"
-    var contextAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
+    val haptics = LocalHapticFeedback.current
+    var listenLaterExpanded by rememberSaveable { mutableStateOf(false) }
+    var contextListenLaterItem by remember { mutableStateOf<RoonListenLaterItem?>(null) }
 
-    contextAlbum?.let { album ->
+    contextListenLaterItem?.let { llItem ->
+        val subtitle = listOfNotNull(
+            llItem.artist.takeIf { it.isNotBlank() },
+            llItem.year.takeIf { it > 0 }?.toString()
+        ).joinToString(" · ")
         RoonMediaContextSheet(
-            title = album.title,
-            subtitle = album.artist,
-            imagePath = album.imagePath,
-            accentColor = RoonColors.RoonGold,
-            onDismiss = { contextAlbum = null },
-            onPlayNow = { controller.playAlbum(album) },
-            onPlayNext = { controller.queueAlbum(album, QueueMode.NEXT) },
-            onAddToQueue = { controller.queueAlbum(album, QueueMode.END) },
-            onGoToArtist = if (album.artist.isNotBlank()) {
-                { controller.openArtistInPreferredStreamingService(album.artist) }
+            title = llItem.title,
+            subtitle = subtitle,
+            imagePath = llItem.imagePath,
+            accentColor = RoonColors.SignalViolet,
+            onDismiss = { contextListenLaterItem = null },
+            onPlayNow = { controller.playListenLater(llItem) },
+            onGoToArtist = if (llItem.artist.isNotBlank()) {
+                { controller.openArtistInPreferredStreamingService(llItem.artist) }
             } else null,
             onMusicInfo = {
-                controller.openMusicInformation(artist = album.artist, album = album.title)
+                val isTrack = llItem.kind.equals("track", ignoreCase = true)
+                val isArtist = llItem.kind.equals("artist", ignoreCase = true)
+                controller.openMusicInformation(
+                    artist = if (isArtist) llItem.title else llItem.artist,
+                    album = when {
+                        isArtist -> ""
+                        isTrack -> llItem.album
+                        else -> llItem.title
+                    },
+                    track = if (isTrack) llItem.title else ""
+                )
             }
         )
     }
 
     // Build signature Hero Frosted-Glass Source Cards (always balanced as 4 or 6 cards)
-    val nrkRadioLabel = stringResource(R.string.b9_shell_source_nrk_radio)
+    val nrkLabel = stringResource(R.string.b9_shell_nav_nrk)
     val libraryLabel = stringResource(R.string.b9_shell_source_library)
-    val radioParadiseLabel = stringResource(R.string.b9_shell_source_radio_paradise)
 
     val prefService = ui.preferredStreamingService
     val tidalApp = ui.musicApps.firstOrNull { it.cmd.equals("tidal", ignoreCase = true) }
@@ -1183,13 +1201,11 @@ private fun RoonOverviewTab(
     val ytMusicApp = ui.musicApps.firstOrNull {
         it.cmd.contains("youtube", ignoreCase = true) || it.cmd.equals("ytmusic", ignoreCase = true)
     }
-    val rpApp = ui.musicApps.firstOrNull {
-        it.cmd.contains("radioparadise", ignoreCase = true)
-    }
 
     val isBadgeSpotify = np.badge.contains("spotify", ignoreCase = true) || np.badge.contains("spotty", ignoreCase = true)
     val isBadgeYtMusic = np.badge.contains("youtube", ignoreCase = true)
-    val isBadgeRp = np.badge.contains("paradise", ignoreCase = true)
+    val isBadgeRp = np.badge.contains("paradise", ignoreCase = true) ||
+        np.trackUrl.startsWith("radioparadise://", ignoreCase = true)
 
     val primaryServiceCard = when (prefService) {
         PreferredStreamingService.SPOTIFY -> FrostedSourceCardSpec(
@@ -1247,12 +1263,15 @@ private fun RoonOverviewTab(
         add(
             FrostedSourceCardSpec(
                 id = "nrk",
-                title = nrkRadioLabel,
-                icon = TrmIcons.RadioWavesMark,
+                title = nrkLabel,
+                icon = TrmIcons.NrkLogoMark,
                 accentColor = RoonColors.NrkBlue,
-                iconTint = RoonColors.NrkBlue,
+                iconTint = Color.White,
                 isPlaying = isPlaying && (np.source == "nrk_live" || np.source == "nrk_prog"),
-                onClick = { controller.openNrkRadioBrowse() }
+                iconWidth = if (deviceLayout.isTablet) 76.dp else 66.dp,
+                iconHeight = if (deviceLayout.isTablet) 29.dp else 25.dp,
+                showTitle = false,
+                onClick = { controller.openNrkForYou() }
             )
         )
         if (ui.hasStorytel) {
@@ -1280,7 +1299,7 @@ private fun RoonOverviewTab(
             )
         )
 
-        // Append installed secondary music sources (YouTube Music / Spotify / Radio Paradise)
+        // Row 3: installed secondary streaming services (YouTube Music / Spotify / TIDAL; never Radio Paradise)
         if (ytMusicApp != null && primaryServiceCard.id != "youtubemusic" && size < 6) {
             add(
                 FrostedSourceCardSpec(
@@ -1309,22 +1328,6 @@ private fun RoonOverviewTab(
                     onClick = {
                         controller.selectTab(RoonTab.MUSIKK_TIDAL)
                         controller.selectMusicApp(spotifyApp.cmd)
-                    }
-                )
-            )
-        }
-        if (rpApp != null && size < 6) {
-            add(
-                FrostedSourceCardSpec(
-                    id = "radioparadise",
-                    title = radioParadiseLabel,
-                    icon = TrmIcons.RadioWavesMark,
-                    accentColor = RoonColors.TunnelCyan,
-                    iconTint = RoonColors.TunnelCyan,
-                    isPlaying = isPlaying && np.source == "music" && isBadgeRp,
-                    onClick = {
-                        controller.selectTab(RoonTab.MUSIKK_TIDAL)
-                        controller.selectMusicApp(rpApp.cmd)
                     }
                 )
             )
@@ -1366,55 +1369,21 @@ private fun RoonOverviewTab(
         }
     }
 
-    // Compact Roon ARC 4-chip quick-browse strip (keeping NRK Radio on the 4th slot)
-    val browseChips = listOf(
-        QuickBrowseChipSpec(
-            title = stringResource(R.string.b9_shell_browse_albums),
-            icon = TrmIcons.Album,
-            accent = RoonColors.RoonGold,
-            isActive = isPlaying && np.source == "music",
-            onClick = {
-                controller.selectTab(RoonTab.MUSIKK_TIDAL)
-                controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
-                controller.setLibraryViewMode(LibraryViewMode.ALBUMS)
-            }
-        ),
-        QuickBrowseChipSpec(
-            title = stringResource(R.string.b9_shell_browse_artists),
-            icon = TrmIcons.Person,
-            accent = RoonColors.SignalViolet,
-            isActive = false,
-            onClick = {
-                controller.selectTab(RoonTab.MUSIKK_TIDAL)
-                controller.selectMusicApp(RoonController.LIBRARY_APP_CMD)
-                controller.setLibraryViewMode(LibraryViewMode.ARTISTS)
-            }
-        ),
-        QuickBrowseChipSpec(
-            title = stringResource(R.string.b9_shell_browse_streaming),
-            icon = TrmIcons.Public,
-            accent = RoonColors.TidalCyan,
-            isActive = false,
-            onClick = { controller.openStreamingServicesRoot() }
-        ),
-        QuickBrowseChipSpec(
-            title = stringResource(R.string.b9_shell_browse_nrk_radio),
-            icon = TrmIcons.Radio,
-            accent = RoonColors.NrkBlue,
-            isActive = isPlaying && (np.source == "nrk_live" || np.source == "nrk_prog"),
-            onClick = { controller.openNrkRadioBrowse() }
-        )
-    )
+    val visibleTiles = remember(ui.tiles) {
+        ui.tiles.filterNot(RoonController::isOverviewRedundantTile)
+    }
+    val visibleArchivedTiles = remember(ui.archivedTiles) {
+        ui.archivedTiles.filterNot(RoonController::isOverviewRedundantTile)
+    }
 
-    val overviewAlbums = ui.recentAlbums.ifEmpty { ui.libraryAlbums }
     val sourceCols = if (deviceLayout.isLandscape && sourceCards.size > 4) 3 else 2
     val cardHeight = if (deviceLayout.isTablet) 124.dp else 108.dp
-    val albumCols = if (deviceLayout.isTablet || deviceLayout.isLandscape) 3 else 2
+    val llCols = if (deviceLayout.isTablet || deviceLayout.isLandscape) 3 else 2
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Signature Frosted-Glass Source Cards (2x2 or 3x2)
         item {
@@ -1441,89 +1410,276 @@ private fun RoonOverviewTab(
             }
         }
 
-        // 2. Compact Roon ARC 4-chip quick-browse strip
+        // 2. 50/50 Direct Resume Row (Storytel · Resume | Pocket Casts · Resume)
         item {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(browseChips) { chip ->
-                    RoonQuickBrowseChip(spec = chip)
+                if (ui.hasStorytel) {
+                    FrostedDirectResumeCard(
+                        label = stringResource(R.string.b9_shell_resume_storytel),
+                        accentColor = RoonColors.StorytelOrange,
+                        isPlaying = isPlaying && np.source == "storytel",
+                        isTablet = deviceLayout.isTablet,
+                        onClick = { controller.resumeStorytelDirect() },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
+                FrostedDirectResumeCard(
+                    label = stringResource(R.string.b9_shell_resume_pocket_casts),
+                    accentColor = RoonColors.PocketCoral,
+                    isPlaying = isPlaying && np.source == "pocket",
+                    isTablet = deviceLayout.isTablet,
+                    onClick = { controller.resumePocketCastsDirect() },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
-        // 3. Recent / Library Album Cover Grid (3 columns on tablet/landscape, 2 on phone portrait)
-        if (overviewAlbums.isNotEmpty()) {
+        // 3. Collapsible Roon Listen Later Accordion (collapsed by default)
+        if (ui.hasListenLater) {
             item {
-                val recentIsTidal = overviewAlbums.any { LyrionFormatters.isTidalExtId(it.extId) }
-                SectionHeading(
-                    title = if (recentIsTidal) {
-                        stringResource(R.string.main_section_recent_tidal)
-                    } else {
-                        stringResource(R.string.main_section_recent)
-                    },
-                    actionLabel = stringResource(R.string.main_action_show_all),
-                    onAction = { controller.openTidalLibraryRecent() }
-                )
-                Spacer(Modifier.height(12.dp))
-                val previewLimit = if (albumCols == 3) 9 else 6
-                val albumRows = overviewAlbums.take(previewLimit).chunked(albumCols)
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    for (rowAlbums in albumRows) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            for (album in rowAlbums) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .combinedClickable(
-                                            onClick = { controller.openOverviewRecentAlbum(album) },
-                                            onLongClick = { contextAlbum = album }
-                                        )
-                                ) {
-                                    Box(
+                val llState = ui.listenLaterState
+                val llItems = llState.items
+                val accordionShape = RoundedCornerShape(16.dp)
+                val borderAlpha = if (listenLaterExpanded) 0.48f else 0.28f
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(accordionShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF181B22),
+                                    Color(0xFF12141A)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = RoonColors.SignalViolet.copy(alpha = borderAlpha),
+                            shape = accordionShape
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !listenLaterExpanded
+                                listenLaterExpanded = next
+                                if (next) {
+                                    controller.ensureListenLaterLoaded()
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = TrmIcons.Bookmark,
+                            contentDescription = null,
+                            tint = RoonColors.SignalViolet,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.b9_shell_listen_later_title),
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoonColors.TextPrimary
+                        )
+                        if (llItems.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(RoonColors.SignalViolet.copy(alpha = 0.18f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = llItems.size.toString(),
+                                    color = RoonColors.SignalViolet,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (listenLaterExpanded) {
+                            IconButton(
+                                onClick = { controller.refreshListenLaterFromRoon() },
+                                enabled = !ui.isListenLaterLoading,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                if (ui.isListenLaterLoading) {
+                                    CircularProgressIndicator(
+                                        color = RoonColors.SignalViolet,
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 1.8.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = stringResource(R.string.b9_shell_cd_refresh_listen_later),
+                                        tint = RoonColors.TextSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Icon(
+                            imageVector = if (listenLaterExpanded) TrmIcons.ExpandLess else TrmIcons.ExpandMore,
+                            contentDescription = stringResource(
+                                if (listenLaterExpanded) R.string.b9_shell_cd_collapse else R.string.b9_shell_cd_expand
+                            ),
+                            tint = RoonColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = listenLaterExpanded) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                color = RoonColors.Hairline.copy(alpha = 0.65f),
+                                thickness = 0.5.dp
+                            )
+                            when {
+                                ui.isListenLaterLoading && llItems.isEmpty() -> {
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .border(
-                                                width = 1.dp,
-                                                color = RoonColors.Hairline.copy(alpha = 0.65f),
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
+                                            .padding(vertical = 24.dp, horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        LyrionArtwork(
-                                            imagePath = album.imagePath,
-                                            fallbackText = album.title,
-                                            modifier = Modifier.fillMaxSize(),
-                                            cornerRadiusDp = 10
+                                        CircularProgressIndicator(
+                                            color = RoonColors.SignalViolet,
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp
                                         )
-                                    }
-                                    Spacer(Modifier.height(7.dp))
-                                    Text(
-                                        text = album.title,
-                                        color = RoonColors.TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (album.artist.isNotBlank()) {
+                                        Spacer(Modifier.width(10.dp))
                                         Text(
-                                            text = album.artist,
+                                            text = stringResource(R.string.b9_shell_listen_later_loading),
                                             color = RoonColors.TextSecondary,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            fontSize = 13.sp
                                         )
                                     }
                                 }
-                            }
-                            repeat(albumCols - rowAlbums.size) {
-                                Spacer(Modifier.weight(1f))
+                                llItems.isEmpty() -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 22.dp, horizontal = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (!llState.paired) {
+                                                stringResource(R.string.tabs_roon_connect_body)
+                                            } else {
+                                                stringResource(R.string.b9_shell_listen_later_empty)
+                                            },
+                                            color = RoonColors.TextMuted,
+                                            fontSize = 13.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    val llRows = llItems.chunked(llCols)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        for (rowItems in llRows) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                for (item in rowItems) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .combinedClickable(
+                                                                onClick = { controller.playListenLater(item) },
+                                                                onLongClick = {
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    contextListenLaterItem = item
+                                                                }
+                                                            )
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .aspectRatio(1f)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .border(
+                                                                    width = 1.dp,
+                                                                    color = RoonColors.Hairline.copy(alpha = 0.65f),
+                                                                    shape = RoundedCornerShape(10.dp)
+                                                                )
+                                                        ) {
+                                                            LyrionArtwork(
+                                                                imagePath = item.imagePath,
+                                                                fallbackText = item.title,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                cornerRadiusDp = 10
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .padding(7.dp)
+                                                                    .size(28.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(0xD815171C))
+                                                                    .border(0.5.dp, RoonColors.Hairline, CircleShape),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.PlayArrow,
+                                                                    contentDescription = null,
+                                                                    tint = RoonColors.SignalViolet,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.height(6.dp))
+                                                        Text(
+                                                            text = item.title,
+                                                            color = RoonColors.TextPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        val sub = listOfNotNull(
+                                                            item.artist.takeIf { it.isNotBlank() },
+                                                            item.year.takeIf { it > 0 }?.toString()
+                                                        ).joinToString(" · ")
+                                                        if (sub.isNotBlank()) {
+                                                            Text(
+                                                                text = sub,
+                                                                color = RoonColors.TextSecondary,
+                                                                fontSize = 11.5.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                repeat(llCols - rowItems.size) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1531,17 +1687,17 @@ private fun RoonOverviewTab(
             }
         }
 
-        // 4. Frosted-glass Quick Picks (ui.tiles) with long-press tile management & archive restore
-        if (ui.tiles.isNotEmpty() || ui.archivedTiles.isNotEmpty()) {
+        // 4. Deduplicated Frosted-glass Quick Picks (visibleTiles) with long-press tile management & archive restore
+        if (visibleTiles.isNotEmpty() || visibleArchivedTiles.isNotEmpty()) {
             item {
-                val hasArchived = ui.archivedTiles.isNotEmpty()
+                val hasArchived = visibleArchivedTiles.isNotEmpty()
                 SectionHeading(
                     title = stringResource(R.string.main_section_quick_picks),
-                    actionLabel = if (hasArchived) stringResource(R.string.main_archived_count, ui.archivedTiles.size) else null,
+                    actionLabel = if (hasArchived) stringResource(R.string.main_archived_count, visibleArchivedTiles.size) else null,
                     onAction = if (hasArchived) { { controller.setArchivedTilesSheetOpen(true) } } else null
                 )
                 Spacer(Modifier.height(10.dp))
-                if (ui.tiles.isEmpty()) {
+                if (visibleTiles.isEmpty()) {
                     Text(
                         text = stringResource(R.string.main_all_tiles_archived),
                         color = RoonColors.TextMuted,
@@ -1549,7 +1705,7 @@ private fun RoonOverviewTab(
                     )
                 } else {
                     val cols = if (deviceLayout == TrmDeviceLayout.TABLET_LANDSCAPE) 2 else deviceLayout.overviewColumns
-                    val rows = ui.tiles.chunked(cols)
+                    val rows = visibleTiles.chunked(cols)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (rowTiles in rows) {
                             Row(
@@ -1644,56 +1800,118 @@ private fun FrostedSourceCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            val iconModifier = if (spec.iconWidth != null && spec.iconHeight != null) {
+                Modifier.size(width = spec.iconWidth, height = spec.iconHeight)
+            } else {
+                Modifier.size(if (isTablet) 36.dp else 32.dp)
+            }
+            val resolvedIconTint = if (spec.isPlaying && (spec.id == "tidal" || spec.id == "nrk")) {
+                RoonColors.RoonGold
+            } else {
+                spec.iconTint
+            }
             Icon(
                 imageVector = spec.icon,
-                contentDescription = null,
-                tint = if (spec.isPlaying && spec.id == "tidal") RoonColors.RoonGold else spec.iconTint,
-                modifier = Modifier.size(if (isTablet) 36.dp else 32.dp)
+                contentDescription = if (spec.showTitle) null else spec.title,
+                tint = resolvedIconTint,
+                modifier = iconModifier
             )
-            Spacer(Modifier.height(if (isTablet) 10.dp else 8.dp))
-            Text(
-                text = spec.title,
-                color = if (spec.isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
-                fontSize = if (isTablet) 15.sp else 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            if (spec.showTitle) {
+                Spacer(Modifier.height(if (isTablet) 10.dp else 8.dp))
+                Text(
+                    text = spec.title,
+                    color = if (spec.isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
+                    fontSize = if (isTablet) 15.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
 
+/**
+ * Compact 50%-width frosted-glass direct resume pill/card for Storytel and Pocket Casts,
+ * featuring a service-tinted play icon, subtle rim, and warm gold active glow when playing.
+ */
 @Composable
-private fun RoonQuickBrowseChip(
-    spec: QuickBrowseChipSpec
+private fun FrostedDirectResumeCard(
+    label: String,
+    accentColor: Color,
+    isPlaying: Boolean,
+    isTablet: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(999.dp)
-    val borderColor = if (spec.isActive) RoonColors.RoonGold.copy(alpha = 0.75f) else RoonColors.Hairline
-    val bgColor = if (spec.isActive) RoonColors.RoonGold.copy(alpha = 0.14f) else RoonColors.Surface
+    val activeAccent = if (isPlaying) RoonColors.RoonGold else accentColor
+    val shape = RoundedCornerShape(14.dp)
+    val rimBrush = Brush.verticalGradient(
+        colors = listOf(
+            activeAccent.copy(alpha = if (isPlaying) 0.92f else 0.52f),
+            activeAccent.copy(alpha = if (isPlaying) 0.58f else 0.24f)
+        )
+    )
 
     Row(
-        modifier = Modifier
+        modifier = modifier
+            .height(if (isTablet) 52.dp else 48.dp)
             .clip(shape)
-            .background(bgColor)
-            .border(1.dp, borderColor, shape)
-            .clickable(onClick = spec.onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF181B22),
+                        Color(0xFF12141A)
+                    )
+                )
+            )
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            activeAccent.copy(alpha = if (isPlaying) 0.22f else 0.12f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.22f, size.height * 0.5f),
+                        radius = size.width * 0.65f
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.22f, size.height * 0.5f)
+                )
+            }
+            .border(
+                width = if (isPlaying) 1.5.dp else 1.dp,
+                brush = rimBrush,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = spec.icon,
-            contentDescription = null,
-            tint = if (spec.isActive) RoonColors.RoonGold else spec.accent,
-            modifier = Modifier.size(15.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(if (isTablet) 26.dp else 24.dp)
+                .clip(CircleShape)
+                .background(activeAccent.copy(alpha = if (isPlaying) 0.22f else 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) TrmIcons.GraphicEq else Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = activeAccent,
+                modifier = Modifier.size(if (isTablet) 16.dp else 15.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Text(
-            text = spec.title,
-            color = if (spec.isActive) RoonColors.RoonGold else RoonColors.TextPrimary,
-            fontSize = 12.sp,
+            text = label,
+            color = if (isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
+            fontSize = if (isTablet) 13.5.sp else 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            letterSpacing = (-0.1).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

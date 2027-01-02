@@ -31,6 +31,14 @@
     <string name="b9_shell_source_nrk_radio">NRK Radio</string>
     <string name="b9_shell_source_library">Bibliotek</string>
     <string name="b9_shell_source_radio_paradise">Radio Paradise</string>
+    <string name="b9_shell_resume_storytel">Storytel · Fortsett</string>
+    <string name="b9_shell_resume_pocket_casts">Pocket Casts · Fortsett</string>
+    <string name="b9_shell_listen_later_title">Listen Later</string>
+    <string name="b9_shell_listen_later_loading">Henter Listen Later…</string>
+    <string name="b9_shell_listen_later_empty">Ingen album eller låter i Roon Listen Later.</string>
+    <string name="b9_shell_cd_refresh_listen_later">Oppdater Listen Later</string>
+    <string name="b9_shell_cd_expand">Utvid</string>
+    <string name="b9_shell_cd_collapse">Skjul</string>
 
     <!-- Compose setup & settings sheets (MainActivity) -->
     <string name="b9_shell_settings_title">Innstillinger og oppsett</string>

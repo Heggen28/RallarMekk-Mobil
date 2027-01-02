@@ -3,9 +3,11 @@ package no.trm.mobil.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -79,7 +81,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -163,6 +167,21 @@ fun RoonNowPlayingScreen(
     val isSpokenWord = LyrionFormatters.isSpokenWordSource(np.source)
     val isRadio = np.isLive || np.source == "nrk_live"
     val zoneName = resolveActiveZoneName(ui = ui, phonePlayerStatus = phonePlayerStatus, isPhoneZone = isPhoneZone)
+    val hasActiveMedia = !NowPlayingState.isIdleTitle(np.title)
+    var showCoverContextSheet by remember { mutableStateOf(false) }
+    val onCoverLongClick: (() -> Unit)? = if (hasActiveMedia) {
+        { showCoverContextSheet = true }
+    } else {
+        null
+    }
+
+    if (showCoverContextSheet && hasActiveMedia) {
+        NowPlayingCoverContextSheet(
+            np = np,
+            controller = controller,
+            onDismiss = { showCoverContextSheet = false }
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -178,7 +197,8 @@ fun RoonNowPlayingScreen(
                     isPlayingNow = isPlayingNow,
                     isRadio = isRadio,
                     isSpokenWord = isSpokenWord,
-                    controller = controller
+                    controller = controller,
+                    onCoverLongClick = onCoverLongClick
                 )
             }
 
@@ -216,7 +236,8 @@ fun RoonNowPlayingScreen(
                                 isRadio = isRadio,
                                 isSpokenWord = isSpokenWord,
                                 isTablet = true,
-                                controller = controller
+                                controller = controller,
+                                onCoverLongClick = onCoverLongClick
                             )
                         }
                         NowPlayingTabletSidePane(
@@ -262,7 +283,8 @@ fun RoonNowPlayingScreen(
                             isRadio = isRadio,
                             isSpokenWord = isSpokenWord,
                             isTablet = deviceLayout.isTablet,
-                            controller = controller
+                            controller = controller,
+                            onCoverLongClick = onCoverLongClick
                         )
                     }
                 }
@@ -311,8 +333,18 @@ fun RoonTabletEmbeddedNowPlayingPane(
     }
     val compactFormat = formatCompactHiFiLabel(np)
     val glowColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
+    val hasActiveMedia = !NowPlayingState.isIdleTitle(np.title)
 
     var showChaptersMode by remember(np.chapters.size) { mutableStateOf(false) }
+    var showCoverContextSheet by remember { mutableStateOf(false) }
+
+    if (showCoverContextSheet && hasActiveMedia) {
+        NowPlayingCoverContextSheet(
+            np = np,
+            controller = controller,
+            onDismiss = { showCoverContextSheet = false }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -369,9 +401,13 @@ fun RoonTabletEmbeddedNowPlayingPane(
                 glowColor = glowColor,
                 cornerRadiusDp = 10,
                 glowAlpha = 0.20f,
-                modifier = Modifier
-                    .size(92.dp)
-                    .clickable { controller.setNowPlayingOpen(true) }
+                onClick = { controller.setNowPlayingOpen(true) },
+                onLongClick = if (hasActiveMedia) {
+                    { showCoverContextSheet = true }
+                } else {
+                    null
+                },
+                modifier = Modifier.size(92.dp)
             )
 
             Spacer(Modifier.width(16.dp))
@@ -786,7 +822,8 @@ private fun NowPlayingPortraitContent(
     isRadio: Boolean,
     isSpokenWord: Boolean,
     isTablet: Boolean,
-    controller: RoonController
+    controller: RoonController,
+    onCoverLongClick: (() -> Unit)? = null
 ) {
     val np = ui.nowPlaying
     val glowColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
@@ -812,6 +849,7 @@ private fun NowPlayingPortraitContent(
                 fallbackText = np.badge,
                 glowColor = glowColor,
                 cornerRadiusDp = if (isSpokenWord || isRadio) 16 else 14,
+                onLongClick = onCoverLongClick,
                 modifier = Modifier
                     .widthIn(max = maxArtSize)
                     .fillMaxWidth(if (isSpokenWord || isRadio) 0.80f else 0.88f)
@@ -892,7 +930,8 @@ private fun NowPlayingPhoneLandscapeLayout(
     isPlayingNow: Boolean,
     isRadio: Boolean,
     isSpokenWord: Boolean,
-    controller: RoonController
+    controller: RoonController,
+    onCoverLongClick: (() -> Unit)? = null
 ) {
     val np = ui.nowPlaying
     val connected = tunnelState is TunnelState.ConnectedLan || tunnelState is TunnelState.ConnectedSsh
@@ -921,6 +960,7 @@ private fun NowPlayingPhoneLandscapeLayout(
                 fallbackText = np.badge,
                 glowColor = glowColor,
                 cornerRadiusDp = 14,
+                onLongClick = onCoverLongClick,
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .widthIn(max = 228.dp)
@@ -2294,6 +2334,109 @@ private fun NrkBottomDockPill(
 // Shared Visual Primitives — Ambient Glow Artwork, Circular Seek Arc & Canvas Icons
 // ============================================================================
 
+/**
+ * Long-press context menu sheet for Now Playing cover artwork across all phone and tablet layouts.
+ */
+@Composable
+private fun NowPlayingCoverContextSheet(
+    np: NowPlayingState,
+    controller: RoonController,
+    onDismiss: () -> Unit
+) {
+    val isRadio = np.isLive || np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong)
+    val isSpokenWord = LyrionFormatters.isSpokenWordSource(np.source)
+    val accentColor = resolveSourceGlowColor(np = np, isRadio = isRadio, isSpokenWord = isSpokenWord)
+
+    val liveArtist = np.liveSongArtist.ifBlank { np.liveMusicArtist }.trim()
+    val seriesOrAuthor = if (np.source == "storytel") {
+        np.artist.ifBlank { np.album.ifBlank { np.subtitle } }.trim()
+    } else {
+        np.podcastTitle.ifBlank { np.album.ifBlank { np.subtitle } }.trim()
+    }
+
+    val activeTitle = when {
+        np.isLiveRadioSong && np.liveSongTitle.isNotBlank() -> np.liveSongTitle
+        isRadio -> {
+            val channelLabel = np.channelName.ifBlank { np.liveChannelName }
+            val showTitle = np.epgShowTitle.ifBlank { np.liveProgramTitle }
+            if (showTitle.isNotBlank() && !showTitle.equals(channelLabel, ignoreCase = true)) {
+                showTitle
+            } else {
+                np.title
+            }
+        }
+        else -> np.title
+    }
+
+    val activeSubtitle = when {
+        np.isLiveRadioSong -> {
+            val channelLabel = np.channelName.ifBlank { np.liveChannelName }
+            listOfNotNull(
+                liveArtist.ifBlank { np.artist }.takeIf { it.isNotBlank() },
+                channelLabel.takeIf { it.isNotBlank() && !it.equals(activeTitle, ignoreCase = true) }
+            ).joinToString(" · ").ifBlank { np.subtitle.ifBlank { np.badge } }
+        }
+        isRadio -> {
+            val channelLabel = np.channelName.ifBlank { np.liveChannelName.ifBlank { np.subtitle.ifBlank { np.badge } } }
+            if (!channelLabel.equals(activeTitle, ignoreCase = true)) {
+                channelLabel
+            } else {
+                np.epgShowTitle.ifBlank { np.epgTimeRange.ifBlank { np.badge } }
+            }
+        }
+        isSpokenWord -> seriesOrAuthor
+        else -> np.artist.ifBlank { np.subtitle.ifBlank { np.album } }
+    }
+
+    val hasNavigableArtist = when {
+        isRadio -> liveArtist.isNotBlank()
+        isSpokenWord -> {
+            liveArtist.isNotBlank() || (
+                np.source != "storytel" &&
+                    np.artist.isNotBlank() &&
+                    !np.artist.equals(seriesOrAuthor, ignoreCase = true) &&
+                    !np.artist.equals(np.subtitle, ignoreCase = true) &&
+                    !np.artist.equals(np.channel, ignoreCase = true) &&
+                    !np.artist.equals(np.channelId, ignoreCase = true)
+                )
+        }
+        else -> np.artist.isNotBlank() || liveArtist.isNotBlank()
+    }
+
+    val useSeriesOrChannelAction = isRadio || isSpokenWord
+    val seriesOrChannelLabel = when {
+        isRadio -> stringResource(R.string.b9_sheets_go_to_channel)
+        isSpokenWord -> stringResource(R.string.b9_sheets_go_to_series)
+        else -> null
+    }
+
+    RoonMediaContextSheet(
+        title = activeTitle,
+        subtitle = activeSubtitle,
+        imagePath = np.artworkPath?.takeIf { it.isNotBlank() } ?: np.fallbackArtworkPath ?: "",
+        accentColor = accentColor,
+        onDismiss = onDismiss,
+        onGoToAlbum = if (!useSeriesOrChannelAction) {
+            { controller.onNowPlayingTitleClick() }
+        } else {
+            null
+        },
+        onGoToArtist = if (hasNavigableArtist) {
+            { controller.onNowPlayingArtistClick() }
+        } else {
+            null
+        },
+        goToSeriesLabel = seriesOrChannelLabel,
+        onGoToSeries = if (useSeriesOrChannelAction) {
+            { controller.openCurrentPodcastOrChannelPage() }
+        } else {
+            null
+        },
+        onMusicInfo = { controller.openMusicInformation() }
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AmbientGlowArtwork(
     imagePath: String?,
@@ -2302,8 +2445,32 @@ private fun AmbientGlowArtwork(
     glowColor: Color,
     cornerRadiusDp: Int,
     glowAlpha: Float = 0.24f,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
+    val longPressLabel = stringResource(R.string.b9_sheets_cover_options)
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+    val clickModifier = if (onClick != null || onLongClick != null) {
+        Modifier
+            .clip(shape)
+            .combinedClickable(
+                onClick = onClick ?: {},
+                onLongClickLabel = if (onLongClick != null) longPressLabel else null,
+                onLongClick = if (onLongClick != null) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                } else {
+                    null
+                }
+            )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier.drawBehind {
             val radius = size.minDimension * 0.72f
@@ -2330,7 +2497,9 @@ private fun AmbientGlowArtwork(
             fallbackImagePath = fallbackImagePath,
             fallbackText = fallbackText,
             cornerRadiusDp = cornerRadiusDp,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .then(clickModifier)
         )
     }
 }
