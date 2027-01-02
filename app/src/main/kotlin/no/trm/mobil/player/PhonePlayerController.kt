@@ -187,6 +187,13 @@ class PhonePlayerController(
     private var activeAutoHintElapsedMs: Long = 0L
 
     private val artworkResolver = Media3ArtworkResolver(context)
+    private val favoriteChecker = SessionFavoriteChecker(
+        lookup = rpc::fetchSnapshotFavoriteState,
+        executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "TrmPhoneFavoriteIo").apply { isDaemon = true }
+        },
+        nowMs = SystemClock::elapsedRealtime
+    )
 
     private var pollFuture: ScheduledFuture<*>? = null
     private var lockReleaseRunnable: Runnable? = null
@@ -994,7 +1001,24 @@ class PhonePlayerController(
             pocketUuidHint = if (hintFresh) activePocketUuidHint else "",
             storytelBookIdHint = if (hintFresh) activeStorytelBookIdHint else ""
         )
-        latestSnapshot = PhonePlaybackStateCodec.applyPreservedPosToSnapshot(state, persisted)
+        val snap = PhonePlaybackStateCodec.applyPreservedPosToSnapshot(state, persisted)
+        rememberFavoriteFromUi(mac, previous = latestSnapshot, incoming = snap)
+        latestSnapshot = snap
+        pushMedia3Snapshot()
+    }
+
+    /** A favourite state changed in the app's own screens replaces what the session has looked up. */
+    private fun rememberFavoriteFromUi(mac: String, previous: NowPlayingState, incoming: NowPlayingState) {
+        val sameTrack = SessionFavoriteChecker.keyOf(mac, previous) == SessionFavoriteChecker.keyOf(mac, incoming)
+        if (incoming.isFavorite || (sameTrack && previous.isFavorite)) {
+            favoriteChecker.markKnown(mac, incoming)
+        }
+    }
+
+    private fun applyCheckedFavorite(mac: String, key: String, favorite: Boolean) {
+        val cur = latestSnapshot
+        if (SessionFavoriteChecker.keyOf(mac, cur) != key || cur.isFavorite == favorite) return
+        latestSnapshot = cur.copy(isFavorite = favorite)
         pushMedia3Snapshot()
     }
 
@@ -1425,15 +1449,20 @@ class PhonePlayerController(
                 favoriteOverride != null -> s.copy(isFavorite = favoriteOverride)
                 s.source == "pocket" && s.pocketEpisodeUuid.isNotBlank() && s.pocketEpisodeUuid == prev.pocketEpisodeUuid ->
                     s.copy(
-                        isFavorite = prev.isFavorite,
+                        isFavorite = favoriteChecker.knownState(mac, s) ?: prev.isFavorite,
                         podcastUuid = s.podcastUuid.ifBlank { prev.podcastUuid }
                     )
                 s.source != "pocket" && s.trackUrl.isNotBlank() && s.trackUrl == prev.trackUrl ->
-                    s.copy(isFavorite = prev.isFavorite)
+                    s.copy(isFavorite = favoriteChecker.knownState(mac, s) ?: prev.isFavorite)
                 else -> s
             }
         }
         latestSnapshot = snap
+        if (favoriteOverride != null) {
+            favoriteChecker.markKnown(mac, snap)
+        } else {
+            favoriteChecker.check(mac, snap) { key, favorite -> applyCheckedFavorite(mac, key, favorite) }
+        }
         val (artUri, artBytes) = resolveArtworkForSnapshot(snap, active = true)
         mainHandler.post {
             val playingNow = nativePlaying || snap.mode == "play"

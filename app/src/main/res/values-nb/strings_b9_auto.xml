@@ -2,6 +2,7 @@
 <resources>
     <string name="auto_action_shuffle">Bland</string>
     <string name="auto_action_favorite">Favoritt</string>
+    <string name="auto_action_favorite_remove">Fjern favoritt</string>
     <string name="auto_action_replay_30">30 sek tilbake</string>
     <string name="auto_action_jump_live">Direkte</string>
     <string name="auto_action_next_chapter">Neste kapittel</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="auto_action_shuffle">Shuffle</string>
     <string name="auto_action_favorite">Favourite</string>
+    <string name="auto_action_favorite_remove">Remove favourite</string>
     <string name="auto_action_replay_30">Replay 30s</string>
     <string name="auto_action_jump_live">Live</string>
     <string name="auto_action_next_chapter">Next chapter</string>

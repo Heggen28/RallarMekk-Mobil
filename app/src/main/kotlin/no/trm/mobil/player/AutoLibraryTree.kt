@@ -635,6 +635,16 @@ object AutoMenuCodec {
             ?: all.firstOrNull { isP1Region(it) }
     }
 
+    /** The live channels that [buildNrkRootNodes] shows: favourites and channels, with a single P1. */
+    fun shownNrkLiveChannelIds(tiles: List<BoardTile>, channels: List<NrkChannel>): List<String> {
+        val favIds = tiles.filter { it.kind == "nrk_live" && it.ref.isNotBlank() }.map { it.ref }
+        val keepP1 = chooseSingleP1Region(favIds, channels.map { it.id })
+        return (favIds + channels.map { it.id })
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && (!isP1Region(it) || it == keepP1) }
+            .distinct()
+    }
+
     fun buildNrkRootNodes(
         favorites: List<BoardTile>,
         boardTiles: List<BoardTile>,
@@ -1805,6 +1815,7 @@ class AutoLibraryTree(
 
     @Volatile
     private var nrkEnrichInFlight = false
+    private val nrkEpgInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     private var cachedLocalArtists: List<LibraryArtistItem> = emptyList()
@@ -3015,14 +3026,28 @@ class AutoLibraryTree(
         val favs = runCatching { favsFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         val board = runCatching { boardFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         val baseChannels = runCatching { chanFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
-        val channels = if (baseChannels.isNotEmpty()) {
-            runCatching { rpc.fetchNrkChannelsWithEpg(baseChannels) }.getOrElse { baseChannels }
-        } else {
-            baseChannels
-        }
+        val channels = rpc.withCachedNrkEpg(baseChannels)
         val cats = runCatching { catFut.get(12, TimeUnit.SECONDS) }.getOrElse { emptyList() }
         scheduleAsyncNrkTileEnrichmentIfNeeded(folderId, favs + board)
+        if (folderId != AutoMenuCodec.FOLDER_NRK_PODS) {
+            scheduleAsyncNrkEpgIfNeeded(folderId, AutoMenuCodec.shownNrkLiveChannelIds(favs + board, baseChannels))
+        }
         return AutoMenuCodec.buildNrkRootNodes(favs, board, channels, cats, strings = strings)
+    }
+
+    /** The channel list is shown at once. Programme titles are downloaded afterwards, and then the folder is updated. */
+    private fun scheduleAsyncNrkEpgIfNeeded(folderId: String, channelIds: List<String>) {
+        if (channelIds.all { rpc.isNrkEpgSettled(it) } || !nrkEpgInFlight.compareAndSet(false, true)) return
+        backgroundRefreshExecutor.execute {
+            try {
+                runCatching { rpc.loadNrkEpg(channelIds) }
+                if (channelIds.any { rpc.nrkLiveEpg(it) != null }) {
+                    refreshFolderInBackground(folderId, notifyOnDiff = true)
+                }
+            } finally {
+                nrkEpgInFlight.set(false)
+            }
+        }
     }
 
     private fun scheduleAsyncNrkTileEnrichmentIfNeeded(folderId: String, tiles: List<BoardTile>) {

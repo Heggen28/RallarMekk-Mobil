@@ -53,7 +53,10 @@ enum class AutoLayoutMode {
  */
 enum class AutoCustomAction(val actionId: String) {
     SHUFFLE(TrmPlayerService.ACTION_TOGGLE_SHUFFLE),
+    /** Empty heart: a press adds. */
     FAVORITE(TrmPlayerService.ACTION_TOGGLE_FAVORITE),
+    /** Filled heart: a press removes. */
+    FAVORITE_ON(TrmPlayerService.ACTION_TOGGLE_FAVORITE),
     SEEK_BACK_30(TrmPlayerService.ACTION_SEEK_BACK_30),
     JUMP_LIVE(TrmPlayerService.ACTION_JUMP_LIVE),
     SEEK_BACK_15(TrmPlayerService.ACTION_SEEK_BACK_15),
@@ -112,11 +115,16 @@ object AutoCustomLayoutResolver {
     }
 
     fun resolveActions(state: NowPlayingState): List<AutoCustomAction> {
-        return resolveActions(
+        val actions = resolveActions(
             source = state.source,
             isLive = state.isLive,
             hasChapters = state.chapters.size > 1
         )
+        return if (state.isFavorite) {
+            actions.map { if (it == AutoCustomAction.FAVORITE) AutoCustomAction.FAVORITE_ON else it }
+        } else {
+            actions
+        }
     }
 }
 
@@ -159,8 +167,13 @@ class TrmPlayerService : MediaLibraryService() {
                     .setSessionCommand(toggleShuffleCommand)
                     .build()
                 AutoCustomAction.FAVORITE -> CommandButton.Builder(CommandButton.ICON_HEART_UNFILLED)
-                    .setCustomIconResId(R.drawable.ic_auto_favorite)
+                    .setCustomIconResId(R.drawable.ic_auto_favorite_border)
                     .setDisplayName(getString(R.string.auto_action_favorite))
+                    .setSessionCommand(toggleFavoriteCommand)
+                    .build()
+                AutoCustomAction.FAVORITE_ON -> CommandButton.Builder(CommandButton.ICON_HEART_FILLED)
+                    .setCustomIconResId(R.drawable.ic_auto_favorite)
+                    .setDisplayName(getString(R.string.auto_action_favorite_remove))
                     .setSessionCommand(toggleFavoriteCommand)
                     .build()
                 AutoCustomAction.SEEK_BACK_30 -> CommandButton.Builder(CommandButton.ICON_SKIP_BACK_30)

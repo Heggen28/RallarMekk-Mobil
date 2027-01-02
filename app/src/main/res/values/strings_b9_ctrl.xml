@@ -9,6 +9,7 @@
     <string name="ctrl_b9_toast_zone_unsynced">Zone ungrouped</string>
     <string name="ctrl_b9_toast_pref_service_saved">Preferred streaming service: %1$s</string>
     <string name="ctrl_b9_toast_searching_artist_in">Searching for %1$s in %2$s…</string>
+    <string name="ctrl_b9_toast_service_missing">%1$s is not installed in Lyrion</string>
     <string name="ctrl_b9_toast_jumping_live">Jumping to live</string>
     <string name="ctrl_b9_toast_no_info_available">No additional information available</string>
     <string name="ctrl_b9_toast_fav_update_failed">Could not update favourite</string>

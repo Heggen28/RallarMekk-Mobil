@@ -9,6 +9,7 @@
     <string name="ctrl_b9_toast_zone_unsynced">Sone koblet fra gruppe</string>
     <string name="ctrl_b9_toast_pref_service_saved">Foretrukket strømmetjeneste: %1$s</string>
     <string name="ctrl_b9_toast_searching_artist_in">Søker etter %1$s i %2$s…</string>
+    <string name="ctrl_b9_toast_service_missing">%1$s er ikke installert i Lyrion</string>
     <string name="ctrl_b9_toast_jumping_live">Hopper til direktesending</string>
     <string name="ctrl_b9_toast_no_info_available">Ingen ekstra informasjon tilgjengelig</string>
     <string name="ctrl_b9_toast_fav_update_failed">Kunne ikke oppdatere favoritt</string>

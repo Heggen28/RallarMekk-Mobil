@@ -67,6 +67,13 @@ class RemoteZoneSessionController(
         Thread(r, "TrmRemoteSessionPoll").apply { isDaemon = true }
     }
     private val artworkResolver = Media3ArtworkResolver(context)
+    private val favoriteChecker = SessionFavoriteChecker(
+        lookup = rpc::fetchSnapshotFavoriteState,
+        executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "TrmRemoteFavoriteIo").apply { isDaemon = true }
+        },
+        nowMs = SystemClock::elapsedRealtime
+    )
     private val activeListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
 
     private val phoneVirtualMac: String by lazy {
@@ -240,6 +247,11 @@ class RemoteZoneSessionController(
         remoteMac = cleanMac
         remoteZoneName = zoneName.trim().ifBlank { "Lyrion-sone" }
         latestMaxVol = maxVol.coerceIn(10, 100)
+        val sameTrack = SessionFavoriteChecker.keyOf(cleanMac, latestSnapshot) ==
+            SessionFavoriteChecker.keyOf(cleanMac, mergedSnap)
+        if (mergedSnap.isFavorite || (sameTrack && latestSnapshot.isFavorite)) {
+            favoriteChecker.markKnown(cleanMac, mergedSnap)
+        }
         latestSnapshot = mergedSnap
         if (switchingZone && mergedSnap.mode == "pause" && lastActiveElapsedMs == 0L) {
             lastActiveElapsedMs = now
@@ -532,11 +544,11 @@ class RemoteZoneSessionController(
                 favoriteOverride != null -> s.copy(isFavorite = favoriteOverride)
                 s.source == "pocket" && s.pocketEpisodeUuid.isNotBlank() && s.pocketEpisodeUuid == prev.pocketEpisodeUuid ->
                     s.copy(
-                        isFavorite = prev.isFavorite,
+                        isFavorite = favoriteChecker.knownState(mac, s) ?: prev.isFavorite,
                         podcastUuid = s.podcastUuid.ifBlank { prev.podcastUuid }
                     )
                 s.source != "pocket" && s.trackUrl.isNotBlank() && s.trackUrl == prev.trackUrl ->
-                    s.copy(isFavorite = prev.isFavorite)
+                    s.copy(isFavorite = favoriteChecker.knownState(mac, s) ?: prev.isFavorite)
                 else -> s
             }
         }
@@ -558,7 +570,19 @@ class RemoteZoneSessionController(
             return
         }
         latestSnapshot = snap
+        if (favoriteOverride != null) {
+            favoriteChecker.markKnown(mac, snap)
+        } else {
+            favoriteChecker.check(mac, snap) { key, favorite -> applyCheckedFavorite(mac, key, favorite) }
+        }
         pushToMedia3(snap, active = true)
+    }
+
+    private fun applyCheckedFavorite(mac: String, key: String, favorite: Boolean) {
+        val cur = latestSnapshot
+        if (mac != remoteMac || SessionFavoriteChecker.keyOf(mac, cur) != key || cur.isFavorite == favorite) return
+        latestSnapshot = cur.copy(isFavorite = favorite)
+        pushToMedia3(latestSnapshot, active = true)
     }
 
     private fun notifyActiveListeners(active: Boolean) {

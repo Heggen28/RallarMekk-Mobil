@@ -22,6 +22,7 @@ import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.LyrionPlayer
 import no.trm.mobil.lyrion.LyrionRpcClient
 import no.trm.mobil.lyrion.MusicInfoBundle
+import no.trm.mobil.lyrion.MusicInfoPart
 import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.NrkCategoryPage
 import no.trm.mobil.lyrion.NrkChannel
@@ -79,6 +80,9 @@ enum class RoonTab(@StringRes val labelRes: Int) {
             entries.filter { it != STORYTEL || hasStorytel }
     }
 }
+
+/** What a press on a resume card on the Home tab does. */
+internal enum class ResumeCardAction { OPEN_NOW_PLAYING, RESUME_CURRENT, START_SHOWN }
 
 enum class NrkSubTab(@StringRes val labelRes: Int) {
     FOR_YOU(R.string.ctrl_nrk_for_you),
@@ -319,6 +323,13 @@ class RoonController(
     }
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
 
+    /** Slow lookups (up to 10 seconds each), kept away from [ioExecutor] so that they never delay a zone change. */
+    private val musicInfoExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "TrmMusicInfoIo").apply { isDaemon = true }
+    }
+    private val musicInfoSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val musicInfoSubmenuSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     @Volatile
     private var userChangedLibraryScope = false
 
@@ -413,11 +424,11 @@ class RoonController(
     private val queueMutationSubmittedGen = java.util.concurrent.atomic.AtomicLong(0L)
     private val queueMutationSettledGen = java.util.concurrent.atomic.AtomicLong(0L)
 
-    @Volatile
-    private var nrkEpgEnrichInFlight: Boolean = false
+    private val nrkEpgInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val nrkEpgRoundWanted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
-    private var lastNrkEpgRefreshAtMs: Long = 0L
+    private var nrkSwitcherChannelIds: List<String> = emptyList()
 
     @Volatile
     private var lastAppliedMediaSessionFavSeq: Long = 0L
@@ -430,6 +441,17 @@ class RoonController(
 
     @Volatile
     private var resumePreviewInFlight: Boolean = false
+
+    private val resumePreviewSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
+    private var storytelPreviewResolvedMac: String = ""
+
+    @Volatile
+    private var pocketPreviewResolvedMac: String = ""
+
+    @Volatile
+    private var lastSpokenPlaybackKey: String? = null
 
     private fun updateOnMain(transform: (RoonUiState) -> RoonUiState) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -504,17 +526,21 @@ class RoonController(
         lastPocketStarCheckedState = false
         pocketStarCheckInFlightUuid = ""
         pocketPodcastUuidByEpisodeUuid.clear()
-        lastNrkEpgRefreshAtMs = 0L
         lastAppliedMediaSessionFavSeq = 0L
         lastResumePreviewMac = ""
         lastResumePreviewAtMs = 0L
         resumePreviewInFlight = false
+        resumePreviewSeq.incrementAndGet()
+        storytelPreviewResolvedMac = ""
+        pocketPreviewResolvedMac = ""
+        lastSpokenPlaybackKey = null
         updateOnMain {
             RoonUiState(
                 hasStorytel = false,
                 hasListenLater = false,
                 hasTidal = false,
-                libraryScope = LibrarySourceScope.ALL
+                libraryScope = LibrarySourceScope.ALL,
+                preferredStreamingService = it.preferredStreamingService
             )
         }
     }
@@ -523,6 +549,7 @@ class RoonController(
         stop()
         transportExecutor.shutdownNow()
         ioExecutor.shutdownNow()
+        musicInfoExecutor.shutdownNow()
         scheduler.shutdownNow()
     }
 
@@ -698,6 +725,8 @@ class RoonController(
         }
         lastResumePreviewMac = ""
         lastResumePreviewAtMs = 0L
+        storytelPreviewResolvedMac = ""
+        pocketPreviewResolvedMac = ""
         updateOnMain {
             it.copy(
                 storytelResumePreview = null,
@@ -1115,8 +1144,12 @@ class RoonController(
                 ioExecutor.execute {
                     val detail = rpc.fetchArtistDetail(np.artistId, artistQuery, scope = LibrarySourceScope.ALL)
                     if (detail.albums.isEmpty() && detail.tracks.isEmpty()) {
-                        openArtistInPreferredStreamingService(artistQuery)
-                        return@execute
+                        val service = uiState.preferredStreamingService
+                        if (!isStreamingServiceMissing(service)) {
+                            openArtistInPreferredStreamingService(artistQuery)
+                            return@execute
+                        }
+                        showStreamingServiceMissing(service)
                     }
                     updateOnMain { it.copy(selectedArtist = detail, isArtistLoading = false) }
                 }
@@ -1124,10 +1157,28 @@ class RoonController(
         }
     }
 
-    private fun resolveStreamingCmdForNowPlaying(np: NowPlayingState): String {
+    private fun findStreamingApp(service: PreferredStreamingService): LyrionAppEntry? =
+        uiState.musicApps.firstOrNull { app ->
+            app.cmd.equals(service.lyrionCmd, ignoreCase = true) ||
+                service.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
+        }
+
+    /** True when the app list is loaded and the service is not in it. */
+    private fun isStreamingServiceMissing(service: PreferredStreamingService): Boolean =
+        uiState.musicApps.isNotEmpty() && findStreamingApp(service) == null
+
+    private fun showStreamingServiceMissing(service: PreferredStreamingService) {
+        updateOnMain {
+            it.copy(
+                toastMessage = appContext.getString(R.string.ctrl_b9_toast_service_missing, service.displayName)
+            )
+        }
+    }
+
+    private fun streamingServiceForNowPlaying(np: NowPlayingState): PreferredStreamingService {
         val urlLow = np.trackUrl.lowercase()
         val badgeLow = np.badge.lowercase()
-        val targetService = when {
+        return when {
             urlLow.contains("youtube") || urlLow.contains("ytmusic") || badgeLow.contains("youtube") ->
                 PreferredStreamingService.YOUTUBE_MUSIC
             urlLow.contains("spotify") || urlLow.contains("spotty") || badgeLow.contains("spotify") ->
@@ -1136,16 +1187,17 @@ class RoonController(
                 PreferredStreamingService.TIDAL
             else -> uiState.preferredStreamingService
         }
-        return uiState.musicApps.firstOrNull { app ->
-            app.cmd.equals(targetService.lyrionCmd, ignoreCase = true) ||
-                targetService.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
-        }?.cmd ?: targetService.lyrionCmd
     }
 
     private fun openStreamingSearchForNowPlaying(np: NowPlayingState, query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
-        val cmd = resolveStreamingCmdForNowPlaying(np)
+        val service = streamingServiceForNowPlaying(np)
+        if (isStreamingServiceMissing(service)) {
+            showStreamingServiceMissing(service)
+            return
+        }
+        val cmd = findStreamingApp(service)?.cmd ?: service.lyrionCmd
         updateOnMain {
             it.copy(
                 activeTab = RoonTab.MUSIKK_TIDAL,
@@ -2966,27 +3018,73 @@ class RoonController(
 
     // ---------- Avspilling & Transport ----------
 
-    /** Resumes the last played Storytel audiobook directly on the active zone. */
+    /** Continues the audiobook shown on the Storytel card. If it is already playing, Now Playing opens. */
     fun resumeStorytelDirect() {
-        val tile = rawBoardTiles.firstOrNull { it.kind == "resume_st" }
-            ?: uiState.tiles.firstOrNull { it.kind == "resume_st" }
-            ?: BoardTile(name = "Storytel", kind = "resume_st", ref = "storytel")
-        playTile(tile)
+        val state = uiState
+        val sameZone = state.nowPlayingMac.isNotBlank() && state.nowPlayingMac.equals(state.selectedMac, ignoreCase = true)
+        if (continueCurrentIfShown("storytel", sameZone)) return
+        val shown = resolveEffectiveStorytelPreview(
+            np = state.nowPlaying,
+            isSameZone = sameZone,
+            preview = state.storytelResumePreview,
+            books = state.storytelBooks
+        )
+        startShownCard(shown?.title.orEmpty().ifBlank { "Storytel" }) { mac ->
+            if (shown != null && shown.id.isNotBlank()) {
+                rpc.playStorytelBook(mac, shown.id)
+            } else {
+                rpc.playTile(mac, BoardTile(name = "Storytel", kind = "resume_st", ref = "storytel"))
+            }
+        }
     }
 
-    /** Resumes the last played Pocket Casts episode directly on the active zone. */
+    /** Continues the episode shown on the Pocket Casts card. If it is already playing, Now Playing opens. */
     fun resumePocketCastsDirect() {
-        if (uiState.needsPocketAccountSelection || uiState.pocketResumePreview?.needsAccountSelection == true) {
+        val state = uiState
+        val sameZone = state.nowPlayingMac.isNotBlank() && state.nowPlayingMac.equals(state.selectedMac, ignoreCase = true)
+        if (continueCurrentIfShown("pocket", sameZone)) return
+        val shown = state.pocketResumePreview
+        if (state.needsPocketAccountSelection || shown?.needsAccountSelection == true) {
             updateOnMain {
                 it.copy(toastMessage = appContext.getString(R.string.rpc_error_choose_pocket_account))
             }
             selectTab(RoonTab.PODKASTER)
             return
         }
-        val tile = rawBoardTiles.firstOrNull { it.kind == "resume_pc" }
-            ?: uiState.tiles.firstOrNull { it.kind == "resume_pc" }
-            ?: BoardTile(name = "Pocket Casts", kind = "resume_pc", ref = "pocket")
-        playTile(tile)
+        startShownCard(shown?.title.orEmpty().ifBlank { "Pocket Casts" }) { mac ->
+            val episode = shown?.episode
+            if (episode != null) {
+                rpc.playPocketEpisode(mac, episode)
+            } else {
+                // Without an account on the tile, the same account as for the preview is used.
+                rpc.playTile(mac, BoardTile(name = "Pocket Casts", kind = "resume_pc", ref = "pocket"))
+            }
+        }
+    }
+
+    private fun continueCurrentIfShown(source: String, sameZone: Boolean): Boolean =
+        when (resumeCardAction(uiState.nowPlaying, sameZone, source)) {
+            ResumeCardAction.OPEN_NOW_PLAYING -> {
+                setNowPlayingOpen(true)
+                true
+            }
+            ResumeCardAction.RESUME_CURRENT -> {
+                togglePlayPause()
+                true
+            }
+            ResumeCardAction.START_SHOWN -> false
+        }
+
+    private fun startShownCard(title: String, play: (String) -> Unit) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        ioExecutor.execute {
+            runAction(appContext.getString(R.string.ctrl_toast_starting, title)) {
+                ensurePhonePlayerReadyIfSelected(mac)
+                play(mac)
+                updateOnMain { it.copy(undoPosSec = null) }
+                refreshBoardAndStatus(mac)
+            }
+        }
     }
 
     fun playTile(tile: BoardTile) {
@@ -3698,7 +3796,11 @@ class RoonController(
             } else {
                 cur.nowPlayingShowNotesLoading
             }
-            val seededSt = if (boardPair != null && cur.storytelResumePreview == null) {
+            // The board tiles only fill the cards until the first real answer for this zone.
+            val mayShowSeeds = boardPair != null && cur.selectedMac.equals(mac, ignoreCase = true)
+            val seededSt = if (mayShowSeeds && cur.storytelResumePreview == null &&
+                !mac.equals(storytelPreviewResolvedMac, ignoreCase = true)
+            ) {
                 rawBoardTiles.firstOrNull {
                     it.kind == "resume_st" &&
                         it.sub.equals("Storytel", ignoreCase = true) &&
@@ -3710,7 +3812,9 @@ class RoonController(
                     )
                 }
             } else null
-            val seededPc = if (boardPair != null && cur.pocketResumePreview == null) {
+            val seededPc = if (mayShowSeeds && cur.pocketResumePreview == null &&
+                !mac.equals(pocketPreviewResolvedMac, ignoreCase = true)
+            ) {
                 rawBoardTiles.firstOrNull {
                     it.kind == "resume_pc" && it.sub.isNotBlank()
                 }?.let { tile ->
@@ -3736,7 +3840,26 @@ class RoonController(
         if (boardPair != null) {
             enrichNrkPodBoardTileImagesAsync()
         }
+        refreshResumePreviewsIfDue(mac)
+        if (snap != null) noteSpokenPlayback(mac, snap)
+    }
+
+    /** Asks for new resume cards on the Home tab after something was played, and otherwise every five minutes. */
+    private fun refreshResumePreviewsIfDue(mac: String) {
+        if (uiState.activeTab != RoonTab.OVERSIKT || !uiState.selectedMac.equals(mac, ignoreCase = true)) return
         refreshDirectResumePreviewsAsync(mac, force = false)
+    }
+
+    /**
+     * When an episode or audiobook starts, stops or is replaced, the cards are out of date. They are refreshed on
+     * the next status step, so that the server has stored the position first.
+     */
+    private fun noteSpokenPlayback(mac: String, snap: NowPlayingState) {
+        val key = spokenPlaybackKey(mac, snap)
+        if (key == lastSpokenPlaybackKey) return
+        val firstReading = lastSpokenPlaybackKey == null
+        lastSpokenPlaybackKey = key
+        if (!firstReading) lastResumePreviewAtMs = 0L
     }
 
     private fun refreshDirectResumePreviewsAsync(mac: String, force: Boolean = false) {
@@ -3744,78 +3867,56 @@ class RoonController(
         if (!lastTunnelConnected || cleanMac.isEmpty()) return
         val now = System.currentTimeMillis()
         if (!force && resumePreviewInFlight) return
-        if (!force && cleanMac.equals(lastResumePreviewMac, ignoreCase = true) && now - lastResumePreviewAtMs < 20_000L) {
+        if (!force && cleanMac.equals(lastResumePreviewMac, ignoreCase = true) &&
+            now - lastResumePreviewAtMs < RESUME_PREVIEW_INTERVAL_MS
+        ) {
             return
         }
         resumePreviewInFlight = true
+        val seq = resumePreviewSeq.incrementAndGet()
+        lastResumePreviewMac = cleanMac
+        lastResumePreviewAtMs = now
         submitIo {
             try {
-                var stPreview: DirectResumePreview? = null
+                // A failed call keeps what is shown. An empty answer clears it, because nothing is left to resume.
+                var storytel: Result<DirectResumePreview?>? = null
                 if (storytelSupport.isAvailable) {
-                    val existingBooks = uiState.storytelBooks
-                    val booksForMac = if (!cleanMac.equals(storytelLoadedForMac, ignoreCase = true) || existingBooks.isEmpty()) {
-                        val fetchedBooks = runCatching { rpc.fetchStorytelBooks(cleanMac) }.getOrNull()
-                        if (fetchedBooks != null) {
-                            storytelLoadedForMac = cleanMac
-                            updateOnMain { cur ->
-                                if (cur.selectedMac.equals(cleanMac, ignoreCase = true)) {
-                                    cur.copy(storytelBooks = fetchedBooks)
-                                } else {
-                                    cur
-                                }
+                    val freshBooks = runCatching { rpc.fetchStorytelBooks(cleanMac) }.getOrNull()
+                    if (freshBooks != null) {
+                        storytelLoadedForMac = cleanMac
+                        updateOnMain { cur ->
+                            if (cur.selectedMac.equals(cleanMac, ignoreCase = true)) {
+                                cur.copy(storytelBooks = freshBooks)
+                            } else {
+                                cur
                             }
-                            fetchedBooks
-                        } else {
-                            existingBooks
                         }
-                    } else {
-                        existingBooks
                     }
-                    stPreview = runCatching {
-                        rpc.fetchStorytelResumePreview(cleanMac, booksForMac)
-                    }.getOrNull()
+                    val books = freshBooks
+                        ?: uiState.storytelBooks.takeIf { cleanMac.equals(storytelLoadedForMac, ignoreCase = true) }
+                        ?: emptyList()
+                    storytel = runCatching { rpc.fetchStorytelResumePreview(cleanMac, books) }
                 }
+                val pocket = runCatching { rpc.fetchPocketResumePreview(cleanMac) }
 
-                var pcPreview = runCatching {
-                    rpc.fetchPocketResumePreview(cleanMac, uiState.pocketEpisodes)
-                }.getOrNull()
-                if (pcPreview != null && pcPreview.hasContent && pcPreview.durationSec <= 0 && !pcPreview.needsAccountSelection) {
-                    val inProgress = runCatching {
-                        rpc.fetchPocketListPage(cleanMac, "in_progress", offset = 0, limit = 12).items
-                    }.getOrNull().orEmpty()
-                    val matchedEp = inProgress.firstOrNull {
-                        it.title.equals(pcPreview.title, ignoreCase = true)
-                    }
-                    if (matchedEp != null) {
-                        pcPreview = pcPreview.copy(
-                            id = pcPreview.id.ifBlank { matchedEp.uuid },
-                            subtitle = pcPreview.subtitle.ifBlank { matchedEp.podcastTitle },
-                            imagePath = pcPreview.imagePath ?: matchedEp.imagePath,
-                            posSec = matchedEp.posSec,
-                            durationSec = matchedEp.durationSec
-                        )
-                    }
+                if (seq != resumePreviewSeq.get()) return@submitIo
+                if (storytel?.isFailure == true || pocket.isFailure) {
+                    lastResumePreviewAtMs = System.currentTimeMillis() - RESUME_PREVIEW_INTERVAL_MS + RESUME_PREVIEW_RETRY_MS
                 }
-
-                lastResumePreviewMac = cleanMac
-                lastResumePreviewAtMs = System.currentTimeMillis()
-                val resolvedSt = stPreview
-                val resolvedPc = pcPreview
+                if (storytel?.isSuccess == true) storytelPreviewResolvedMac = cleanMac
+                if (pocket.isSuccess) pocketPreviewResolvedMac = cleanMac
                 updateOnMain { cur ->
                     if (!cur.selectedMac.equals(cleanMac, ignoreCase = true)) {
                         cur
                     } else {
                         cur.copy(
-                            storytelResumePreview = resolvedSt ?: cur.storytelResumePreview,
-                            pocketResumePreview = when {
-                                resolvedPc == null -> cur.pocketResumePreview
-                                else -> resolvedPc
-                            }
+                            storytelResumePreview = (storytel ?: Result.success(null)).getOrElse { cur.storytelResumePreview },
+                            pocketResumePreview = pocket.getOrElse { cur.pocketResumePreview }
                         )
                     }
                 }
             } finally {
-                resumePreviewInFlight = false
+                if (seq == resumePreviewSeq.get()) resumePreviewInFlight = false
             }
         }
     }
@@ -3869,6 +3970,8 @@ class RoonController(
                 zoneSyncMap = buildUpdatedZoneSyncMap(cur.zoneSyncMap, mac, effectiveSnap.syncedMacs)
             )
         }
+        refreshResumePreviewsIfDue(mac)
+        noteSpokenPlayback(mac, snap)
     }
 
     private fun enrichNrkPodBoardTileImagesAsync() {
@@ -3955,12 +4058,7 @@ class RoonController(
                 nrkChannels = nrk ?: cur.nrkChannels
             )
         }
-        val channelsForEpg = nrk ?: uiState.nrkChannels
-        if (channelsForEpg.isNotEmpty() &&
-            (nrk != null || System.currentTimeMillis() - lastNrkEpgRefreshAtMs >= 60_000L)
-        ) {
-            enrichNrkChannelsWithEpgAsync(channelsForEpg)
-        }
+        refreshVisibleNrkEpgAsync()
     }
 
     fun openTidalLibraryRecent() {
@@ -4289,7 +4387,10 @@ class RoonController(
     private fun ensureNrkLoaded() {
         val needFavs = uiState.nrkFavorites.isEmpty() || uiState.nrkChannels.isEmpty()
         val needPages = uiState.nrkCategoryPages.isEmpty()
-        if (!needFavs && !needPages && uiState.nrkForYouItems.isNotEmpty()) return
+        if (!needFavs && !needPages && uiState.nrkForYouItems.isNotEmpty()) {
+            refreshVisibleNrkEpgAsync()
+            return
+        }
 
         updateOnMain { it.copy(isNrkLoading = true) }
         val chs = if (uiState.nrkChannels.isEmpty()) runCatching { rpc.fetchNrkChannels() }.getOrNull() else null
@@ -4325,10 +4426,7 @@ class RoonController(
                 isNrkLoading = false
             )
         }
-        val channelsToEnrich = chs ?: uiState.nrkChannels
-        if (channelsToEnrich.isNotEmpty()) {
-            enrichNrkChannelsWithEpgAsync(channelsToEnrich)
-        }
+        refreshVisibleNrkEpgAsync()
         if (mergedFavs.isNotEmpty() && !nrkFavImageEnrichStarted) {
             nrkFavImageEnrichStarted = true
             ioExecutor.execute {
@@ -4430,6 +4528,7 @@ class RoonController(
             )
         }
         lastResumePreviewAtMs = 0L
+        pocketPreviewResolvedMac = ""
         if (!lastTunnelConnected) return
         ioExecutor.execute {
             ensurePocketLoaded(force = true, targetMac = mac)
@@ -4803,9 +4902,6 @@ class RoonController(
         }
         ioExecutor.execute {
             val schedule = runCatching { rpc.fetchNrkChannelSchedule(channel.id) }.getOrElse { emptyList() }
-            if (uiState.nrkForYouItems.isEmpty() && lastTunnelConnected) {
-                runCatching { ensureNrkLoaded() }
-            }
             updateOnMain { cur ->
                 if (!cur.nrkChannelDetailOpen || cur.nrkChannelDetailChannel?.id != channel.id) {
                     return@updateOnMain cur
@@ -4814,6 +4910,9 @@ class RoonController(
                     nrkChannelDetailSchedule = schedule,
                     nrkChannelDetailLoading = false
                 )
+            }
+            if (uiState.nrkForYouItems.isEmpty() && lastTunnelConnected) {
+                runCatching { ensureNrkLoaded() }
             }
         }
     }
@@ -4871,45 +4970,60 @@ class RoonController(
         }
         musicInfoTrackId = effTrackId
         musicInfoPlaylistIndex = effIdx
+        // Answers for information that was opened earlier are dropped.
+        val seq = musicInfoSeq.incrementAndGet()
+        musicInfoSubmenuSeq.incrementAndGet()
+        val parts = if (lastTunnelConnected) MusicInfoPart.entries.toSet() else emptySet()
 
         updateOnMain {
             it.copy(
                 musicInfoSheetOpen = true,
-                musicInfoLoading = true,
-                musicInfoBundle = null,
+                musicInfoLoading = false,
+                musicInfoBundle = MusicInfoBundle(
+                    artistName = effArtist,
+                    albumTitle = effAlbum,
+                    trackTitle = effTrack,
+                    pendingParts = parts
+                ),
                 musicInfoSubmenuStack = emptyList(),
                 nowPlayingMoreSheetOpen = false
             )
         }
-        if (!lastTunnelConnected) {
-            updateOnMain { it.copy(musicInfoLoading = false) }
-            return
-        }
+        if (parts.isEmpty()) return
         val mac = resolveBrowseMac()
-        ioExecutor.execute {
-            val bundle = runCatching {
-                rpc.fetchMusicInfoBundle(
-                    playerId = mac,
-                    artist = effArtist,
-                    album = effAlbum,
-                    track = effTrack,
-                    trackId = effTrackId,
-                    playlistIndex = effIdx
-                )
-            }.getOrElse {
-                MusicInfoBundle(artistName = effArtist, albumTitle = effAlbum, trackTitle = effTrack)
-            }
-            updateOnMain { cur ->
-                if (!cur.musicInfoSheetOpen) return@updateOnMain cur
-                cur.copy(
-                    musicInfoBundle = bundle,
-                    musicInfoLoading = false
-                )
+        for (part in parts) {
+            submitMusicInfo {
+                if (musicInfoSeq.get() != seq) return@submitMusicInfo
+                val loaded = runCatching {
+                    rpc.fetchMusicInfoPart(
+                        part = part,
+                        playerId = mac,
+                        artist = effArtist,
+                        album = effAlbum,
+                        track = effTrack,
+                        trackId = effTrackId,
+                        playlistIndex = effIdx
+                    )
+                }.getOrElse { MusicInfoBundle() }
+                updateOnMain { cur ->
+                    val bundle = cur.musicInfoBundle
+                    if (musicInfoSeq.get() != seq || bundle == null) {
+                        cur
+                    } else {
+                        cur.copy(musicInfoBundle = bundle.withPart(part, loaded))
+                    }
+                }
             }
         }
     }
 
+    private fun submitMusicInfo(task: () -> Unit) {
+        runCatching { musicInfoExecutor.execute(task) }
+    }
+
     fun closeMusicInformation() {
+        musicInfoSeq.incrementAndGet()
+        musicInfoSubmenuSeq.incrementAndGet()
         updateOnMain {
             it.copy(
                 musicInfoSheetOpen = false,
@@ -4922,8 +5036,9 @@ class RoonController(
     fun openMusicInfoTrackSubmenu(item: OpmlItem) {
         if (!lastTunnelConnected || item.id.isBlank()) return
         val mac = resolveBrowseMac()
+        val seq = musicInfoSubmenuSeq.incrementAndGet()
         updateOnMain { it.copy(musicInfoLoading = true) }
-        ioExecutor.execute {
+        submitMusicInfo {
             val children = runCatching {
                 rpc.browseTrackInfoSubmenu(
                     playerId = mac,
@@ -4933,7 +5048,7 @@ class RoonController(
                 )
             }.getOrElse { emptyList() }
             updateOnMain { cur ->
-                if (!cur.musicInfoSheetOpen) return@updateOnMain cur
+                if (!cur.musicInfoSheetOpen || musicInfoSubmenuSeq.get() != seq) return@updateOnMain cur
                 cur.copy(
                     musicInfoLoading = false,
                     musicInfoSubmenuStack = cur.musicInfoSubmenuStack + (item.name to children)
@@ -4943,9 +5058,12 @@ class RoonController(
     }
 
     fun popMusicInfoTrackSubmenu() {
+        musicInfoSubmenuSeq.incrementAndGet()
         updateOnMain { cur ->
-            if (cur.musicInfoSubmenuStack.isEmpty()) cur
-            else cur.copy(musicInfoSubmenuStack = cur.musicInfoSubmenuStack.dropLast(1))
+            cur.copy(
+                musicInfoLoading = false,
+                musicInfoSubmenuStack = cur.musicInfoSubmenuStack.dropLast(1)
+            )
         }
     }
 
@@ -5625,10 +5743,11 @@ class RoonController(
         val clean = artistName.trim()
         if (clean.isEmpty()) return
         val service = uiState.preferredStreamingService
-        val resolvedCmd = uiState.musicApps.firstOrNull { app ->
-            app.cmd.equals(service.lyrionCmd, ignoreCase = true) ||
-                service.appCmdHints.any { hint -> app.cmd.equals(hint, ignoreCase = true) }
-        }?.cmd ?: service.lyrionCmd
+        if (isStreamingServiceMissing(service)) {
+            showStreamingServiceMissing(service)
+            return
+        }
+        val resolvedCmd = findStreamingApp(service)?.cmd ?: service.lyrionCmd
 
         updateOnMain {
             it.copy(
@@ -5671,6 +5790,7 @@ class RoonController(
                 }.getOrElse { emptyList() }
                 if (discography.isNotEmpty()) {
                     updateOnMain {
+                        if (!isArtistSearchShown(it, resolvedCmd, clean)) return@updateOnMain it
                         it.copy(
                             musicBreadcrumbs = listOf(MusicBreadcrumb(bestArtistFolder.id, bestArtistFolder.name, false)),
                             musicItems = discography,
@@ -5682,6 +5802,7 @@ class RoonController(
             }
 
             updateOnMain {
+                if (!isArtistSearchShown(it, resolvedCmd, clean)) return@updateOnMain it
                 it.copy(
                     musicItems = results,
                     isMusicLoading = false
@@ -5689,6 +5810,10 @@ class RoonController(
             }
         }
     }
+
+    /** False when the person has changed app, searched for something else or opened a folder in the meantime. */
+    private fun isArtistSearchShown(state: RoonUiState, cmd: String, query: String): Boolean =
+        state.activeMusicAppCmd == cmd && state.musicSearchQuery == query && state.musicBreadcrumbs.isEmpty()
 
     fun jumpNrkLive() {
         updateOnMain { it.copy(toastMessage = appContext.getString(R.string.ctrl_b9_toast_jumping_live)) }
@@ -5705,30 +5830,44 @@ class RoonController(
         }
     }
 
-    private fun enrichNrkChannelsWithEpgAsync(baseChannels: List<NrkChannel>) {
-        if (baseChannels.isEmpty() || nrkEpgEnrichInFlight) return
-        nrkEpgEnrichInFlight = true
-        ioExecutor.execute {
-            try {
-                val enriched = runCatching { rpc.fetchNrkChannelsWithEpg(baseChannels) }.getOrNull()
-                if (enriched != null) {
-                    lastNrkEpgRefreshAtMs = System.currentTimeMillis()
-                    if (enriched != baseChannels) {
-                        updateOnMain { cur ->
-                            val updatedChannelDetail = cur.nrkChannelDetailChannel?.let { det ->
-                                enriched.firstOrNull { it.id.equals(det.id, ignoreCase = true) } ?: det
-                            }
-                            cur.copy(
-                                nrkChannels = enriched,
-                                nrkChannelDetailChannel = updatedChannelDetail
-                            )
-                        }
-                    }
-                }
-            } finally {
-                nrkEpgEnrichInFlight = false
-            }
+    /**
+     * Updates "now" and "next" for the channels on screen and the channel that is playing. The network is used
+     * only when a day schedule is missing or old. A call during a running update starts one more round afterwards.
+     */
+    private fun refreshVisibleNrkEpgAsync() {
+        // Posted, so that state updates queued just before this call are in place when the channels are read.
+        mainHandler.post {
+            nrkEpgRoundWanted.set(true)
+            if (nrkEpgInFlight.compareAndSet(false, true)) submitIo { runNrkEpgRounds() }
         }
+    }
+
+    private fun runNrkEpgRounds() {
+        try {
+            while (nrkEpgRoundWanted.getAndSet(false)) {
+                val wanted = visibleNrkEpgChannelIds(uiState, nrkSwitcherChannelIds)
+                if (wanted.isEmpty()) continue
+                rpc.loadNrkEpg(wanted)
+                updateOnMain { cur ->
+                    cur.copy(
+                        nrkChannels = rpc.withCachedNrkEpg(cur.nrkChannels),
+                        nrkChannelDetailChannel = cur.nrkChannelDetailChannel?.let { detail ->
+                            rpc.withCachedNrkEpg(listOf(detail)).first()
+                                .takeIf { it.currentProgram.isNotBlank() } ?: detail
+                        }
+                    )
+                }
+            }
+        } finally {
+            nrkEpgInFlight.set(false)
+            if (nrkEpgRoundWanted.get()) refreshVisibleNrkEpgAsync()
+        }
+    }
+
+    /** Called by the channel sheet with the channels it shows, so that only those are looked up. */
+    fun requestNrkEpg(channelIds: List<String>) {
+        nrkSwitcherChannelIds = channelIds
+        refreshVisibleNrkEpgAsync()
     }
 
     private fun scheduleFavoriteCheckIfNeeded(mac: String, url: String) {
@@ -5739,7 +5878,7 @@ class RoonController(
         val genAtStart = favoriteMutationGen.get()
         submitIo {
             try {
-                val isFav = runCatching { rpc.isFavorite(mac, cleanUrl) }.getOrNull() ?: return@submitIo
+                val isFav = rpc.favoriteState(mac, cleanUrl) ?: return@submitIo
                 if (favoriteMutationGen.get() != genAtStart) return@submitIo
                 lastFavoriteCheckedUrl = cleanUrl
                 lastFavoriteCheckedState = isFav
@@ -5843,9 +5982,11 @@ class RoonController(
             .filterNot { it.equals(cleanMac, ignoreCase = true) }
             .mapNotNull { m -> playersByMac[m]?.name?.takeIf { it.isNotBlank() } }
 
+        // After seeking back in live radio, the programme at the listening position is shown, not the one on air now.
         val nrkMatch = if (snap.source == "nrk_live") {
-            val chKey = snap.channelId.ifBlank { snap.channel }.trim()
-            uiState.nrkChannels.firstOrNull { it.id.equals(chKey, ignoreCase = true) }
+            val channelId = snap.channelId.ifBlank { snap.channel }.trim()
+            if (!rpc.isNrkEpgSettled(channelId)) refreshVisibleNrkEpgAsync()
+            rpc.nrkLiveEpg(channelId, lagSec = snap.lagSec)
         } else {
             null
         }
@@ -5937,6 +6078,51 @@ class RoonController(
     }
 
     companion object {
+        private const val NRK_FOR_YOU_CHANNELS = 12
+        private const val RESUME_PREVIEW_INTERVAL_MS = 5 * 60_000L
+        private const val RESUME_PREVIEW_RETRY_MS = 30_000L
+
+        /** The card shows what the zone is playing from [source], so a press must act on that and not start another item. */
+        internal fun resumeCardAction(np: NowPlayingState, isSameZone: Boolean, source: String): ResumeCardAction = when {
+            !isSameZone || np.source != source || np.mode == "stop" || NowPlayingState.isIdleTitle(np.title) ->
+                ResumeCardAction.START_SHOWN
+            np.mode == "play" -> ResumeCardAction.OPEN_NOW_PLAYING
+            else -> ResumeCardAction.RESUME_CURRENT
+        }
+
+        /** Changes when an episode or audiobook starts, stops or is replaced in the zone. Other sources share one key. */
+        internal fun spokenPlaybackKey(mac: String, snap: NowPlayingState): String {
+            val item = when (snap.source) {
+                "pocket" -> "pocket|${snap.pocketEpisodeUuid.ifBlank { snap.title }}"
+                "storytel" -> "storytel|${snap.storytelBookId.ifBlank { snap.title }}"
+                else -> ""
+            }
+            return if (item.isEmpty() || snap.mode == "stop") mac.lowercase() else "${mac.lowercase()}|$item"
+        }
+
+        /** The NRK channels whose programme is shown now: the open NRK page, the channel sheet and the playing channel. */
+        internal fun visibleNrkEpgChannelIds(state: RoonUiState, switcherChannelIds: List<String>): Set<String> {
+            val out = LinkedHashSet<String>()
+            if (state.nowPlaying.source == "nrk_live") {
+                out.add(state.nowPlaying.channelId.ifBlank { state.nowPlaying.channel })
+            }
+            if (state.nrkChannelDetailOpen) {
+                state.nrkChannelDetailChannel?.let { out.add(it.id) }
+                out.addAll(switcherChannelIds)
+            }
+            if (state.activeTab == RoonTab.NRK) {
+                when (state.nrkSubTab) {
+                    NrkSubTab.LIVE -> state.nrkChannels.forEach { out.add(it.id) }
+                    NrkSubTab.FOR_YOU -> {
+                        state.nrkChannels.take(NRK_FOR_YOU_CHANNELS).forEach { out.add(it.id) }
+                        state.nrkFavorites.filter { it.kind == "nrk_live" }.forEach { out.add(it.ref) }
+                    }
+                    else -> Unit
+                }
+            }
+            return out.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+
         const val LIBRARY_APP_CMD = "__library__"
         const val LISTEN_LATER_APP_CMD = "__roon_listen_later__"
         private val POCKET_LIBRARY_TABS = setOf("starred", "history", "playlists")

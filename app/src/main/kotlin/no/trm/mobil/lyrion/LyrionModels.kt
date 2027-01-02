@@ -190,7 +190,9 @@ data class DirectResumePreview(
     val imagePath: String? = null,
     val posSec: Int = 0,
     val durationSec: Int = 0,
-    val needsAccountSelection: Boolean = false
+    val needsAccountSelection: Boolean = false,
+    /** The exact Pocket Casts episode behind the preview, so that a press starts what is shown. */
+    val episode: PocketEpisode? = null
 ) {
     val hasContent: Boolean get() = title.isNotBlank()
     val progressFraction: Float
@@ -722,6 +724,9 @@ data class NrkChannelLiveEpg(
 typealias OpmlItem = BrowserItem
 typealias NrkPodcast = NrkPageItem
 
+/** The parts of the music information sheet. They are loaded side by side and shown as they arrive. */
+enum class MusicInfoPart { BIOGRAPHY, ALBUM_REVIEW, LYRICS, TRACK_INFO }
+
 data class MusicInfoBundle(
     val artistName: String = "",
     val albumTitle: String = "",
@@ -729,8 +734,20 @@ data class MusicInfoBundle(
     val biography: String? = null,
     val albumReview: String? = null,
     val lyrics: String? = null,
-    val trackInfoItems: List<OpmlItem> = emptyList()
+    val trackInfoItems: List<OpmlItem> = emptyList(),
+    val pendingParts: Set<MusicInfoPart> = emptySet()
 ) {
+    /** Takes over one loaded [part] from [loaded] and marks it as no longer pending. */
+    fun withPart(part: MusicInfoPart, loaded: MusicInfoBundle): MusicInfoBundle {
+        val done = copy(pendingParts = pendingParts - part)
+        return when (part) {
+            MusicInfoPart.BIOGRAPHY -> done.copy(biography = loaded.biography)
+            MusicInfoPart.ALBUM_REVIEW -> done.copy(albumReview = loaded.albumReview)
+            MusicInfoPart.LYRICS -> done.copy(lyrics = loaded.lyrics)
+            MusicInfoPart.TRACK_INFO -> done.copy(trackInfoItems = loaded.trackInfoItems)
+        }
+    }
+
     val artist: String get() = artistName
     val album: String get() = albumTitle
     val title: String get() = trackTitle

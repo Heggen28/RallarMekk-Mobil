@@ -59,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -101,6 +102,7 @@ import no.trm.mobil.lyrion.ChapterItem
 import no.trm.mobil.lyrion.LyrionFormatters
 import no.trm.mobil.lyrion.LyrionPlayer
 import no.trm.mobil.lyrion.MusicInfoBundle
+import no.trm.mobil.lyrion.MusicInfoPart
 import no.trm.mobil.lyrion.NowPlayingState
 import no.trm.mobil.lyrion.NrkChannel
 import no.trm.mobil.lyrion.NrkEpgEntry
@@ -4762,7 +4764,7 @@ fun RoonNowPlayingMoreSheet(
                 subtitle = stringResource(R.string.b9_sheets_more_music_info_sub),
                 tint = RoonColors.TunnelCyan,
                 onClick = {
-                    val effectiveArtist = if (np.isLiveRadioSong && np.liveSongArtist.isNotBlank()) {
+                    val effectiveArtist = if (np.isLiveRadioSong) {
                         np.liveSongArtist
                     } else {
                         np.artist.ifBlank { np.subtitle }
@@ -4976,38 +4978,23 @@ fun RoonMusicInfoSheet(
             HorizontalDivider(color = RoonColors.Hairline, thickness = 1.dp)
 
             if (loading && bundle == null && submenuStack.isEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = RoonColors.RoonGold
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.b9_sheets_music_info_loading),
-                        color = RoonColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
-                }
+                MusicInfoLoadingRow()
             } else {
                 when (selectedTab) {
                     0 -> MusicInfoTextBody(
+                        loading = MusicInfoPart.BIOGRAPHY in bundle?.pendingParts.orEmpty(),
                         text = bundle?.biography,
                         emptyText = stringResource(R.string.b9_sheets_music_info_no_bio)
                     )
 
                     1 -> MusicInfoTextBody(
+                        loading = MusicInfoPart.ALBUM_REVIEW in bundle?.pendingParts.orEmpty(),
                         text = bundle?.albumReview,
                         emptyText = stringResource(R.string.b9_sheets_music_info_no_review)
                     )
 
                     2 -> MusicInfoTextBody(
+                        loading = MusicInfoPart.LYRICS in bundle?.pendingParts.orEmpty(),
                         text = bundle?.lyrics,
                         emptyText = stringResource(R.string.b9_sheets_music_info_no_lyrics)
                     )
@@ -5057,7 +5044,11 @@ fun RoonMusicInfoSheet(
                             )
                         }
 
-                        if (activeItems.isEmpty()) {
+                        val trackInfoPending = submenuStack.isEmpty() &&
+                            MusicInfoPart.TRACK_INFO in bundle?.pendingParts.orEmpty()
+                        if (trackInfoPending) {
+                            MusicInfoLoadingRow()
+                        } else if (activeItems.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.b9_sheets_music_info_no_trackinfo),
                                 color = RoonColors.TextSecondary,
@@ -5119,33 +5110,81 @@ fun RoonMusicInfoSheet(
 }
 
 @Composable
+private fun MusicInfoLoadingRow() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 32.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.dp,
+            color = RoonColors.RoonGold
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = stringResource(R.string.b9_sheets_music_info_loading),
+            color = RoonColors.TextSecondary,
+            fontSize = 13.sp
+        )
+    }
+}
+
+@Composable
 private fun MusicInfoTextBody(
+    loading: Boolean,
     text: String?,
     emptyText: String
 ) {
-    val cleaned = remember(text) { stripHtmlTags(text.orEmpty()) }
-    Box(
+    // Some biographies are close to 100,000 characters, so only the part on screen is laid out.
+    val blocks = remember(text) { splitTextIntoBlocks(stripHtmlTags(text.orEmpty())) }
+    if (loading) {
+        MusicInfoLoadingRow()
+        return
+    }
+    LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 120.dp, max = 380.dp)
-            .verticalScroll(rememberScrollState())
     ) {
-        if (cleaned.isBlank()) {
-            Text(
-                text = emptyText,
-                color = RoonColors.TextSecondary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
+        if (blocks.isEmpty()) {
+            item {
+                Text(
+                    text = emptyText,
+                    color = RoonColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
         } else {
-            Text(
-                text = cleaned,
-                color = RoonColors.TextPrimary,
-                fontSize = 14.sp,
-                lineHeight = 21.sp
-            )
+            items(blocks) { block ->
+                Text(
+                    text = block,
+                    color = RoonColors.TextPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp
+                )
+            }
         }
     }
+}
+
+/** Splits a long text at line breaks, and a very long line at a space, without losing any words. */
+internal fun splitTextIntoBlocks(text: String, maxChars: Int = 1_500): List<String> {
+    if (text.isBlank()) return emptyList()
+    val blocks = mutableListOf<String>()
+    var rest = text.trim()
+    while (rest.length > maxChars) {
+        val cut = rest.lastIndexOf('\n', maxChars).takeIf { it > 0 }
+            ?: rest.lastIndexOf(' ', maxChars).takeIf { it > 0 }
+            ?: maxChars
+        blocks.add(rest.substring(0, cut))
+        rest = if (rest[cut] == '\n' || rest[cut] == ' ') rest.substring(cut + 1) else rest.substring(cut)
+    }
+    if (rest.isNotEmpty()) blocks.add(rest)
+    return blocks
 }
 
 /**
@@ -5190,6 +5229,8 @@ fun RoonNrkChannelDetailSheet(
         }
         top.distinctBy { it.id.lowercase() }
     }
+    val visibleChannelIds = visibleChannels.map { it.id }
+    LaunchedEffect(visibleChannelIds) { ctrl?.requestNrkEpg(visibleChannelIds) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

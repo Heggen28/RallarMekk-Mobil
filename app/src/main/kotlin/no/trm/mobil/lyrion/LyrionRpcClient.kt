@@ -774,7 +774,7 @@ class LyrionRpcClient(
         val sleepRemainingSec = if (willSleep > 0) {
             willSleep
         } else {
-            (st.optDouble("sleep", 0.0) * 60.0).toInt().coerceAtLeast(0)
+            st.optDouble("sleep", 0.0).toInt().coerceAtLeast(0)
         }
         val syncedMacs = buildList {
             val master = st.optString("sync_master", "").trim().lowercase()
@@ -800,18 +800,20 @@ class LyrionRpcClient(
                 ?: liveCoverFallback
             val sessTitle = sess.optString("title").ifBlank { stTitle }.ifBlank { LyrionRpcStrings.provider.fallbackPlayback() }
             val sessSub = sess.optString("subtitle").ifBlank { stArtist }.ifBlank { stAlbum }
-            val hasLiveSong = src == "nrk_live" &&
-                stTitle.isNotBlank() &&
-                stArtist.isNotBlank() &&
-                !stArtist.equals(sessTitle, ignoreCase = true) &&
-                !stTitle.equals(sessTitle, ignoreCase = true)
+            val hasLiveSong = src == "nrk_live" && isNrkLiveSong(sessTitle, stTitle, stArtist, stAlbum)
             val liveChannelName = if (src == "nrk_live") sessTitle else ""
             val liveProgramTitle = if (src == "nrk_live" && !hasLiveSong) sessSub else ""
             val liveMusicTitle = if (hasLiveSong) stTitle else ""
-            val liveMusicArtist = if (hasLiveSong) stArtist else ""
-            val sessChannelId = sess.optString("channel", "")
+            val liveMusicArtist = if (hasLiveSong && !stArtist.equals(sessTitle, ignoreCase = true)) stArtist else ""
+            // An NRK podcast session has no channel. The series is in the stream address, and its name is the subtitle.
+            val nrkSeriesSlug = if (src == "nrk_prog") {
+                NRK_POD_URL_RE.find(trackUrl)?.groupValues?.get(1).orEmpty()
+            } else {
+                ""
+            }
+            val sessChannelId = sess.optString("channel", "").ifBlank { nrkSeriesSlug }
             val sessPodcastUuid = sess.optString("podcast_uuid", "").trim()
-            val sessPodcastTitle = if (src == "pocket") sessSub else ""
+            val sessPodcastTitle = if (src == "pocket" || src == "nrk_prog") sessSub else ""
             val sessBookId = sess.optString("book_id", "").trim()
             return NowPlayingState(
                 mode = mode,
@@ -820,7 +822,8 @@ class LyrionRpcClient(
                 maxVol = maxVol,
                 title = sessTitle,
                 subtitle = sessSub,
-                artist = sessSub,
+                // For a live song without an artist the subtitle is the song title, which must not be shown as an artist.
+                artist = if (hasLiveSong && liveMusicArtist.isEmpty()) "" else sessSub,
                 album = sess.optString("badge").ifBlank { stAlbum },
                 badge = sess.optString("badge").ifBlank { "RallarMekk" },
                 source = src,
@@ -999,19 +1002,20 @@ class LyrionRpcClient(
         return out
     }
 
-    /** Fetches the exact audiobook that `trm st_play resume:1` will start on [mac], enriched from [cachedBooks] when available. */
+    /**
+     * Fetches the exact audiobook that `trm st_play resume:1` will start on [mac], enriched from [cachedBooks] when available.
+     * Null means that there is nothing to resume. Network and server errors are thrown.
+     */
     fun fetchStorytelResumePreview(
         mac: String,
         cachedBooks: List<StorytelBook> = emptyList()
     ): DirectResumePreview? {
         val cleanMac = mac.trim()
         if (cleanMac.isEmpty()) return null
-        val res = runCatching {
-            call(cleanMac, listOf("trm", "st_resume_info", "mac:$cleanMac"), readTimeoutMs = 6_000)
-        }.getOrNull()
-        val id = res?.optString("id", "")?.trim().orEmpty()
-        val title = res?.optString("title", "")?.trim().orEmpty()
-        val img = LyrionFormatters.normalizeArtworkUrl(res?.optString("image", ""))
+        val res = call(cleanMac, listOf("trm", "st_resume_info", "mac:$cleanMac"), readTimeoutMs = 6_000)
+        val id = res.optString("id", "").trim()
+        val title = res.optString("title", "").trim()
+        val img = LyrionFormatters.normalizeArtworkUrl(res.optString("image", ""))
         val matched = when {
             id.isNotEmpty() -> cachedBooks.firstOrNull { it.id == id }
                 ?: cachedBooks.firstOrNull { title.isNotEmpty() && it.title.equals(title, ignoreCase = true) }
@@ -1129,11 +1133,9 @@ class LyrionRpcClient(
     /**
      * Fetches the exact Pocket Casts episode that `trm pc_play resume:1` will start on [mac].
      * Never borrows another player's account when multiple accounts exist on the server.
+     * Null means that there is nothing to resume. Network and server errors are thrown.
      */
-    fun fetchPocketResumePreview(
-        mac: String,
-        cachedEpisodes: List<PocketEpisode> = emptyList()
-    ): DirectResumePreview? {
+    fun fetchPocketResumePreview(mac: String): DirectResumePreview? {
         val cleanMac = mac.trim()
         if (cleanMac.isEmpty()) return null
         if (!fetchPocketRightsAllowed(cleanMac)) return null
@@ -1143,15 +1145,20 @@ class LyrionRpcClient(
         }
         val cmd = mutableListOf<Any>("trm", "pc_resume_info")
         if (acc.isNotEmpty()) cmd.add("acc:$acc")
-        val res = runCatching { call(cleanMac, cmd, readTimeoutMs = 6_000) }.getOrNull() ?: return null
+        val res = call(cleanMac, cmd, readTimeoutMs = 8_000)
         val epTitle = res.optString("title", "").trim()
         val podTitle = res.optString("podcast_title", "").trim()
         val img = LyrionFormatters.normalizeArtworkUrl(res.optString("image", ""))
         if (epTitle.isEmpty() && podTitle.isEmpty()) return null
-        val matched = if (epTitle.isNotEmpty()) {
-            cachedEpisodes.firstOrNull { it.title.equals(epTitle, ignoreCase = true) }
-        } else {
+        // The server resumes the first Up Next episode, and otherwise the latest one in progress.
+        val matched = if (epTitle.isEmpty()) {
             null
+        } else {
+            sequenceOf("up_next" to 1, "in_progress" to 12).firstNotNullOfOrNull { (tab, limit) ->
+                runCatching { fetchPocketListPage(cleanMac, tab, offset = 0, limit = limit).items }
+                    .getOrNull().orEmpty()
+                    .firstOrNull { it.title.equals(epTitle, ignoreCase = true) }
+            }
         }
         val primary = epTitle.ifBlank { podTitle }
         val secondary = podTitle.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) }.orEmpty()
@@ -1161,7 +1168,8 @@ class LyrionRpcClient(
             subtitle = secondary,
             imagePath = img ?: matched?.imagePath,
             posSec = matched?.posSec ?: 0,
-            durationSec = matched?.durationSec ?: 0
+            durationSec = matched?.durationSec ?: 0,
+            episode = matched
         )
     }
 
@@ -2896,7 +2904,8 @@ class LyrionRpcClient(
             val id = o.opt("id")?.toString()?.trim().orEmpty()
             if (id.isEmpty()) continue
             if (t == "search") {
-                searchNodeIdByCmd[cacheKey] = id
+                // With an empty history this node turns into a folder after the first search, so it is not remembered.
+                if (!hasSearchHistoryMenu(cleanCmd)) searchNodeIdByCmd[cacheKey] = id
                 return id
             }
             if (folderCandidateId == null &&
@@ -2905,7 +2914,7 @@ class LyrionRpcClient(
                 if (o.optInt("hasitems", 0) == 1) {
                     folderCandidateId = id
                 } else {
-                    searchNodeIdByCmd[cacheKey] = id
+                    if (!hasSearchHistoryMenu(cleanCmd)) searchNodeIdByCmd[cacheKey] = id
                     return id
                 }
             }
@@ -2933,6 +2942,33 @@ class LyrionRpcClient(
     }
 
     /**
+     * Searches from the top level of an app. Spotify and YouTube Music have only a search field as item "0" until
+     * something is searched for. After that, "0" is a folder with the history, and the search field is "0.0". The ids
+     * in the first answer then no longer lead to the results, so they are moved to the new place.
+     */
+    private fun searchApp(cmd: String, playerId: String, query: String, limit: Int): List<BrowserItem> {
+        fun searchFrom(nodeId: String?): List<BrowserItem> {
+            val args = mutableListOf<Any>(cmd, "items", 0, limit, "want_url:1")
+            if (!nodeId.isNullOrEmpty()) args.add("item_id:$nodeId")
+            args.add("search:$query")
+            return parseXmlLoop(call(playerId, args, readTimeoutMs = 15_000))
+        }
+
+        val nodeId = findSearchNodeId(cmd = cmd, playerId = playerId)
+        val found = searchFrom(nodeId)
+        if (nodeId.isNullOrEmpty() || !hasSearchHistoryMenu(cmd)) return found
+        if (nodeId.contains('.')) {
+            if (found.isNotEmpty()) return found
+            // The history may have been cleared since the place was remembered.
+            searchNodeIdByCmd.remove("${cmd.trim()}|${playerId.trim().lowercase()}")
+            val freshId = findSearchNodeId(cmd = cmd, playerId = playerId)
+            return if (freshId.isNullOrEmpty() || freshId == nodeId) found else searchFrom(freshId)
+        }
+        val movedTo = findSearchNodeId(cmd = cmd, playerId = playerId)
+        return if (movedTo.isNullOrEmpty()) found else moveSearchResultIds(found, nodeId, movedTo)
+    }
+
+    /**
      * Searches a streaming service OPML tree and drills into the requested category bucket
      * ("artist", "album", or "track") when the plugin returns top-level category buckets.
      */
@@ -2945,14 +2981,12 @@ class LyrionRpcClient(
         val cleanCmd = cmd.trim()
         val cleanQuery = query.trim()
         if (cleanCmd.isEmpty() || cleanQuery.isEmpty()) return emptyList()
-        val searchNodeId = findSearchNodeId(cmd = cleanCmd, playerId = playerId)
-        val args = mutableListOf<Any>(cleanCmd, "items", 0, 40, "want_url:1")
-        if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
-        args.add("search:$cleanQuery")
-        val raw = parseXmlLoop(call(playerId, args, readTimeoutMs = 15_000))
-        if (raw.isNotEmpty() && raw.size <= 8 && raw.none { it.isAudio } && raw.all { it.hasItems }) {
-            val wanted = categoryKind.trim().lowercase()
-            val bucket = raw.firstOrNull { b ->
+        val raw = searchApp(cleanCmd, playerId, cleanQuery, limit = 40)
+        val wanted = categoryKind.trim().lowercase()
+        val namedBucket = findNamedCategory(raw, wanted)
+        val onlyBuckets = raw.isNotEmpty() && raw.size <= 8 && raw.none { it.isAudio } && raw.all { it.hasItems }
+        if (namedBucket != null || onlyBuckets) {
+            val bucket = namedBucket ?: raw.firstOrNull { b ->
                 val n = b.name.trim().lowercase()
                 when (wanted) {
                     "artist" -> n.contains("artist")
@@ -2996,11 +3030,12 @@ class LyrionRpcClient(
     }
 
     /**
-     * Fetches biography, album review, lyrics (via Lyrion's built-in `musicartistinfo` plugin)
-     * and interactive `trackinfo items` for the given track. Always passes a valid player MAC
-     * in `params[0]`.
+     * Fetches one [part] of the music information: biography, album review or lyrics (via Lyrion's built-in
+     * `musicartistinfo` plugin) or `trackinfo items`. Only that part is set in the result. Each call can take up
+     * to 10 seconds, so the caller loads the parts side by side. Always passes a valid player MAC in `params[0]`.
      */
-    fun fetchMusicInfoBundle(
+    fun fetchMusicInfoPart(
+        part: MusicInfoPart,
         playerId: String,
         artist: String,
         album: String,
@@ -3008,72 +3043,48 @@ class LyrionRpcClient(
         trackId: String,
         playlistIndex: Int?
     ): MusicInfoBundle {
-        val effectiveMac = playerId.trim().ifBlank {
+        val empty = MusicInfoBundle()
+        val mac = playerId.trim().ifBlank {
             runCatching { fetchPlayers().firstOrNull { it.connected }?.id }.getOrNull().orEmpty()
         }
+        if (mac.isEmpty()) return empty
         val cleanArtist = artist.trim()
         val cleanAlbum = album.trim()
         val cleanTrack = track.trim()
-        val cleanTrackId = trackId.trim()
 
-        val biography = if (cleanArtist.isNotEmpty() && effectiveMac.isNotEmpty()) {
-            runCatching {
-                val res = call(effectiveMac, listOf("musicartistinfo", "biography", "artist:$cleanArtist"), readTimeoutMs = 10_000)
-                extractMusicArtistInfoText(res, "biography")
-            }.getOrNull()
-        } else {
-            null
-        }
+        fun infoText(command: String, vararg params: String): String? = runCatching {
+            extractMusicArtistInfoText(
+                call(mac, listOf("musicartistinfo", command) + params, readTimeoutMs = 10_000),
+                command
+            )
+        }.getOrNull()
 
-        val albumReview = if (cleanArtist.isNotEmpty() && cleanAlbum.isNotEmpty() && effectiveMac.isNotEmpty()) {
-            runCatching {
-                val res = call(
-                    effectiveMac,
-                    listOf("musicartistinfo", "albumreview", "artist:$cleanArtist", "album:$cleanAlbum"),
-                    readTimeoutMs = 10_000
-                )
-                extractMusicArtistInfoText(res, "albumreview")
-            }.getOrNull()
-        } else {
-            null
-        }
-
-        val lyrics = if (cleanArtist.isNotEmpty() && cleanTrack.isNotEmpty() && effectiveMac.isNotEmpty()) {
-            runCatching {
-                val res = call(
-                    effectiveMac,
-                    listOf("musicartistinfo", "lyrics", "artist:$cleanArtist", "title:$cleanTrack"),
-                    readTimeoutMs = 10_000
-                )
-                extractMusicArtistInfoText(res, "lyrics")
-            }.getOrNull()
-        } else {
-            null
-        }
-
-        val trackInfoItems = if (effectiveMac.isNotEmpty() && (cleanTrackId.isNotEmpty() || (playlistIndex != null && playlistIndex >= 0))) {
-            runCatching {
-                val args = mutableListOf<Any>("trackinfo", "items", 0, 50, "want_url:1")
-                if (cleanTrackId.toLongOrNull()?.let { it > 0L } == true) {
-                    args.add("track_id:$cleanTrackId")
-                } else if (playlistIndex != null && playlistIndex >= 0) {
-                    args.add("playlist_index:$playlistIndex")
+        return when (part) {
+            MusicInfoPart.BIOGRAPHY -> if (cleanArtist.isEmpty()) empty else {
+                empty.copy(biography = infoText("biography", "artist:$cleanArtist"))
+            }
+            MusicInfoPart.ALBUM_REVIEW -> if (cleanArtist.isEmpty() || cleanAlbum.isEmpty()) empty else {
+                empty.copy(albumReview = infoText("albumreview", "artist:$cleanArtist", "album:$cleanAlbum"))
+            }
+            MusicInfoPart.LYRICS -> if (cleanArtist.isEmpty() || cleanTrack.isEmpty()) empty else {
+                empty.copy(lyrics = infoText("lyrics", "artist:$cleanArtist", "title:$cleanTrack"))
+            }
+            MusicInfoPart.TRACK_INFO -> {
+                val cleanTrackId = trackId.trim()
+                val target = when {
+                    cleanTrackId.toLongOrNull()?.let { it > 0L } == true -> "track_id:$cleanTrackId"
+                    playlistIndex != null && playlistIndex >= 0 -> "playlist_index:$playlistIndex"
+                    else -> return empty
                 }
-                parseXmlLoop(call(effectiveMac, args, readTimeoutMs = 8_000))
-            }.getOrElse { emptyList() }
-        } else {
-            emptyList()
+                empty.copy(
+                    trackInfoItems = runCatching {
+                        parseXmlLoop(
+                            call(mac, listOf("trackinfo", "items", 0, 50, "want_url:1", target), readTimeoutMs = 8_000)
+                        )
+                    }.getOrElse { emptyList() }
+                )
+            }
         }
-
-        return MusicInfoBundle(
-            artistName = cleanArtist,
-            albumTitle = cleanAlbum,
-            trackTitle = cleanTrack,
-            biography = biography,
-            albumReview = albumReview,
-            lyrics = lyrics,
-            trackInfoItems = trackInfoItems
-        )
     }
 
     /** Drills into a submenu node returned by Lyrion's `trackinfo items`. */
@@ -3127,76 +3138,36 @@ class LyrionRpcClient(
         return cleaned.ifEmpty { null }
     }
 
-    /**
-     * Enriches a list of NRK channels with live EPG metadata from NRK's public PSAPI (`/epg/{ids}?date=yyyy-MM-dd`).
-     * Fetches up to 15 unique canonical channel IDs per HTTP call.
-     */
-    fun fetchNrkChannelsWithEpg(baseChannels: List<NrkChannel>): List<NrkChannel> {
-        if (baseChannels.isEmpty()) return baseChannels
-        val canonicalIds = baseChannels
-            .map { canonicalNrkEpgChannelId(it.id) }
-            .filter { it.isNotEmpty() }
-            .distinct()
-        if (canonicalIds.isEmpty()) return baseChannels
-        val nowMs = System.currentTimeMillis()
-        val today = formatNrkEpgDate(nowMs)
-        val epgById = LinkedHashMap<String, NrkChannelLiveEpg>()
-        for (chunk in canonicalIds.chunked(15)) {
-            val pathIds = chunk.joinToString(",") { id ->
-                URLEncoder.encode(id, StandardCharsets.UTF_8.name())
-            }
-            val body = runCatching {
-                fetchPublicJsonGet("https://psapi.nrk.no/epg/$pathIds?date=$today")
-            }.getOrNull() ?: continue
-            epgById.putAll(parseNrkEpgJson(body, nowMs))
-        }
-        if (epgById.isEmpty()) return baseChannels
-        return baseChannels.map { ch ->
-            val match = lookupNrkChannelLiveEpg(epgById, ch.id)
-            if (match != null) {
-                ch.copy(
-                    currentProgram = match.currentProgram.ifBlank { ch.currentProgram },
-                    nextProgram = match.nextProgram.ifBlank { ch.nextProgram },
-                    currentTimeRange = match.currentTimeRange.ifBlank { ch.currentTimeRange },
-                    programProgress = if (match.currentProgram.isNotBlank()) match.programProgress else ch.programProgress
-                )
-            } else {
-                ch
-            }
-        }
+    /** Downloads missing NRK day schedules for [channelIds]. Channels unknown to NRK do not affect the others. */
+    fun loadNrkEpg(channelIds: Collection<String>) {
+        nrkEpgStore.load(channelIds, System.currentTimeMillis())
     }
 
-    /** Fetches today's EPG schedule for a single NRK radio channel from NRK's public PSAPI (`/epg/{canonicalId}?date=yyyy-MM-dd`). */
+    /** True when [loadNrkEpg] would not use the network for this channel now. */
+    fun isNrkEpgSettled(channelId: String): Boolean =
+        nrkEpgStore.isSettled(channelId, System.currentTimeMillis())
+
+    /** The programme on air [lagSec] seconds ago from the downloaded schedule, or null when it is not known. */
+    fun nrkLiveEpg(channelId: String, lagSec: Int = 0): NrkChannelLiveEpg? =
+        nrkEpgStore.liveAt(channelId, System.currentTimeMillis() - lagSec.coerceAtLeast(0) * 1000L)
+
+    /** Fills "now", "next" and progress from the downloaded schedules without using the network. */
+    fun withCachedNrkEpg(channels: List<NrkChannel>): List<NrkChannel> =
+        channels.map { ch ->
+            val live = nrkLiveEpg(ch.id)
+            ch.copy(
+                currentProgram = live?.currentProgram.orEmpty(),
+                nextProgram = live?.nextProgram.orEmpty(),
+                currentTimeRange = live?.currentTimeRange.orEmpty(),
+                programProgress = live?.programProgress ?: 0f
+            )
+        }
+
+    /** Today's EPG schedule for a single NRK radio channel from NRK's public PSAPI. */
     fun fetchNrkChannelSchedule(channelId: String): List<NrkEpgEntry> {
-        val canonicalId = canonicalNrkEpgChannelId(channelId)
-        if (canonicalId.isEmpty()) return emptyList()
-        val encoded = URLEncoder.encode(canonicalId, StandardCharsets.UTF_8.name())
         val nowMs = System.currentTimeMillis()
-        val today = formatNrkEpgDate(nowMs)
-        val epgBody = runCatching {
-            fetchPublicJsonGet("https://psapi.nrk.no/epg/$encoded?date=$today")
-        }.getOrNull()
-        if (!epgBody.isNullOrBlank()) {
-            return parseNrkEpgScheduleJson(epgBody, nowMs)
-        }
-        return emptyList()
-    }
-
-    private fun fetchPublicJsonGet(urlStr: String, connectTimeoutMs: Int = 3_000, readTimeoutMs: Int = 4_000): String? {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "RallarMekk-Mobil")
-        }
-        return try {
-            val code = conn.responseCode
-            if (code !in 200..299) return null
-            conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+        nrkEpgStore.load(listOf(channelId), nowMs)
+        return nrkEpgStore.scheduleFor(channelId, nowMs)
     }
 
     /** Sets a Lyrion sleep timer in seconds (0 cancels any active timer). */
@@ -3214,23 +3185,44 @@ class LyrionRpcClient(
         call(playerId, listOf("playlist", "repeat", mode.coerceIn(0, 2)))
     }
 
-    /** Checks whether a media URL is already saved in Lyrion favourites. */
-    fun isFavorite(playerId: String, url: String): Boolean {
+    /** Whether a media URL is saved in Lyrion favourites. Null when the server did not answer. */
+    fun favoriteState(playerId: String, url: String): Boolean? {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return false
-        val res = runCatching { call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000) }.getOrNull()
-            ?: return false
-        return res.optInt("exists", 0) == 1
+        return runCatching {
+            call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000)
+        }.getOrNull()?.takeIf { it.has("exists") }?.let { it.optInt("exists", 0) == 1 }
+    }
+
+    /** The favourite (or Pocket Casts star) state of what [snap] shows. Null when it could not be read. */
+    fun fetchSnapshotFavoriteState(playerId: String, snap: NowPlayingState): Boolean? {
+        if (snap.source != "pocket") return favoriteState(playerId, snap.trackUrl)
+        val epUuid = snap.pocketEpisodeUuid.trim()
+        if (epUuid.isEmpty()) return null
+        return runCatching {
+            fetchPocketEpisodeDetails(playerId, resolveSnapshotPodcastUuid(playerId, snap), epUuid).starred
+        }.getOrNull()
+    }
+
+    private fun resolveSnapshotPodcastUuid(playerId: String, snap: NowPlayingState): String {
+        snap.podcastUuid.trim().takeIf { it.isNotEmpty() }?.let { return it }
+        val podTitle = snap.podcastTitle.ifBlank { snap.subtitle }.trim()
+        if (podTitle.isEmpty()) return ""
+        val subs = runCatching { fetchPocketSubscriptions(playerId) }.getOrNull().orEmpty()
+        val matched = subs.firstOrNull { it.title.trim().equals(podTitle, ignoreCase = true) }
+            ?: subs.firstOrNull { it.title.contains(podTitle, ignoreCase = true) }
+        return matched?.uuid?.trim().orEmpty()
     }
 
     /** Adds or removes a URL in Lyrion favourites, returning the new favourite state. */
     fun toggleFavorite(playerId: String, url: String, title: String, currentlyFavorite: Boolean): Boolean {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return currentlyFavorite
-        val existsRes = runCatching { call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000) }.getOrNull()
-        val exists = existsRes?.optInt("exists", 0) == 1
-        val existingId = existsRes?.optString("index", "")?.trim().orEmpty()
-            .ifBlank { existsRes?.optString("id", "")?.trim().orEmpty() }
+        // A failed lookup is thrown: guessing here could add a duplicate or report a removal that did not happen.
+        val existsRes = call(playerId, listOf("favorites", "exists", cleanUrl), readTimeoutMs = 4_000)
+        val exists = existsRes.optInt("exists", 0) == 1
+        val existingId = existsRes.optString("index", "").trim()
+            .ifBlank { existsRes.optString("id", "").trim() }
         return if (currentlyFavorite) {
             if (exists) {
                 if (existingId.isNotEmpty()) {
@@ -3252,51 +3244,39 @@ class LyrionRpcClient(
     }
 
     /**
-     * Toggles the favourite/starred state of [snap] from a MediaSession action (Android Auto / lockscreen):
-     * - Pocket Casts episodes use `trm pc_ep_state` ([setPocketEpisodeState]) with resolved `podcastUuid`
-     *   and authoritative current `starred` state from `trm pc_episode_info` (never Lyrion `favorites`).
-     * - All other sources query Lyrion `favorites exists` and delegate to [toggleFavorite] (reading `"index"`, fallback `"id"`).
+     * Changes the favourite/starred state of [snap] from a MediaSession action (Android Auto / lockscreen).
+     * The press follows the heart that was shown: an empty heart always adds and only a filled heart removes.
+     * - Pocket Casts episodes use `trm pc_ep_state` ([setPocketEpisodeState]), never Lyrion `favorites`.
+     * - All other sources use [toggleFavorite].
      */
     fun toggleSnapshotFavoriteOnServer(playerId: String, snap: NowPlayingState): Boolean {
+        val wanted = !snap.isFavorite
         if (snap.source == "pocket") {
             val epUuid = snap.pocketEpisodeUuid.trim()
             if (epUuid.isEmpty()) return snap.isFavorite
-            var podUuid = snap.podcastUuid.trim()
-            if (podUuid.isEmpty()) {
-                val podTitle = snap.podcastTitle.ifBlank { snap.subtitle }.trim()
-                if (podTitle.isNotEmpty()) {
-                    val subs = runCatching { fetchPocketSubscriptions(playerId) }.getOrNull().orEmpty()
-                    val matched = subs.firstOrNull { it.title.trim().equals(podTitle, ignoreCase = true) }
-                        ?: subs.firstOrNull { it.title.contains(podTitle, ignoreCase = true) }
-                    podUuid = matched?.uuid?.trim().orEmpty()
-                }
+            val podUuid = resolveSnapshotPodcastUuid(playerId, snap).ifBlank {
+                runCatching { fetchPocketEpisodeDetails(playerId, "", epUuid).podcastUuid.trim() }.getOrDefault("")
             }
-            val details = runCatching {
-                fetchPocketEpisodeDetails(mac = playerId, podcastUuid = podUuid, episodeUuid = epUuid)
-            }.getOrNull()
-            val effectivePodUuid = podUuid.ifBlank { details?.podcastUuid?.trim().orEmpty() }
-            val currentStarred = details?.starred ?: snap.isFavorite
             val res = setPocketEpisodeState(
                 mac = playerId,
-                podcastUuid = effectivePodUuid,
+                podcastUuid = podUuid,
                 episodeUuid = epUuid,
-                starred = !currentStarred,
+                starred = wanted,
                 durationSec = snap.durationSec
             )
-            val newStarred = if (res.ok) res.starred else currentStarred
+            val newStarred = if (res.ok) res.starred else snap.isFavorite
             latestMediaSessionFavoriteStamp = MediaSessionFavoriteStamp(
                 seq = mediaSessionFavoriteSeq.incrementAndGet(),
                 isPocket = true,
                 key = epUuid,
                 isFavorite = newStarred,
-                podcastUuid = res.podcastUuid.ifBlank { effectivePodUuid }
+                podcastUuid = res.podcastUuid.ifBlank { podUuid }
             )
             return newStarred
         }
 
         val cleanUrl = snap.trackUrl.trim()
         if (cleanUrl.isEmpty()) return snap.isFavorite
-        val existsNow = isFavorite(playerId, cleanUrl)
         val cleanTitle = snap.title
             .takeUnless { NowPlayingState.isIdleTitle(it) }
             ?.trim()
@@ -3306,7 +3286,7 @@ class LyrionRpcClient(
             playerId = playerId,
             url = cleanUrl,
             title = cleanTitle,
-            currentlyFavorite = existsNow
+            currentlyFavorite = snap.isFavorite
         )
         latestMediaSessionFavoriteStamp = MediaSessionFavoriteStamp(
             seq = mediaSessionFavoriteSeq.incrementAndGet(),
@@ -3381,11 +3361,7 @@ class LyrionRpcClient(
         search: String? = null
     ): List<BrowserItem> {
         if (!search.isNullOrBlank() && itemId.isNullOrBlank()) {
-            val searchNodeId = findSearchNodeId(cmd = cmd, playerId = mac)
-            val args = mutableListOf<Any>(cmd, "items", 0, 60, "want_url:1")
-            if (!searchNodeId.isNullOrEmpty()) args.add("item_id:$searchNodeId")
-            args.add("search:$search")
-            val rawItems = parseXmlLoop(call(mac, args, readTimeoutMs = 15_000))
+            val rawItems = searchApp(cmd, mac, search, limit = 60)
             if (rawItems.isNotEmpty() && rawItems.size <= 6 && rawItems.none { it.isAudio } && rawItems.all { it.hasItems }) {
                 return flattenSearchCategoryBuckets(mac, cmd, rawItems)
             }
@@ -3998,7 +3974,7 @@ class LyrionRpcClient(
         }
 
         private val EXCLUDED_TRM_APP_CMDS = setOf("trmnrkradio", "trmstorytel", "trmpocketcasts")
-        private val NRK_POD_URL_RE = Regex("""https?://[^/]*nrk\.no/.*/fil/([^/]+)/""", RegexOption.IGNORE_CASE)
+        private val NRK_POD_URL_RE = Regex("""https?://[^/]*nrk\.no/(?:.*/)?fil/([^/]+)/""", RegexOption.IGNORE_CASE)
         private val ISO_HHMM_RE = Regex("""T(\d{2}:\d{2})""")
         private val MS_JSON_DATE_RE = Regex("""/Date\((-?\d+)([+-]\d{4})?\)/""")
         private val ISO_DURATION_RE = Regex(
@@ -4009,31 +3985,75 @@ class LyrionRpcClient(
         private val HH_MM_FMT: java.time.format.DateTimeFormatter =
             java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT)
 
+        /**
+         * Whether NRK live radio plays a song now. The plugin puts the channel name in the album field for a song, and
+         * also in the artist field when the song has no artist. A programme has the channel as artist, but not as album.
+         */
+        internal fun isNrkLiveSong(channelName: String, title: String, artist: String, album: String): Boolean {
+            if (title.isBlank() || artist.isBlank() || title.equals(channelName, ignoreCase = true)) return false
+            return !artist.equals(channelName, ignoreCase = true) || album.equals(channelName, ignoreCase = true)
+        }
+
+        /** Apps where item "0" is a search field first, and a folder with the history after the first search. */
+        private fun hasSearchHistoryMenu(cmd: String): Boolean =
+            cmd.trim().lowercase(java.util.Locale.ROOT) in setOf("spotty", "youtubemusic", "ytmusic")
+
+        /** Result ids look like `0_query.3`. When the search field moves from `0` to `0.0`, they become `0.0_query.3`. */
+        internal fun moveSearchResultIds(items: List<BrowserItem>, fromId: String, toId: String): List<BrowserItem> {
+            if (fromId == toId) return items
+            return items.map { item ->
+                if (item.id.startsWith("${fromId}_")) item.copy(id = toId + item.id.removePrefix(fromId)) else item
+            }
+        }
+
+        /** Spotify mixes categories and tracks in one answer, so the category is found by its exact name. */
+        internal fun findNamedCategory(items: List<BrowserItem>, kind: String): BrowserItem? {
+            val names = when (kind) {
+                "artist" -> setOf("artists", "artist", "artister")
+                "album" -> setOf("albums", "album", "albumer")
+                "track" -> setOf("tracks", "songs", "sanger", "låter", "spor")
+                else -> return null
+            }
+            return items.firstOrNull { item ->
+                item.hasItems && !item.isAudio && item.id.isNotBlank() &&
+                    item.name.trim().lowercase(java.util.Locale.ROOT) in names
+            }
+        }
+
         /** Maps Lyrion NRK channel slugs to NRK PSAPI `/epg/{id}` canonical channel IDs. */
         fun canonicalNrkEpgChannelId(channelId: String): String {
             val clean = channelId.trim().lowercase(java.util.Locale.ROOT)
             if (clean.isEmpty()) return ""
             return when {
-                clean.startsWith("p1_") -> "p1"
-                clean == "radio_super" -> "super"
+                clean == "p1_vestfold_telemark" -> "p1_vestfold"
+                clean == "p1_ostlandssendingen" -> "p1"
+                clean == "super" -> "radio_super"
                 clean == "folk" -> "folkemusikk"
                 else -> clean
             }
         }
 
-        internal fun lookupNrkChannelLiveEpg(
-            epgById: Map<String, NrkChannelLiveEpg>,
-            rawChannelId: String
-        ): NrkChannelLiveEpg? {
-            val key = rawChannelId.trim().lowercase(java.util.Locale.ROOT)
-            if (key.isEmpty()) return null
-            epgById[key]?.let { return it }
-            val canonical = canonicalNrkEpgChannelId(key)
-            epgById[canonical]?.let { return it }
-            return when (key) {
-                "folkemusikk" -> epgById["folk"]
-                "super" -> epgById["radio_super"]
-                else -> null
+        /** Shared by the app UI and Android Auto, so that one download serves both. */
+        private val nrkEpgStore = NrkEpgStore { url -> publicHttpGet(url) }
+
+        private fun publicHttpGet(urlStr: String): PublicHttpResponse {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3_000
+                readTimeout = 6_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "RallarMekk-Mobil")
+            }
+            return try {
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                } else {
+                    ""
+                }
+                PublicHttpResponse(code, body)
+            } finally {
+                conn.disconnect()
             }
         }
 
@@ -4235,6 +4255,85 @@ class LyrionRpcClient(
             return materializeNrkEntries(raw, nowEpochMs)
         }
 
+        /** Picks the current and next programme for [nowEpochMs] from one channel's day schedule. */
+        internal fun buildNrkLiveEpg(
+            id: String,
+            entries: List<NrkEpgEntry>,
+            nowEpochMs: Long
+        ): NrkChannelLiveEpg {
+            val hasAnyTimestamps = entries.any { it.startEpochMs > 0L }
+            val curIdx = if (hasAnyTimestamps) {
+                val activeIdx = entries.indexOfLast {
+                    it.startEpochMs > 0L && it.endEpochMs > it.startEpochMs &&
+                        nowEpochMs in it.startEpochMs until it.endEpochMs
+                }
+                if (activeIdx >= 0) {
+                    activeIdx
+                } else {
+                    entries.indexOfLast {
+                        it.startEpochMs in 1..nowEpochMs && it.endEpochMs <= 0L
+                    }
+                }
+            } else {
+                0
+            }
+
+            val curEntry = entries.getOrNull(curIdx)
+            val nextEntry = when {
+                curEntry != null -> entries.subList(curIdx + 1, entries.size).firstOrNull {
+                    !hasAnyTimestamps || it.startEpochMs >= curEntry.endEpochMs || it.startEpochMs > curEntry.startEpochMs
+                } ?: entries.getOrNull(curIdx + 1)
+                hasAnyTimestamps -> entries.firstOrNull { it.startEpochMs > nowEpochMs }
+                else -> entries.getOrNull(1)
+            }
+
+            val timeRange = if (curEntry != null) {
+                if (curEntry.startLabel.isNotEmpty() && curEntry.endLabel.isNotEmpty()) {
+                    "${curEntry.startLabel}–${curEntry.endLabel}"
+                } else {
+                    curEntry.startLabel
+                }
+            } else {
+                ""
+            }
+            val progress = if (curEntry != null &&
+                curEntry.startEpochMs > 0L &&
+                curEntry.endEpochMs > curEntry.startEpochMs
+            ) {
+                ((nowEpochMs - curEntry.startEpochMs).toFloat() /
+                    (curEntry.endEpochMs - curEntry.startEpochMs).toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            return NrkChannelLiveEpg(
+                channelId = id,
+                currentProgram = curEntry?.title.orEmpty(),
+                nextProgram = nextEntry?.title.orEmpty(),
+                currentTimeRange = timeRange,
+                currentDescription = curEntry?.description.orEmpty(),
+                programProgress = progress
+            )
+        }
+
+        /** Day schedules keyed by NRK channel id. NRK returns the channels in another order than requested. */
+        internal fun parseNrkEpgDays(jsonBody: String, nowEpochMs: Long): Map<String, List<NrkEpgEntry>> {
+            val out = LinkedHashMap<String, List<NrkEpgEntry>>()
+            runCatching {
+                val arr = JSONArray(jsonBody.trim())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optJSONObject("channel")?.optString("id").orEmpty()
+                        .ifBlank { obj.optString("id") }
+                        .trim()
+                        .lowercase(java.util.Locale.ROOT)
+                    val entries = obj.optJSONArray("entries") ?: continue
+                    if (id.isNotEmpty()) out[id] = parseNrkEntriesArray(entries, nowEpochMs)
+                }
+            }
+            return out
+        }
+
         /**
          * Pure JVM-testable parser for NRK PSAPI `/epg/{ids}` JSON arrays (and legacy object formats).
          * Returns a map keyed by lowercase channel id -> [NrkChannelLiveEpg].
@@ -4262,59 +4361,7 @@ class LyrionRpcClient(
                 if (entriesArr != null && entriesArr.length() > 0) {
                     val entries = parseNrkEntriesArray(entriesArr, nowEpochMs)
                     if (entries.isEmpty()) return
-                    val hasAnyTimestamps = entries.any { it.startEpochMs > 0L }
-                    val curIdx = if (hasAnyTimestamps) {
-                        val activeIdx = entries.indexOfLast {
-                            it.startEpochMs > 0L && it.endEpochMs > it.startEpochMs &&
-                                nowEpochMs in it.startEpochMs until it.endEpochMs
-                        }
-                        if (activeIdx >= 0) {
-                            activeIdx
-                        } else {
-                            entries.indexOfLast {
-                                it.startEpochMs in 1..nowEpochMs && it.endEpochMs <= 0L
-                            }
-                        }
-                    } else {
-                        0
-                    }
-
-                    val curEntry = entries.getOrNull(curIdx)
-                    val nextEntry = when {
-                        curEntry != null -> entries.subList(curIdx + 1, entries.size).firstOrNull {
-                            !hasAnyTimestamps || it.startEpochMs >= curEntry.endEpochMs || it.startEpochMs > curEntry.startEpochMs
-                        } ?: entries.getOrNull(curIdx + 1)
-                        hasAnyTimestamps -> entries.firstOrNull { it.startEpochMs > nowEpochMs }
-                        else -> entries.getOrNull(1)
-                    }
-
-                    val timeRange = if (curEntry != null) {
-                        if (curEntry.startLabel.isNotEmpty() && curEntry.endLabel.isNotEmpty()) {
-                            "${curEntry.startLabel}–${curEntry.endLabel}"
-                        } else {
-                            curEntry.startLabel
-                        }
-                    } else {
-                        ""
-                    }
-                    val progress = if (curEntry != null &&
-                        curEntry.startEpochMs > 0L &&
-                        curEntry.endEpochMs > curEntry.startEpochMs
-                    ) {
-                        ((nowEpochMs - curEntry.startEpochMs).toFloat() /
-                            (curEntry.endEpochMs - curEntry.startEpochMs).toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-
-                    out[id] = NrkChannelLiveEpg(
-                        channelId = id,
-                        currentProgram = curEntry?.title.orEmpty(),
-                        nextProgram = nextEntry?.title.orEmpty(),
-                        currentTimeRange = timeRange,
-                        currentDescription = curEntry?.description.orEmpty(),
-                        programProgress = progress
-                    )
+                    out[id] = buildNrkLiveEpg(id, entries, nowEpochMs)
                     return
                 }
 

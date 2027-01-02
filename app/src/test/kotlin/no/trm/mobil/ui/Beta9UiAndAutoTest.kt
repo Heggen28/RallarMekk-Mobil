@@ -320,7 +320,7 @@ class Beta9UiAndAutoTest {
 
         // Canonical NRK EPG channel mapping and Android Auto tile slug resolution
         assertEquals("p1", LyrionRpcClient.canonicalNrkEpgChannelId("p1_ostlandssendingen"))
-        assertEquals("super", LyrionRpcClient.canonicalNrkEpgChannelId("radio_super"))
+        assertEquals("radio_super", LyrionRpcClient.canonicalNrkEpgChannelId("radio_super"))
         assertEquals("folkemusikk", LyrionRpcClient.canonicalNrkEpgChannelId("folk"))
         assertEquals("nrk_p2", AutoTileArtworkGenerator.slugForNrkChannel("p2"))
         assertEquals("nrk_alltid_nyheter", AutoTileArtworkGenerator.slugForNrkChannel("alltid_nyheter"))
