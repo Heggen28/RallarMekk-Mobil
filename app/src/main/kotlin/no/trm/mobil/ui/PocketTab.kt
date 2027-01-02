@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -521,13 +522,14 @@ private fun PocketTabBody(
             } else {
                 ui.pocketSubscriptions
             }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            PocketPodcastGrid(
+                podcasts = displayPodcasts,
+                savedOrder = ui.pocketPodcastOrder,
+                onOpen = { controller.openPocketSubscription(it) },
+                onSaveOrder = { controller.savePocketPodcastOrder(it) }
             ) {
                 if (canFolders) {
-                    item(key = "folders_action_row") {
+                    item(key = "folders_action_row", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End,
@@ -559,45 +561,16 @@ private fun PocketTabBody(
                         }
                     }
                     if (ui.pocketFolders.isNotEmpty()) {
-                        items(ui.pocketFolders, key = { "folder_${it.uuid}" }) { folder ->
+                        items(
+                            items = ui.pocketFolders,
+                            key = { "folder_${it.uuid}" },
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) { folder ->
                             PocketFolderRow(
                                 folder = folder,
                                 onClick = { controller.openPocketFolder(folder) }
                             )
                         }
-                    }
-                }
-                items(displayPodcasts.chunked(3)) { trio ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        for (sub in trio) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { controller.openPocketSubscription(sub) }
-                            ) {
-                                LyrionArtwork(
-                                    imagePath = sub.imagePath,
-                                    fallbackText = sub.title,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f),
-                                    cornerRadiusDp = 8
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = sub.title,
-                                    color = RoonColors.TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }

@@ -212,6 +212,8 @@ data class RoonUiState(
     val pocketHasPlus: Boolean = false,
     val pocketFolders: List<PocketFolder> = emptyList(),
     val pocketRootPodcasts: List<PocketSubscription> = emptyList(),
+    /** Podcast uuids in the order the person has dragged the tiles to. Empty until the first drag. */
+    val pocketPodcastOrder: List<String> = emptyList(),
     val pocketActiveFolder: PocketFolderDetail? = null,
     val pocketFolderLoading: Boolean = false,
     val pocketFolderError: String? = null,
@@ -4499,6 +4501,7 @@ class RoonController(
                 pocketSubscriptions = emptyList(),
                 pocketEpisodes = emptyList(),
                 activePocketAccountId = cleanAcc,
+                pocketPodcastOrder = loadStringListPref(pocketPodcastOrderKey(cleanAcc)),
                 needsPocketAccountSelection = cleanAcc.isEmpty(),
                 pocketRightsAllowed = false,
                 pocketError = null,
@@ -4561,6 +4564,14 @@ class RoonController(
         }
     }
 
+    /** Keeps the order of the podcast tiles on this device, one order for each Pocket Casts account. */
+    fun savePocketPodcastOrder(uuids: List<String>) {
+        saveStringListPref(pocketPodcastOrderKey(uiState.activePocketAccountId), uuids)
+        updateOnMain { it.copy(pocketPodcastOrder = uuids) }
+    }
+
+    private fun pocketPodcastOrderKey(accountId: String) = "pocket_podcast_order_${accountId.trim()}"
+
     private fun ensurePocketLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
         val mac = targetMac.ifBlank { return }
         updateOnMain { withPocketLoadingIfEmpty(it) }
@@ -4605,6 +4616,7 @@ class RoonController(
             it.copy(
                 pocketAccounts = if (accounts.isNotEmpty()) accounts else it.pocketAccounts,
                 activePocketAccountId = resolvedAcc,
+                pocketPodcastOrder = loadStringListPref(pocketPodcastOrderKey(resolvedAcc)),
                 isPocketAccountBoardLocked = boardLocked,
                 needsPocketAccountSelection = false,
                 pocketRightsAllowed = rightsAllowed,

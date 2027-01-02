@@ -1331,7 +1331,8 @@ class LyrionRpcClient(
                     uuid = uuid,
                     title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
                     author = o.optString("author", ""),
-                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                    sortPosition = if (o.isNull("sort_position")) null else o.optInt("sort_position")
                 )
             )
         }
@@ -1879,7 +1880,8 @@ class LyrionRpcClient(
                     uuid = uuid,
                     title = o.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
                     author = o.optString("author", ""),
-                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover)
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(rawCover),
+                    sortPosition = if (o.isNull("sort_position")) null else o.optInt("sort_position")
                 )
             )
         }

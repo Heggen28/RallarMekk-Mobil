@@ -271,7 +271,9 @@ data class PocketSubscription(
     val uuid: String,
     val title: String,
     val author: String,
-    val imagePath: String?
+    val imagePath: String?,
+    /** The place from drag and drop in the Pocket Casts app. Null when the server does not send it. */
+    val sortPosition: Int? = null
 )
 
 enum class PocketSortOrder(val rpcValue: String) {
