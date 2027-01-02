@@ -201,4 +201,30 @@ class Beta9FixesTest {
         // Without a selected player nothing is asked, so nothing may hang in progress.
         assertFalse(RoonController.withPocketLoadingIfEmpty(empty.copy(selectedMac = "")).isPocketLoading)
     }
+
+    // Side menu and library buttons on tablets with large text
+
+    @Test
+    fun sideMenuKeepsEveryItemOnScreen() {
+        // A wide tablet with normal text has room for the emblem and the air.
+        assertEquals(SideMenuFit(true, 4f), SideMenuLayout.resolve(420f, 16f, itemCount = 5, wantsEmblem = true))
+        // Text at 1.5 on the same tablet: the emblem gives way first, then the air, never the items.
+        assertEquals(SideMenuFit(false, 4f), SideMenuLayout.resolve(420f, 23f, itemCount = 5, wantsEmblem = true))
+        for (available in listOf(330f, 350f, 400f, 420f, 500f)) {
+            val fit = SideMenuLayout.resolve(available, 23f, itemCount = 5, wantsEmblem = true)
+            val item = SideMenuLayout.itemHeightDp(23f) + 2 * fit.itemPaddingDp + SideMenuLayout.ITEM_GAP_DP
+            val emblem = if (fit.showEmblem) 62f else 0f
+            assertTrue("$available", SideMenuLayout.TOP_SPACE_DP + 5 * item + emblem <= available + 0.01f)
+        }
+        // Without labels, as in phone landscape, nothing is added.
+        assertEquals(SideMenuFit(false, 0f), SideMenuLayout.resolve(300f, null, itemCount = 5, wantsEmblem = false))
+    }
+
+    @Test
+    fun largeTextGetsWiderLibraryButtonsOnTablets() {
+        assertEquals(4, libraryButtonColumns(TrmDeviceLayout.TABLET_LANDSCAPE, 1f))
+        assertEquals(3, libraryButtonColumns(TrmDeviceLayout.TABLET_LANDSCAPE, 1.5f))
+        assertEquals(3, libraryButtonColumns(TrmDeviceLayout.TABLET_PORTRAIT, 1.5f))
+        assertEquals(3, libraryButtonColumns(TrmDeviceLayout.PHONE_PORTRAIT, 1f))
+    }
 }

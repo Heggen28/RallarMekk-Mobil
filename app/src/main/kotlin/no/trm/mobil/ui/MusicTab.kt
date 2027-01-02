@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -151,14 +152,6 @@ private data class LibraryMiniTileSpec(
     val selected: Boolean,
     val onClick: () -> Unit
 )
-
-private fun libraryMiniTileColumns(deviceLayout: TrmDeviceLayout): Int = when (deviceLayout) {
-    TrmDeviceLayout.PHONE_PORTRAIT -> 3
-    TrmDeviceLayout.PHONE_LANDSCAPE,
-    TrmDeviceLayout.TABLET_PORTRAIT,
-    // The player panel takes part of the width here; with five, "YouTube Music" was cut.
-    TrmDeviceLayout.TABLET_LANDSCAPE -> 4
-}
 
 private fun preferredServiceAccentColor(service: PreferredStreamingService): Color = when (service) {
     PreferredStreamingService.TIDAL -> RoonColors.TidalCyan
@@ -277,7 +270,7 @@ fun RoonMusicTab(
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryMiniTileSearchHeader(
             tiles = miniTiles,
-            columns = libraryMiniTileColumns(deviceLayout),
+            columns = libraryButtonColumns(deviceLayout, LocalDensity.current.fontScale),
             compactVerticalPadding = deviceLayout == TrmDeviceLayout.PHONE_LANDSCAPE,
             searchQuery = searchDraft,
             committedSearchQuery = ui.musicSearchQuery,
@@ -655,13 +648,11 @@ private fun LibraryMiniTile(
             tint = iconTint,
             modifier = Modifier.size(15.5.dp)
         )
-        Text(
+        RoonFitLineText(
             text = tile.label,
             color = textColor,
             fontSize = 12.sp,
-            fontWeight = textWeight,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            fontWeight = textWeight
         )
     }
 }

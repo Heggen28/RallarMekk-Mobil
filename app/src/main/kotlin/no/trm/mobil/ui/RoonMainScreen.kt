@@ -1,6 +1,7 @@
 package no.trm.mobil.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalDensity
 import no.trm.mobil.lyrion.DirectResumePreview
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +35,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -51,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -629,81 +634,96 @@ private fun RoonSideNavigationRail(
     showTopEmblem: Boolean,
     onSelectTab: (RoonTab) -> Unit
 ) {
+    val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
     NavigationRail(
         containerColor = RoonColors.FooterBg,
         contentColor = RoonColors.TextPrimary,
-        header = if (showTopEmblem) {
-            {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 6.dp, bottom = 6.dp)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(RoonColors.SurfaceElevated)
-                        .border(1.dp, RoonColors.Hairline, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_stat_trm_r),
-                        contentDescription = null,
-                        tint = RoonColors.TextPrimary.copy(alpha = 0.9f),
-                        modifier = Modifier.size(22.dp)
+        // The scaffold has already kept the menu clear of the system bars. Doing it twice took the
+        // height that the last item needed.
+        windowInsets = WindowInsets(0, 0, 0, 0)
+    ) {
+        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+            val fit = SideMenuLayout.resolve(
+                availableDp = maxHeight.value,
+                labelHeightDp = if (showLabels) labelHeight.value else null,
+                itemCount = tabs.size,
+                wantsEmblem = showTopEmblem
+            )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SideMenuLayout.ITEM_GAP_DP.dp)
+            ) {
+                if (fit.showEmblem) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp, bottom = 6.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(RoonColors.SurfaceElevated)
+                            .border(1.dp, RoonColors.Hairline, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_stat_trm_r),
+                            contentDescription = null,
+                            tint = RoonColors.TextPrimary.copy(alpha = 0.9f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(SideMenuLayout.EMBLEM_SPACE_DP.dp))
+                }
+                Spacer(Modifier.height(SideMenuLayout.TOP_SPACE_DP.dp))
+                for (tab in tabs) {
+                    val selected = tab == activeTab
+                    NavigationRailItem(
+                        selected = selected,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.padding(vertical = fit.itemPaddingDp.dp),
+                        alwaysShowLabel = showLabels,
+                        icon = {
+                            Box(
+                                modifier = Modifier.width(44.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .width(2.5.dp)
+                                            .height(20.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(RoonColors.RoonGold)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = navIcon(tab),
+                                    contentDescription = stringResource(navLabelRes(tab)),
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        },
+                        label = if (showLabels) {
+                            {
+                                Text(
+                                    text = stringResource(navLabelRes(tab)),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else null,
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = RoonColors.RoonGold,
+                            selectedTextColor = RoonColors.RoonGold,
+                            indicatorColor = Color.Transparent,
+                            unselectedIconColor = RoonColors.TextMuted,
+                            unselectedTextColor = RoonColors.TextMuted
+                        )
                     )
                 }
             }
-        } else null
-    ) {
-        Spacer(Modifier.height(4.dp))
-        for (tab in tabs) {
-            val selected = tab == activeTab
-            NavigationRailItem(
-                selected = selected,
-                onClick = { onSelectTab(tab) },
-                // Extra air so a label never sits tight against the next icon. Phone landscape has
-                // no labels and little height, so it keeps the default spacing.
-                modifier = if (showLabels) Modifier.padding(vertical = 4.dp) else Modifier,
-                alwaysShowLabel = showLabels,
-                icon = {
-                    Box(
-                        modifier = Modifier.width(44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selected) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .width(2.5.dp)
-                                    .height(20.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(RoonColors.RoonGold)
-                            )
-                        }
-                        Icon(
-                            imageVector = navIcon(tab),
-                            contentDescription = stringResource(navLabelRes(tab)),
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                },
-                label = if (showLabels) {
-                    {
-                        Text(
-                            text = stringResource(navLabelRes(tab)),
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else null,
-                colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = RoonColors.RoonGold,
-                    selectedTextColor = RoonColors.RoonGold,
-                    indicatorColor = Color.Transparent,
-                    unselectedIconColor = RoonColors.TextMuted,
-                    unselectedTextColor = RoonColors.TextMuted
-                )
-            )
         }
     }
 }
@@ -1816,13 +1836,11 @@ private fun FrostedSourceCard(
             )
             if (spec.showTitle) {
                 Spacer(Modifier.height(if (isTablet) 10.dp else 8.dp))
-                Text(
+                RoonFitLineText(
                     text = spec.title,
                     color = if (spec.isPlaying) RoonColors.RoonGold else RoonColors.TextPrimary,
                     fontSize = if (isTablet) 15.sp else 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
             }

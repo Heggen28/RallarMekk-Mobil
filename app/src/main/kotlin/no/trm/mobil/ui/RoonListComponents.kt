@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,12 +65,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import no.trm.mobil.R
@@ -102,6 +108,45 @@ data class RoonContextMenuAction(
     val enabled: Boolean = true,
     val onClick: () -> Unit
 )
+
+/**
+ * One line that is drawn smaller, down to 60 %, instead of being cut when the name is too long for
+ * its button. The text keeps its normal size wherever there is room.
+ */
+@Composable
+internal fun RoonFitLineText(
+    text: String,
+    color: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null
+) {
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.merge(TextStyle(fontSize = fontSize, fontWeight = fontWeight))
+    BoxWithConstraints(modifier = modifier) {
+        val room = constraints.maxWidth
+        val density = LocalDensity.current
+        val fitted = remember(text, style, room, density) {
+            var size = style.fontSize
+            while (size.value > fontSize.value * 0.6f &&
+                measurer.measure(text, style.copy(fontSize = size), softWrap = false, maxLines = 1).size.width > room
+            ) {
+                size = (size.value - 0.5f).sp
+            }
+            size
+        }
+        Text(
+            text = text,
+            color = color,
+            fontSize = fitted,
+            fontWeight = fontWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign
+        )
+    }
+}
 
 /**
  * Gapless thin editorial progress line used beneath NRK live channels, audiobooks, and podcast rows.
