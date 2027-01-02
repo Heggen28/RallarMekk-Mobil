@@ -703,6 +703,7 @@ private fun NowPlayingTopBar(
                 val pillLabel = when (np.source) {
                     "storytel" -> stringResource(R.string.b9_sheets_source_storytel)
                     "nrk_prog" -> stringResource(R.string.b9_sheets_source_nrk_podcast)
+                    "podcast" -> np.badge.ifBlank { stringResource(R.string.tabs_pocket_podcasts) }
                     else -> stringResource(R.string.b9_sheets_source_pocket)
                 }
                 Box(
@@ -976,6 +977,7 @@ private fun NowPlayingPhoneLandscapeLayout(
                 val pillLabel = when (np.source) {
                     "storytel" -> stringResource(R.string.b9_sheets_source_storytel)
                     "nrk_prog" -> stringResource(R.string.b9_sheets_source_nrk_podcast)
+                    "podcast" -> np.badge.ifBlank { stringResource(R.string.tabs_pocket_podcasts) }
                     else -> stringResource(R.string.b9_sheets_source_pocket)
                 }
                 Box(
@@ -4635,7 +4637,7 @@ fun RoonNowPlayingMoreSheet(
     val np = state.nowPlaying
     val isRadio = np.isLive || np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong)
     val isSpokenWord = LyrionFormatters.isSpokenWordSource(np.source)
-    val isPodcast = np.source == "pocket" || np.source == "nrk_prog"
+    val isPodcast = np.source == "pocket" || np.source == "nrk_prog" || np.source == "podcast"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

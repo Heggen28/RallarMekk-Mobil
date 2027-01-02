@@ -89,7 +89,7 @@ data class NowPlayingState(
     val artist: String = "",
     val album: String = "",
     val badge: String = "Lyrion",
-    val source: String = "music", // music, storytel, pocket, nrk_live, nrk_prog
+    val source: String = "music", // music, storytel, pocket, nrk_live, nrk_prog, podcast
     val isLive: Boolean = false,
     val channel: String = "",
     val lagSec: Int = 0,
@@ -273,8 +273,25 @@ data class PocketSubscription(
     val author: String,
     val imagePath: String?,
     /** The place from drag and drop in the Pocket Casts app. Null when the server does not send it. */
-    val sortPosition: Int? = null
+    val sortPosition: Int? = null,
+    /** The name of the service an extra podcast comes from, as the server gives it. Empty for Pocket Casts. */
+    val serviceName: String = ""
 )
+
+/** Podcasts from other services than Pocket Casts, when the server collects them (`trm pod_list`). */
+data class ExtraPodcasts(
+    val podcasts: List<PocketSubscription> = emptyList(),
+    /** What the person should know about services that did not answer, such as an expired login. */
+    val problems: List<String> = emptyList()
+) {
+    companion object {
+        private const val ID_PREFIX = "ext:"
+
+        fun uuidFor(serverId: String): String = ID_PREFIX + serverId
+        fun isExtra(podcastUuid: String): Boolean = podcastUuid.startsWith(ID_PREFIX)
+        fun serverIdOf(podcastUuid: String): String = podcastUuid.removePrefix(ID_PREFIX)
+    }
+}
 
 enum class PocketSortOrder(val rpcValue: String) {
     NEWEST("newest"),
@@ -1295,7 +1312,7 @@ object LyrionFormatters {
     private val PRIVATE_172_RE = Regex("""^172\.(1[6-9]|2\d|3[0-1])\..*""")
 
     fun isSpokenWordSource(source: String): Boolean {
-        return source in setOf("storytel", "pocket", "nrk_prog")
+        return source in setOf("storytel", "pocket", "nrk_prog", "podcast")
     }
 
     fun logoUrlForKnownRef(kind: String, ref: String, name: String = ""): String? {

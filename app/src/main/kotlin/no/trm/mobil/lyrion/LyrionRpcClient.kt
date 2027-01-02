@@ -812,8 +812,12 @@ class LyrionRpcClient(
                 ""
             }
             val sessChannelId = sess.optString("channel", "").ifBlank { nrkSeriesSlug }
-            val sessPodcastUuid = sess.optString("podcast_uuid", "").trim()
-            val sessPodcastTitle = if (src == "pocket" || src == "nrk_prog") sessSub else ""
+            val sessPodcastUuid = if (src == "podcast") {
+                sess.optString("podcast_id", "").trim().let { if (it.isEmpty()) "" else ExtraPodcasts.uuidFor(it) }
+            } else {
+                sess.optString("podcast_uuid", "").trim()
+            }
+            val sessPodcastTitle = if (src == "pocket" || src == "nrk_prog" || src == "podcast") sessSub else ""
             val sessBookId = sess.optString("book_id", "").trim()
             return NowPlayingState(
                 mode = mode,
@@ -1337,6 +1341,48 @@ class LyrionRpcClient(
             )
         }
         return out.distinctBy { it.uuid }
+    }
+
+    /** Podcasts from other services. Null when the server has no such collection. */
+    fun fetchExtraPodcasts(mac: String, force: Boolean = false): ExtraPodcasts? {
+        if (call("", listOf("can", "trm", "pod_list", "?"), readTimeoutMs = 4_000).optInt("_can", 0) != 1) return null
+        val acc = resolvePocketAccount(mac)
+        if (acc.isEmpty()) return null
+        val cmd = mutableListOf<Any>("trm", "pod_list", "acc:$acc")
+        if (force) cmd.add("force:1")
+        return parseExtraPodcasts(call(mac, cmd, readTimeoutMs = 35_000))
+    }
+
+    fun fetchExtraPodcastEpisodes(
+        mac: String,
+        podcast: PocketSubscription,
+        offset: Int = 0,
+        limit: Int = 50
+    ): PocketListPage<PocketEpisode> {
+        val cmd = mutableListOf<Any>(
+            "trm", "pod_episodes",
+            "id:${ExtraPodcasts.serverIdOf(podcast.uuid)}",
+            "offset:$offset",
+            "limit:$limit"
+        )
+        val acc = resolvePocketAccount(mac)
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        return parseExtraEpisodes(call(mac, cmd, readTimeoutMs = 35_000), podcast, offset)
+    }
+
+    fun playExtraEpisode(mac: String, ep: PocketEpisode, startPosSec: Int? = null) {
+        val cmd = mutableListOf<Any>(
+            "trm", "pod_play",
+            "id:${ep.uuid}",
+            "podcast_id:${ExtraPodcasts.serverIdOf(ep.podcastUuid)}",
+            "title:${ep.title}",
+            "podcast_title:${ep.podcastTitle}",
+            "duration:${ep.durationSec}"
+        )
+        if (startPosSec != null) cmd.add("start_pos:${startPosSec.coerceAtLeast(0)}")
+        val acc = resolvePocketAccount(mac)
+        if (acc.isNotEmpty()) cmd.add("acc:$acc")
+        call(mac, cmd, readTimeoutMs = 30_000)
     }
 
     fun fetchPocketPodcastDetail(
@@ -3571,6 +3617,26 @@ class LyrionRpcClient(
             )
             return
         }
+        if (sessActive && src == "podcast") {
+            val pos = sess.optInt("pos", st.optDouble("time", 0.0).toInt())
+            runCatching { call(fromMac, listOf("trm", "sync_now")) }
+            call(fromMac, listOf("stop"))
+            playExtraEpisode(
+                toMac,
+                PocketEpisode(
+                    uuid = sess.optString("ep_id", ""),
+                    podcastUuid = ExtraPodcasts.uuidFor(sess.optString("podcast_id", "")),
+                    title = sess.optString("title", LyrionRpcStrings.provider.fallbackPodcast()),
+                    podcastTitle = sess.optString("subtitle", ""),
+                    url = "",
+                    posSec = pos,
+                    durationSec = sess.optInt("duration", 0),
+                    imagePath = null
+                ),
+                startPosSec = pos
+            )
+            return
+        }
         if (sessActive && src == "nrk_live") {
             val ch = sess.optString("channel", "")
             val lag = sess.optInt("lag", 0)
@@ -3918,6 +3984,61 @@ class LyrionRpcClient(
     }
 
     companion object {
+        internal fun parseExtraPodcasts(res: JSONObject): ExtraPodcasts {
+            val items = res.optJSONArray("items_loop")
+            val podcasts = (0 until (items?.length() ?: 0)).mapNotNull { i ->
+                val o = items?.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id", "").trim()
+                if (id.isEmpty()) return@mapNotNull null
+                PocketSubscription(
+                    uuid = ExtraPodcasts.uuidFor(id),
+                    title = o.optString("title", ""),
+                    author = o.optString("author", ""),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(o.optString("image")),
+                    serviceName = o.optString("source_name", "")
+                )
+            }
+            val sources = res.optJSONArray("sources_loop")
+            val problems = (0 until (sources?.length() ?: 0)).mapNotNull { i ->
+                val o = sources?.optJSONObject(i) ?: return@mapNotNull null
+                val text = o.optString("error", "").trim()
+                if (o.optInt("ok", 1) == 1 || text.isEmpty()) return@mapNotNull null
+                "${o.optString("source_name", "")}: $text"
+            }
+            return ExtraPodcasts(podcasts.distinctBy { it.uuid }, problems)
+        }
+
+        internal fun parseExtraEpisodes(
+            res: JSONObject,
+            podcast: PocketSubscription,
+            offset: Int
+        ): PocketListPage<PocketEpisode> {
+            val items = res.optJSONArray("items_loop")
+            val episodes = (0 until (items?.length() ?: 0)).mapNotNull { i ->
+                val o = items?.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id", "").trim()
+                if (id.isEmpty()) return@mapNotNull null
+                PocketEpisode(
+                    uuid = id,
+                    podcastUuid = podcast.uuid,
+                    title = o.optString("title", ""),
+                    podcastTitle = podcast.title,
+                    url = "",
+                    posSec = o.optInt("pos", 0),
+                    durationSec = o.optInt("duration", 0),
+                    imagePath = LyrionFormatters.normalizeArtworkUrl(o.optString("image")) ?: podcast.imagePath,
+                    published = o.optString("published", ""),
+                    status = if (o.optInt("done", 0) == 1) 3 else 0
+                )
+            }
+            return PocketListPage(
+                items = episodes.distinctBy { it.uuid },
+                total = offset + episodes.size,
+                offset = offset,
+                hasMore = res.optInt("has_more", 0) == 1
+            )
+        }
+
         internal data class MediaSessionFavoriteStamp(
             val seq: Long,
             val isPocket: Boolean,

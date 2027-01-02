@@ -85,6 +85,7 @@ import no.trm.mobil.lyrion.AlbumSummary
 import no.trm.mobil.lyrion.ArtistDetail
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.BrowserItem
+import no.trm.mobil.lyrion.ExtraPodcasts
 import no.trm.mobil.lyrion.LibraryArtistItem
 import no.trm.mobil.lyrion.LibrarySourceScope
 import no.trm.mobil.lyrion.LyrionFormatters
@@ -366,12 +367,16 @@ fun RoonPocketTab(
                         .weight(0.56f)
                         .fillMaxHeight()
                 ) {
-                    PocketPodcastDetailView(
-                        detail = openDetail,
-                        ui = ui,
-                        canExplore = canExplore,
-                        controller = controller
-                    )
+                    if (ExtraPodcasts.isExtra(openDetail.uuid)) {
+                        ExtraPodcastDetailView(detail = openDetail, ui = ui, controller = controller)
+                    } else {
+                        PocketPodcastDetailView(
+                            detail = openDetail,
+                            ui = ui,
+                            canExplore = canExplore,
+                            controller = controller
+                        )
+                    }
                 }
             }
         } else {
@@ -467,6 +472,10 @@ private fun PocketTabBody(
     }
 
     val openDetail = ui.pocketPodcastDetail
+    if (!ignorePodcastDetail && openDetail != null && ExtraPodcasts.isExtra(openDetail.uuid)) {
+        ExtraPodcastDetailView(detail = openDetail, ui = ui, controller = controller)
+        return
+    }
     if (!ignorePodcastDetail && openDetail != null) {
         PocketPodcastDetailView(
             detail = openDetail,
@@ -505,7 +514,8 @@ private fun PocketTabBody(
             PocketFolderDetailView(ui = ui, controller = controller)
             return
         }
-        if (ui.isPocketLoading && ui.pocketSubscriptions.isEmpty() && (!canFolders || ui.pocketFolders.isEmpty())) {
+        val hasPocketTiles = ui.pocketSubscriptions.isNotEmpty() || (canFolders && ui.pocketFolders.isNotEmpty())
+        if (ui.isPocketLoading && !hasPocketTiles) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
             }
@@ -514,7 +524,7 @@ private fun PocketTabBody(
                 message = ui.pocketError,
                 onRetry = { controller.reloadPocketNow() }
             )
-        } else if (ui.pocketSubscriptions.isEmpty() && (!canFolders || ui.pocketFolders.isEmpty())) {
+        } else if (!hasPocketTiles && ui.extraPodcasts.podcasts.isEmpty() && ui.extraPodcasts.problems.isEmpty()) {
             PocketEmptyState(onReload = { controller.reloadPocketNow() })
         } else {
             val displayPodcasts = if (canFolders && (ui.pocketFolders.isNotEmpty() || ui.pocketRootPodcasts.isNotEmpty())) {
@@ -523,7 +533,7 @@ private fun PocketTabBody(
                 ui.pocketSubscriptions
             }
             PocketPodcastGrid(
-                podcasts = displayPodcasts,
+                podcasts = displayPodcasts + ui.extraPodcasts.podcasts,
                 savedOrder = ui.pocketPodcastOrder,
                 onOpen = { controller.openPocketSubscription(it) },
                 onSaveOrder = { controller.savePocketPodcastOrder(it) }
@@ -572,6 +582,13 @@ private fun PocketTabBody(
                             )
                         }
                     }
+                }
+                items(
+                    items = ui.extraPodcasts.problems,
+                    key = { "problem_$it" },
+                    span = { GridItemSpan(maxLineSpan) }
+                ) { problem ->
+                    Text(text = problem, color = RoonColors.TextSecondary, fontSize = 12.sp)
                 }
             }
         }
@@ -1321,6 +1338,82 @@ private fun PocketDiscoverListBody(
                     loading = ui.isPocketDiscoverListLoadingMore,
                     onClick = { controller.loadMorePocketDiscoverList() }
                 )
+            }
+        }
+    }
+}
+
+/** A podcast from another service than Pocket Casts: the episodes, newest first. */
+@Composable
+private fun ExtraPodcastDetailView(
+    detail: PocketPodcastDetail,
+    ui: RoonUiState,
+    controller: RoonController
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { controller.navigatePocketBack() }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.tabs_cd_back),
+                tint = RoonColors.PocketCoral,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            LyrionArtwork(
+                imagePath = detail.imagePath.ifBlank { null },
+                fallbackText = detail.title,
+                modifier = Modifier.size(56.dp),
+                cornerRadiusDp = 8
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = detail.title,
+                    color = RoonColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = listOf(ui.selectedPocketSub?.serviceName.orEmpty(), detail.author)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
+                    color = RoonColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        val error = ui.pocketPodcastError
+        if (ui.isPocketPodcastLoading && detail.episodes.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoonColors.PocketCoral, modifier = Modifier.size(28.dp))
+            }
+        } else if (error != null && detail.episodes.isEmpty()) {
+            PocketErrorState(message = error, onRetry = { controller.reloadExtraPodcast() })
+        } else if (detail.episodes.isEmpty()) {
+            PocketEmptyState(onReload = { controller.reloadExtraPodcast() })
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+                items(detail.episodes, key = { it.uuid }) { ep ->
+                    PocketEpisodeRow(ep = ep, showPodcastTitle = false, onPlay = { controller.playPocketEpisode(ep) })
+                }
+                if (detail.hasMore) {
+                    item(key = "load_more") {
+                        PocketLoadMoreButton(
+                            loading = ui.isPocketPodcastLoadingMore,
+                            onClick = { controller.loadMorePocketPodcastEpisodes() }
+                        )
+                    }
+                }
             }
         }
     }

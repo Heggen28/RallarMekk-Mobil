@@ -232,7 +232,7 @@ object PhonePlaybackStateCodec {
         val mType = when (persisted.source) {
             "nrk_live" -> MediaMetadata.MEDIA_TYPE_RADIO_STATION
             "storytel" -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK
-            "pocket", "nrk_prog" -> MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
+            "pocket", "nrk_prog", "podcast" -> MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
             else -> MediaMetadata.MEDIA_TYPE_MUSIC
         }
         val playableId = mediaIdOverride?.takeIf { it.isNotBlank() }

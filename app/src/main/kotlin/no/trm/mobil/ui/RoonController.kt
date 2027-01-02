@@ -15,6 +15,7 @@ import no.trm.mobil.lyrion.ArtistDetail
 import no.trm.mobil.lyrion.BoardTile
 import no.trm.mobil.lyrion.BrowserItem
 import no.trm.mobil.lyrion.DirectResumePreview
+import no.trm.mobil.lyrion.ExtraPodcasts
 import no.trm.mobil.lyrion.LibraryArtistItem
 import no.trm.mobil.lyrion.LibrarySourceScope
 import no.trm.mobil.lyrion.LyrionAppEntry
@@ -214,6 +215,7 @@ data class RoonUiState(
     val pocketRootPodcasts: List<PocketSubscription> = emptyList(),
     /** Podcast uuids in the order the person has dragged the tiles to. Empty until the first drag. */
     val pocketPodcastOrder: List<String> = emptyList(),
+    val extraPodcasts: ExtraPodcasts = ExtraPodcasts(),
     val pocketActiveFolder: PocketFolderDetail? = null,
     val pocketFolderLoading: Boolean = false,
     val pocketFolderError: String? = null,
@@ -694,6 +696,7 @@ class RoonController(
                     selectedPocketSub = null,
                     pocketSubEpisodes = emptyList(),
                     pocketSubscriptions = emptyList(),
+                    extraPodcasts = ExtraPodcasts(),
                     pocketEpisodes = emptyList(),
                     activePocketAccountId = "",
                     isPocketAccountBoardLocked = false,
@@ -1240,6 +1243,7 @@ class RoonController(
         when (np.source) {
             "storytel" -> selectTab(RoonTab.STORYTEL)
             "pocket" -> openNowPlayingArtist()
+            "podcast" -> openCurrentPodcastOrChannelPage()
             "nrk_prog" -> {
                 val q = np.channel.ifBlank { np.artist.ifBlank { np.title } }
                 updateOnMain { it.copy(activeTab = RoonTab.NRK) }
@@ -1879,6 +1883,7 @@ class RoonController(
     }
 
     fun openPocketSubscription(sub: PocketSubscription) {
+        if (ExtraPodcasts.isExtra(sub.uuid)) return openExtraPodcast(sub)
         openPocketPodcast(
             uuid = sub.uuid,
             title = sub.title,
@@ -2093,6 +2098,7 @@ class RoonController(
         val st = uiState
         val detail = st.pocketPodcastDetail ?: return
         if (!lastTunnelConnected || !detail.hasMore || st.isPocketPodcastLoading || st.isPocketPodcastLoadingMore) return
+        if (ExtraPodcasts.isExtra(detail.uuid)) return loadMoreExtraEpisodes(detail)
         val mac = st.selectedMac.ifBlank { return }
         val sort = st.pocketPodcastSort
         val query = st.pocketPodcastQuery
@@ -3197,6 +3203,7 @@ class RoonController(
         val mac = uiState.selectedMac.ifBlank { return }
         val cleanEpUuid = ep.uuid.trim()
         val cleanPodUuid = ep.podcastUuid.trim()
+        if (ExtraPodcasts.isExtra(cleanPodUuid)) return playExtraEpisode(mac, ep, startPosSec)
         if (cleanEpUuid.isNotEmpty()) {
             if (cleanPodUuid.isNotEmpty()) {
                 pocketPodcastUuidByEpisodeUuid[cleanEpUuid] = cleanPodUuid
@@ -3598,6 +3605,7 @@ class RoonController(
             "storytel" -> appContext.getString(R.string.ctrl_signal_source_storytel)
             "pocket" -> "Pocket Casts"
             "nrk_live", "nrk_prog" -> "NRK Radio"
+            "podcast" -> np.badge.ifBlank { "Lyrion" }
             else -> np.badge.ifBlank { "Lyrion / TIDAL" }
         }
         val transportDetail = when (tunnelState) {
@@ -4499,6 +4507,7 @@ class RoonController(
                 selectedPocketSub = null,
                 pocketSubEpisodes = emptyList(),
                 pocketSubscriptions = emptyList(),
+                extraPodcasts = ExtraPodcasts(),
                 pocketEpisodes = emptyList(),
                 activePocketAccountId = cleanAcc,
                 pocketPodcastOrder = loadStringListPref(pocketPodcastOrderKey(cleanAcc)),
@@ -4566,11 +4575,97 @@ class RoonController(
 
     /** Keeps the order of the podcast tiles on this device, one order for each Pocket Casts account. */
     fun savePocketPodcastOrder(uuids: List<String>) {
-        saveStringListPref(pocketPodcastOrderKey(uiState.activePocketAccountId), uuids)
-        updateOnMain { it.copy(pocketPodcastOrder = uuids) }
+        // A service that is down right now must not lose the places its podcasts have
+        val order = (uuids + uiState.pocketPodcastOrder).distinct()
+        saveStringListPref(pocketPodcastOrderKey(uiState.activePocketAccountId), order)
+        updateOnMain { it.copy(pocketPodcastOrder = order) }
     }
 
     private fun pocketPodcastOrderKey(accountId: String) = "pocket_podcast_order_${accountId.trim()}"
+
+    /** Fetched after Pocket Casts is on the screen, so that a slow service never holds it back. */
+    private fun loadExtraPodcasts(mac: String, force: Boolean) = submitSlowLookup {
+        val extra = runCatching { rpc.fetchExtraPodcasts(mac, force) ?: ExtraPodcasts() }.getOrNull() ?: return@submitSlowLookup
+        updateOnMain { if (it.selectedMac.equals(mac, ignoreCase = true)) it.copy(extraPodcasts = extra) else it }
+    }
+
+    private fun openExtraPodcast(sub: PocketSubscription) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        updateOnMain {
+            it.copy(
+                selectedPocketSub = sub,
+                pocketSubEpisodes = emptyList(),
+                pocketPodcastDetail = PocketPodcastDetail(
+                    uuid = sub.uuid,
+                    title = sub.title,
+                    author = sub.author,
+                    description = "",
+                    category = "",
+                    episodeFrequency = "",
+                    imagePath = sub.imagePath.orEmpty(),
+                    subscribed = true,
+                    defaultSort = PocketSortOrder.NEWEST,
+                    totalEpisodes = 0,
+                    unfilteredTotal = 0,
+                    offset = 0,
+                    limit = EXTRA_EPISODES_PAGE,
+                    sort = PocketSortOrder.NEWEST,
+                    hasMore = false,
+                    episodes = emptyList()
+                ),
+                isPocketPodcastLoading = true,
+                isPocketPodcastLoadingMore = false,
+                pocketPodcastError = null,
+                selectedPocketEpisode = null
+            )
+        }
+        if (lastTunnelConnected) fetchExtraEpisodes(mac, sub, offset = 0)
+    }
+
+    private fun loadMoreExtraEpisodes(detail: PocketPodcastDetail) {
+        val mac = uiState.selectedMac.ifBlank { return }
+        updateOnMain { it.copy(isPocketPodcastLoadingMore = true, pocketPodcastError = null) }
+        val sub = PocketSubscription(detail.uuid, detail.title, detail.author, detail.imagePath.ifBlank { null })
+        fetchExtraEpisodes(mac, sub, offset = detail.offset + detail.limit)
+    }
+
+    private fun fetchExtraEpisodes(mac: String, sub: PocketSubscription, offset: Int) = submitSlowLookup {
+        val page = runCatching { rpc.fetchExtraPodcastEpisodes(mac, sub, offset, EXTRA_EPISODES_PAGE) }
+        updateOnMain { cur ->
+            val detail = cur.pocketPodcastDetail
+            if (detail?.uuid != sub.uuid) return@updateOnMain cur
+            val done = cur.copy(isPocketPodcastLoading = false, isPocketPodcastLoadingMore = false)
+            page.fold(
+                onSuccess = { next ->
+                    val merged = ((if (offset == 0) emptyList() else detail.episodes) + next.items).distinctBy { it.uuid }
+                    done.copy(
+                        pocketPodcastDetail = detail.copy(
+                            episodes = merged,
+                            offset = offset,
+                            hasMore = next.hasMore && next.items.isNotEmpty()
+                        ),
+                        pocketPodcastError = null
+                    )
+                },
+                onFailure = { done.copy(pocketPodcastError = pocketErrorMessage(it)) }
+            )
+        }
+    }
+
+    fun reloadExtraPodcast() {
+        openExtraPodcast(uiState.selectedPocketSub?.takeIf { ExtraPodcasts.isExtra(it.uuid) } ?: return)
+    }
+
+    private fun playExtraEpisode(mac: String, ep: PocketEpisode, startPosSec: Int?) {
+        ioExecutor.execute {
+            runAction(appContext.getString(R.string.ctrl_toast_starting_quoted, ep.title)) {
+                ensurePhonePlayerReadyIfSelected(mac)
+                rpc.playExtraEpisode(mac, ep, startPosSec)
+                updateOnMain { it.copy(undoPosSec = null, showNowPlaying = true) }
+                refreshBoardAndStatus(mac)
+            }
+        }
+    }
 
     private fun ensurePocketLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
         val mac = targetMac.ifBlank { return }
@@ -4681,6 +4776,7 @@ class RoonController(
                 return
             }
             updateOnMain { it.copy(isPocketLoading = true, pocketError = null) }
+            loadExtraPodcasts(mac, force)
             try {
                 val subs = rpc.fetchPocketSubscriptions(mac)
                 val foldersOverview = if (canLibrary) {
@@ -4784,7 +4880,7 @@ class RoonController(
             np.source == "nrk_live" || (np.source == "music" && np.isLiveRadioSong) -> {
                 openCurrentPodcastOrChannelPage()
             }
-            np.source == "pocket" || np.source == "nrk_prog" || np.source == "storytel" -> {
+            LyrionFormatters.isSpokenWordSource(np.source) -> {
                 openCurrentPodcastOrChannelPage()
             }
             else -> openNowPlayingAlbum()
@@ -4808,7 +4904,7 @@ class RoonController(
                     openCurrentPodcastOrChannelPage()
                 }
             }
-            np.source == "pocket" || np.source == "nrk_prog" -> {
+            np.source == "pocket" || np.source == "nrk_prog" || np.source == "podcast" -> {
                 val seriesTitle = np.podcastTitle.ifBlank { np.album.ifBlank { np.subtitle } }.trim()
                 val distinctArtist = when {
                     np.isLiveRadioSong && liveArtist.isNotBlank() -> liveArtist
@@ -4879,6 +4975,21 @@ class RoonController(
                             openPocketSubscription(matched)
                         }
                     }
+                }
+            }
+            "podcast" -> {
+                updateOnMain { it.copy(showNowPlaying = false, showTrackInfoSheet = false, activeTab = RoonTab.PODKASTER) }
+                if (ExtraPodcasts.isExtra(np.podcastUuid)) {
+                    openPocketSubscription(
+                        uiState.extraPodcasts.podcasts.firstOrNull { it.uuid == np.podcastUuid }
+                            ?: PocketSubscription(
+                                uuid = np.podcastUuid,
+                                title = np.podcastTitle,
+                                author = "",
+                                imagePath = np.artworkPath,
+                                serviceName = np.badge
+                            )
+                    )
                 }
             }
             "storytel" -> {
@@ -6189,6 +6300,7 @@ class RoonController(
         const val LIBRARY_APP_CMD = "__library__"
         const val LISTEN_LATER_APP_CMD = "__roon_listen_later__"
         private val POCKET_LIBRARY_TABS = setOf("starred", "history", "playlists")
+        private const val EXTRA_EPISODES_PAGE = 50
         private val POCKET_EPISODE_TABS = setOf("in_progress", "up_next", "new_releases", "starred", "history")
         private const val PREF_TILE_ORDER = "mobile_tile_order"
         /** Omtrent hvert 5. minutt med 3,5 s mellom hvert steg. */
