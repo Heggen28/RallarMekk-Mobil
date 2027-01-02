@@ -21,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -222,10 +223,17 @@ class TrmPlayerService : MediaLibraryService() {
         }
     }
 
+    /**
+     * True from the moment the service has become a foreground service until the session ends. Android refuses to
+     * start a foreground service again from the background, so it is kept through track changes and short pauses.
+     */
+    private var foregroundHeld = false
+
     private fun stopForegroundIfNoActiveSession() {
         if (!app.phonePlayerController.status.isEnabled &&
             !app.remoteZoneSessionController.isRemoteSessionActive()
         ) {
+            foregroundHeld = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -648,6 +656,9 @@ class TrmPlayerService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .setCustomLayout(buildCustomCommandButtonsForActiveSource())
             .build()
+            // Media3 shows the media notification and runs in the foreground only for sessions it knows about.
+            // Nothing in this app connects a controller, so without this call playback stops in the background.
+            .also { addSession(it) }
 
         val updateCustomLayout: (List<AutoCustomAction>) -> Unit = { actions ->
             mediaLibrarySession?.setCustomLayout(buildCustomCommandButtons(actions))
@@ -681,6 +692,18 @@ class TrmPlayerService : MediaLibraryService() {
             promoteToForegroundImmediately()
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val keep = foregroundHeld && (
+            app.phonePlayerController.isLocalPlayerActive() ||
+                app.remoteZoneSessionController.isRemoteSessionActive()
+            )
+        // With nothing loaded yet, Media3 would remove the notification and leave the foreground
+        if (keep && session.player.playbackState == Player.STATE_IDLE) return
+        val foreground = startInForegroundRequired || keep
+        super.onUpdateNotification(session, foreground)
+        foregroundHeld = foreground
     }
 
     private fun ensurePlaybackNotificationChannel(updateExisting: Boolean) {
@@ -735,7 +758,15 @@ class TrmPlayerService : MediaLibraryService() {
             } else {
                 0
             }
-            ServiceCompat.startForeground(this, MEDIA_NOTIFICATION_ID, notification, fgType)
+            // Every startForegroundService call needs an answer, but must not replace the media controls
+            val shown = if (foregroundHeld) {
+                getSystemService(NotificationManager::class.java)?.activeNotifications
+                    ?.firstOrNull { it.id == MEDIA_NOTIFICATION_ID }?.notification
+            } else {
+                null
+            }
+            ServiceCompat.startForeground(this, MEDIA_NOTIFICATION_ID, shown ?: notification, fgType)
+            foregroundHeld = true
         }.onFailure { err ->
             Log.w("TrmAuto", "promoteToForegroundImmediately feilet: ${err.message}")
         }
