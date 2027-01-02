@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -657,6 +659,9 @@ private fun RoonSideNavigationRail(
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
+                // Extra air so a label never sits tight against the next icon. Phone landscape has
+                // no labels and little height, so it keeps the default spacing.
+                modifier = if (showLabels) Modifier.padding(vertical = 4.dp) else Modifier,
                 alwaysShowLabel = showLabels,
                 icon = {
                     Box(
@@ -1392,7 +1397,9 @@ private fun RoonOverviewTab(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (ui.hasStorytel) {
@@ -1406,7 +1413,9 @@ private fun RoonOverviewTab(
                         isPlaying = isPlaying && npMatchesZone && np.source == "storytel",
                         isTablet = deviceLayout.isTablet,
                         onClick = { controller.resumeStorytelDirect() },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                 }
                 FrostedDirectResumeCard(
@@ -1419,7 +1428,9 @@ private fun RoonOverviewTab(
                     isPlaying = isPlaying && npMatchesZone && np.source == "pocket",
                     isTablet = deviceLayout.isTablet,
                     onClick = { controller.resumePocketCastsDirect() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
             }
         }
@@ -1822,7 +1833,7 @@ private fun FrostedSourceCard(
 /**
  * Double-height 50%-width frosted-glass direct resume card for Storytel and Pocket Casts,
  * displaying artwork, title, author/podcast subtitle, and progress of the exact book or episode
- * that will play when tapped.
+ * that will play when tapped. The card grows with the text size of the phone.
  */
 @Composable
 private fun FrostedDirectResumeCard(
@@ -1861,7 +1872,7 @@ private fun FrostedDirectResumeCard(
 
     Box(
         modifier = modifier
-            .height(if (isTablet) 112.dp else 100.dp)
+            .heightIn(min = if (isTablet) 112.dp else 100.dp)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -1922,6 +1933,7 @@ private fun FrostedDirectResumeCard(
                     color = activeAccent,
                     fontSize = if (isTablet) 11.5.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
+                    lineHeight = if (isTablet) 15.5.sp else 15.sp,
                     letterSpacing = (-0.1).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1929,7 +1941,9 @@ private fun FrostedDirectResumeCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!preview?.imagePath.isNullOrBlank()) {
@@ -1974,6 +1988,7 @@ private fun FrostedDirectResumeCard(
                             text = resolvedSub,
                             color = RoonColors.TextSecondary,
                             fontSize = if (isTablet) 11.5.sp else 11.sp,
+                            lineHeight = if (isTablet) 15.5.sp else 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

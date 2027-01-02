@@ -183,4 +183,22 @@ class Beta9FixesTest {
         assertEquals(listOf("First line", "Second line"), splitTextIntoBlocks("First line\nSecond line", maxChars = 15))
         assertEquals("x".repeat(50), splitTextIntoBlocks("x".repeat(50), maxChars = 20).joinToString(""))
     }
+
+    // Podcast tab
+
+    @Test
+    fun emptyPodcastTabShowsProgressUntilTheServerHasAnswered() {
+        val empty = RoonUiState(selectedMac = mac, pocketError = "Old error")
+        for (tab in listOf("up_next", "subs")) {
+            val shown = RoonController.withPocketLoadingIfEmpty(empty.copy(pocketTab = tab))
+            assertTrue(tab, shown.isPocketLoading)
+            assertNull(tab, shown.pocketError)
+        }
+        // These two have their own progress state.
+        for (tab in listOf("discover", "playlists")) {
+            assertFalse(tab, RoonController.withPocketLoadingIfEmpty(empty.copy(pocketTab = tab)).isPocketLoading)
+        }
+        // Without a selected player nothing is asked, so nothing may hang in progress.
+        assertFalse(RoonController.withPocketLoadingIfEmpty(empty.copy(selectedMac = "")).isPocketLoading)
+    }
 }

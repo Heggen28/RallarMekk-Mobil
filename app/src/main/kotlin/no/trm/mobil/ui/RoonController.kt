@@ -323,9 +323,9 @@ class RoonController(
     }
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
 
-    /** Slow lookups (up to 10 seconds each), kept away from [ioExecutor] so that they never delay a zone change. */
-    private val musicInfoExecutor = Executors.newCachedThreadPool { r ->
-        Thread(r, "TrmMusicInfoIo").apply { isDaemon = true }
+    /** Slow lookups (up to 10 seconds each), kept away from [ioExecutor] so that they never delay a tab or zone change. */
+    private val slowLookupExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "TrmSlowLookupIo").apply { isDaemon = true }
     }
     private val musicInfoSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val musicInfoSubmenuSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -549,7 +549,7 @@ class RoonController(
         stop()
         transportExecutor.shutdownNow()
         ioExecutor.shutdownNow()
-        musicInfoExecutor.shutdownNow()
+        slowLookupExecutor.shutdownNow()
         scheduler.shutdownNow()
     }
 
@@ -572,6 +572,8 @@ class RoonController(
             submitIo {
                 refreshStorytelSupport()
                 loadInitialAndActive(forceSwitchToPhone = transitionedToSsh)
+                // A tab opened before the connection was up has not asked for its list yet.
+                if (uiState.activeTab == RoonTab.PODKASTER) ensurePocketLoaded(force = false)
             }
         }
     }
@@ -632,6 +634,7 @@ class RoonController(
         if (tab == RoonTab.STORYTEL && !uiState.hasStorytel) return
         updateOnMain { it.copy(activeTab = tab) }
         if (!lastTunnelConnected) return
+        if (tab == RoonTab.PODKASTER) updateOnMain { withPocketLoadingIfEmpty(it) }
         ioExecutor.execute {
             when (tab) {
                 RoonTab.OVERSIKT -> {
@@ -3876,7 +3879,7 @@ class RoonController(
         val seq = resumePreviewSeq.incrementAndGet()
         lastResumePreviewMac = cleanMac
         lastResumePreviewAtMs = now
-        submitIo {
+        submitSlowLookup {
             try {
                 // A failed call keeps what is shown. An empty answer clears it, because nothing is left to resume.
                 var storytel: Result<DirectResumePreview?>? = null
@@ -3899,7 +3902,7 @@ class RoonController(
                 }
                 val pocket = runCatching { rpc.fetchPocketResumePreview(cleanMac) }
 
-                if (seq != resumePreviewSeq.get()) return@submitIo
+                if (seq != resumePreviewSeq.get()) return@submitSlowLookup
                 if (storytel?.isFailure == true || pocket.isFailure) {
                     lastResumePreviewAtMs = System.currentTimeMillis() - RESUME_PREVIEW_INTERVAL_MS + RESUME_PREVIEW_RETRY_MS
                 }
@@ -4553,6 +4556,7 @@ class RoonController(
 
     private fun ensurePocketLoaded(force: Boolean, targetMac: String = uiState.selectedMac) {
         val mac = targetMac.ifBlank { return }
+        updateOnMain { withPocketLoadingIfEmpty(it) }
         val savedChoice = prefs.getString("pocket_acc_${mac.trim().lowercase()}", "").orEmpty()
         rpc.setPreferredPocketAccountForMac(mac, savedChoice)
         val accounts = runCatching { rpc.fetchPocketAccounts() }.getOrElse { emptyList() }
@@ -4653,7 +4657,10 @@ class RoonController(
             return
         }
         if (effectiveTab == "subs") {
-            if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketSubscriptions.isNotEmpty()) return
+            if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketSubscriptions.isNotEmpty()) {
+                updateOnMain { it.copy(isPocketLoading = false) }
+                return
+            }
             updateOnMain { it.copy(isPocketLoading = true, pocketError = null) }
             try {
                 val subs = rpc.fetchPocketSubscriptions(mac)
@@ -4681,7 +4688,10 @@ class RoonController(
             }
             return
         }
-        if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketEpisodes.isNotEmpty()) return
+        if (!force && mac.equals(pocketLoadedForMac, ignoreCase = true) && uiState.pocketEpisodes.isNotEmpty()) {
+            updateOnMain { it.copy(isPocketLoading = false) }
+            return
+        }
         updateOnMain { it.copy(isPocketLoading = true, pocketListLoadingMore = false, pocketError = null) }
         try {
             val page = rpc.fetchPocketListPage(mac = mac, tab = effectiveTab, offset = 0, limit = 80)
@@ -4992,8 +5002,8 @@ class RoonController(
         if (parts.isEmpty()) return
         val mac = resolveBrowseMac()
         for (part in parts) {
-            submitMusicInfo {
-                if (musicInfoSeq.get() != seq) return@submitMusicInfo
+            submitSlowLookup {
+                if (musicInfoSeq.get() != seq) return@submitSlowLookup
                 val loaded = runCatching {
                     rpc.fetchMusicInfoPart(
                         part = part,
@@ -5017,8 +5027,8 @@ class RoonController(
         }
     }
 
-    private fun submitMusicInfo(task: () -> Unit) {
-        runCatching { musicInfoExecutor.execute(task) }
+    private fun submitSlowLookup(task: () -> Unit) {
+        runCatching { slowLookupExecutor.execute(task) }
     }
 
     fun closeMusicInformation() {
@@ -5038,7 +5048,7 @@ class RoonController(
         val mac = resolveBrowseMac()
         val seq = musicInfoSubmenuSeq.incrementAndGet()
         updateOnMain { it.copy(musicInfoLoading = true) }
-        submitMusicInfo {
+        submitSlowLookup {
             val children = runCatching {
                 rpc.browseTrackInfoSubmenu(
                     playerId = mac,
@@ -6088,6 +6098,23 @@ class RoonController(
                 ResumeCardAction.START_SHOWN
             np.mode == "play" -> ResumeCardAction.OPEN_NOW_PLAYING
             else -> ResumeCardAction.RESUME_CURRENT
+        }
+
+        /**
+         * An empty podcast list is not an answer before the server has been asked, so the progress circle is shown
+         * from the moment the tab opens. Discover and playlists have their own progress state.
+         */
+        internal fun withPocketLoadingIfEmpty(state: RoonUiState): RoonUiState {
+            val isEmpty = when (state.pocketTab) {
+                "discover", "playlists" -> false
+                "subs" -> state.pocketSubscriptions.isEmpty() && state.pocketFolders.isEmpty()
+                else -> state.pocketEpisodes.isEmpty()
+            }
+            return if (isEmpty && state.selectedMac.isNotBlank()) {
+                state.copy(isPocketLoading = true, pocketError = null)
+            } else {
+                state
+            }
         }
 
         /** Changes when an episode or audiobook starts, stops or is replaced in the zone. Other sources share one key. */
